@@ -235,9 +235,9 @@ func pack(out *tar.Writer, name string) error {
 		}
 		source = resolved
 	}
-	return filepath.Walk(source, func(file string, info fs.FileInfo, err error) error {
+	return filepath.Walk(source, func(file string, info fs.FileInfo, err error) (retErr error) {
 		if err != nil {
-			return err
+			return missingDescendant(source, file, err)
 		}
 		// A socket has no place in an archive.
 		if info.Mode()&fs.ModeSocket != 0 {
@@ -246,7 +246,7 @@ func pack(out *tar.Writer, name string) error {
 		target := ""
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if target, err = os.Readlink(file); err != nil {
-				return err
+				return missingDescendant(source, file, err)
 			}
 		}
 		header, err := tar.FileInfoHeader(info, target)
@@ -278,6 +278,16 @@ func pack(out *tar.Writer, name string) error {
 			}
 			header.Size = int64(len(madeUp))
 		}
+		// Open before writing the entry header: a file removed during
+		// the walk can still be skipped without leaving a partial entry.
+		var content *os.File
+		if info.Mode().IsRegular() && madeUp == nil {
+			content, err = os.Open(file)
+			if err != nil {
+				return missingDescendant(source, file, err)
+			}
+			defer func() { retErr = errors.Join(retErr, content.Close()) }()
+		}
 		// Owners by number: the names are the guest's.
 		header.Uname, header.Gname = "", ""
 		for attribute, value := range xattrsOf(file) {
@@ -302,13 +312,18 @@ func pack(out *tar.Writer, name string) error {
 			_, err := out.Write(madeUp)
 			return err
 		}
-		content, err := os.Open(file)
-		if err != nil {
-			return err
-		}
 		_, err = io.Copy(out, content)
-		return errors.Join(err, content.Close())
+		return err
 	})
+}
+
+// Like Docker, omit descendants that vanish before they can be added.
+// The requested path itself must still exist.
+func missingDescendant(source, file string, err error) error {
+	if file != source && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // xattrRecord is how an archive entry's extended attributes are kept:

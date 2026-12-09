@@ -24,7 +24,8 @@ func (vm *Machine) CopyTo(ctx context.Context, dir string, archive io.Reader) er
 // CopyFrom writes a file of the machine, or a directory with all that
 // is in it, as a tar archive, as docker cp does from a container. The
 // archive has the file under its own name, without the directories
-// that lead to it.
+// that lead to it. Files inside a directory that disappear before they
+// can be added are skipped.
 func (vm *Machine) CopyFrom(ctx context.Context, name string, archive io.Writer) error {
 	return vm.copy(ctx, "out", name, nil, archive)
 }
