@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 
+	"github.com/goccy/go-linux/internal/hosterrno"
 	"github.com/goccy/go-linux/internal/ocitest"
 	"github.com/goccy/go-linux/oci"
 )
@@ -179,7 +179,7 @@ func TestPullReportsARegistryItCannotReach(t *testing.T) {
 		kind errorKind
 	}{
 		"a port that is not a number": {"localhost:port/team/app:v1", as[*url.Error]()},
-		"nothing listening":           {closedPort(t) + "/team/app:v1", is(syscall.ECONNREFUSED)},
+		"nothing listening":           {closedPort(t) + "/team/app:v1", is(hosterrno.ConnectionRefused)},
 	} {
 		opts := options(t)
 		if pulled, err := oci.Pull(context.Background(), c.ref, opts); err == nil {
@@ -245,7 +245,7 @@ func TestPullRefusesAChallengeWithoutAToken(t *testing.T) {
 		"a challenge of another scheme":       {`Basic realm="registry"`, answer(t, `{"token":"a-token"}`), nil},
 		"a challenge without a token service": {`Bearer service="registry"`, answer(t, `{"token":"a-token"}`), nil},
 		"a token service of another scheme":   {`Bearer realm=ftp://%s/token`, answer(t, `{"token":"a-token"}`), nil},
-		"a token service that is not there":   {`Bearer realm="http://` + refused + `/token"`, answer(t, `{"token":"a-token"}`), is(syscall.ECONNREFUSED)},
+		"a token service that is not there":   {`Bearer realm="http://` + refused + `/token"`, answer(t, `{"token":"a-token"}`), is(hosterrno.ConnectionRefused)},
 		"a token service answering no JSON":   {`Bearer realm="http://%s/token"`, answer(t, "not JSON"), as[*json.SyntaxError]()},
 		"a token service giving no token":     {`Bearer realm="http://%s/token"`, answer(t, `{}`), nil},
 	} {

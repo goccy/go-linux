@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"testing"
@@ -34,10 +35,12 @@ func cachedFile(t *testing.T, opts oci.Options, id string) string {
 // directory; a user without one has no cache.
 func TestCacheIsInTheUsersCacheDirectory(t *testing.T) {
 	home := t.TempDir()
-	// The user's cache directory is $HOME/Library/Caches on macOS and
-	// $XDG_CACHE_HOME, or else $HOME/.cache, on Linux.
+	// The user's cache directory is $HOME/Library/Caches on macOS,
+	// $XDG_CACHE_HOME, or else $HOME/.cache, on Linux, and
+	// %LocalAppData% on Windows.
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
 	user, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +54,7 @@ func TestCacheIsInTheUsersCacheDirectory(t *testing.T) {
 
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("LocalAppData", "")
 	if images, err := oci.List(oci.Options{}); err == nil {
 		t.Errorf("the cache of a user without a cache directory: %+v", images)
 	}
@@ -107,7 +111,12 @@ func TestOpenAndFindAnImageOfTheCache(t *testing.T) {
 	ref := serveContent(t, repositoryOf(image)) + "/team/app:v1"
 	// The cache's directory is any path, one that would be a pattern
 	// too.
-	for _, dir := range []string{"cache", "cache[1]", "cache[", "*?"} {
+	dirs := []string{"cache", "cache[1]", "cache["}
+	if runtime.GOOS != "windows" {
+		// No file of Windows has * or ? in its name.
+		dirs = append(dirs, "*?")
+	}
+	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
 			opts := oci.Options{CacheDir: filepath.Join(t.TempDir(), dir)}
 			pulled, err := oci.Pull(context.Background(), ref, opts)

@@ -26,7 +26,6 @@ import (
 	"io"
 	"net/netip"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -482,7 +481,7 @@ func (s *Stack) flowFailed(flow *udpFlow, err error) {
 		return
 	}
 	s.closeFlow(flow)
-	if errors.Is(err, syscall.ECONNREFUSED) && len(flow.quote) > 0 {
+	if errors.Is(err, datagramRefused) && len(flow.quote) > 0 {
 		s.icmpUnreachable(flow.quote, guestIP, flow.key.ip, icmpPortUnreachable)
 	}
 }

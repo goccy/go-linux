@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -414,7 +413,7 @@ func TestCopyCarriesFilesInAndOut(t *testing.T) {
 			} else if content, err := io.ReadAll(r); err != nil || !strings.HasPrefix(string(content), "Linux version ") {
 				t.Errorf("/proc/version copied out: %q, %v", content, err)
 			}
-			if _, err := namesOf("/opt/made/here/deep/er/file/."); !errors.Is(err, linux.Errno(syscall.ENOTDIR)) {
+			if _, err := namesOf("/opt/made/here/deep/er/file/."); !errors.Is(err, linux.ENOTDIR) {
 				t.Errorf("copying out a file's /.: %v", err)
 			}
 			// What is not there says so.

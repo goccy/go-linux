@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
+	"github.com/goccy/go-linux/internal/hosterrno"
 	"github.com/goccy/go-linux/internal/ocitest"
 	"github.com/goccy/go-linux/oci"
 )
@@ -207,7 +207,7 @@ func TestLoadRefusesABrokenLayout(t *testing.T) {
 		path string
 		kind errorKind
 	}{
-		"an index.json that is a directory":                         {indexIsADirectory, is(syscall.EISDIR)},
+		"an index.json that is a directory":                         {indexIsADirectory, is(hosterrno.ReadOfDirectory)},
 		"an index.json larger than an image's documents are":        {layoutOf(t, padded(t, index(image.Manifest)), image.Blobs), nil},
 		"an index.json that is not JSON":                            {layoutOf(t, []byte("not JSON"), image.Blobs), as[*json.SyntaxError]()},
 		"a manifest named by a digest that is not SHA-256's":        {layoutOf(t, index("sha256:abc"), image.Blobs), nil},
@@ -258,7 +258,7 @@ func TestLoadRefusesABrokenDockerArchive(t *testing.T) {
 		}, is(fs.ErrNotExist)},
 		"a layer that is a directory": {map[string][]byte{
 			"manifest.json": manifest("config.json", "layer"), "config.json": arm64, "layer/file": layer,
-		}, is(syscall.EISDIR)},
+		}, is(hosterrno.ReadOfDirectory)},
 	} {
 		opts := options(t)
 		image, err := oci.Load(directoryOf(t, c.files), opts)

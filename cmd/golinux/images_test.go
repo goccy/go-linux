@@ -187,8 +187,7 @@ func TestImagesNeedACacheDirectory(t *testing.T) {
 	if err := os.WriteFile(home, []byte("in the way\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	setHome(t, home)
 	layout := testImage(t)
 	for name, subcommand := range map[string]func() int{
 		"images": images,

@@ -284,7 +284,10 @@ const trailerMagic = "go-linux image\n"
 
 // open opens a converted image of the cache.
 func open(path string) (*Image, error) {
-	file, err := os.Open(path)
+	// Opened in its directory, the file is one Remove can remove while
+	// the image is in use, on Windows too: os.Open's files there cannot
+	// be removed until they are closed.
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, err
 	}

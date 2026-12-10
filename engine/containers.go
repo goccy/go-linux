@@ -484,38 +484,44 @@ type bind struct {
 	readOnly    bool
 }
 
-// parseBind reads a bind as the API writes one: HOSTDIR:PATH[:ro|rw].
+// parseBind reads a bind as the API writes one: HOSTDIR:PATH[:OPTIONS].
+// The fields are read from the end: a host directory's path may hold
+// colons of its own (C:\dir on Windows); the path of the container is
+// absolute and the options are not, which tells the two apart.
 func parseBind(text string) (bind, error) {
-	parts := strings.Split(text, ":")
-	if len(parts) < 2 || len(parts) > 3 {
+	end := strings.LastIndexByte(text, ':')
+	if end < 0 {
 		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
 	}
+	host, guest := text[:end], text[end+1:]
+	var options []string
+	if before := strings.LastIndexByte(host, ':'); !path.IsAbs(guest) && before >= 0 && path.IsAbs(host[before+1:]) {
+		host, guest, options = host[:before], host[before+1:], strings.Split(guest, ",")
+	}
 	readOnly := false
-	if len(parts) == 3 {
-		// As docker's: a comma list of options, of which ro is the one
-		// that matters here; the labels of SELinux, the consistency of
-		// a desktop's file sharing, the propagation and nocopy have
-		// nothing to change on a machine.
-		for _, option := range strings.Split(parts[2], ",") {
-			switch option {
-			case "ro":
-				readOnly = true
-			case "rw", "z", "Z", "cached", "delegated", "consistent", "nocopy",
-				"shared", "rshared", "slave", "rslave", "private", "rprivate":
-			default:
-				return bind{}, badRequest("the bind %q: the option %q is not one of docker's", text, option)
-			}
+	// As docker's: a comma list of options, of which ro is the one
+	// that matters here; the labels of SELinux, the consistency of
+	// a desktop's file sharing, the propagation and nocopy have
+	// nothing to change on a machine.
+	for _, option := range options {
+		switch option {
+		case "ro":
+			readOnly = true
+		case "rw", "z", "Z", "cached", "delegated", "consistent", "nocopy",
+			"shared", "rshared", "slave", "rslave", "private", "rprivate":
+		default:
+			return bind{}, badRequest("the bind %q: the option %q is not one of docker's", text, option)
 		}
 	}
 	// A source that is no absolute path is a named volume's, which this
 	// engine has none of.
-	if !filepath.IsAbs(parts[0]) {
+	if !filepath.IsAbs(host) {
 		return bind{}, badRequest("the bind %q: named volumes are not served; a bind's source is a host directory's absolute path", text)
 	}
-	if !path.IsAbs(parts[1]) {
-		return bind{}, badRequest("the bind %q: the path of the container %q is not absolute", text, parts[1])
+	if !path.IsAbs(guest) {
+		return bind{}, badRequest("the bind %q: the path of the container %q is not absolute", text, guest)
 	}
-	return bind{host: parts[0], guest: parts[1], readOnly: readOnly}, nil
+	return bind{host: host, guest: guest, readOnly: readOnly}, nil
 }
 
 // hostPortOf is the port of a published port's address: Publish
