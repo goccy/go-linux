@@ -264,6 +264,12 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 			s.mu.Unlock()
 			return errors.Join(conflict("Conflict. The container name %q is already in use by container %q.", "/"+c.name, other.id), image.Close())
 		}
+		// The list is in the order of creation, which the times tell: a
+		// host's clock may not move between two containers (its ticks
+		// are long on Windows), so this one is made the later.
+		if !c.created.After(other.created) {
+			c.created = other.created.Add(time.Nanosecond)
+		}
 	}
 	s.containers[c.id] = c
 	s.mu.Unlock()
