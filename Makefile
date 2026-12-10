@@ -61,12 +61,15 @@ guest:
 		-ldflags='-s -w -buildid=' -o internal/hostprog/guest.linux-arm64 ./internal/hostprog/guest
 
 # testdata fetches the distribution image the tests boot and verifies it.
+# The checksum is sha256sum's where there is one (Linux, and the shell
+# of Git for Windows) and shasum's elsewhere (macOS).
+SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
 testdata: testdata/alpine.erofs
 
 testdata/alpine.erofs:
 	mkdir -p testdata
 	curl -fsSL -o $@.download $(UNKERNEL_URL)/alpine.erofs
-	echo "$(ALPINE_SHA256)  $@.download" | shasum -a 256 -c -
+	echo "$(ALPINE_SHA256)  $@.download" | $(SHA256SUM) -c -
 	mv $@.download $@
 
 test: testdata

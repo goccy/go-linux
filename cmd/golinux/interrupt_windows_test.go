@@ -32,8 +32,8 @@ func runTests(m *testing.M) int {
 	case errors.As(err, &exit):
 		return exit.ExitCode()
 	default:
-		os.Stderr.WriteString("the tests' process: " + err.Error() + "\n")
-		return 1
+		// The process did not start, or its end is not known.
+		panic(err)
 	}
 }
 
