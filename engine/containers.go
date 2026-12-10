@@ -491,18 +491,22 @@ type bind struct {
 }
 
 // parseBind reads a bind as the API writes one: HOSTDIR:PATH[:OPTIONS].
-// The fields are read from the end: a host directory's path may hold
-// colons of its own (C:\dir on Windows); the path of the container is
-// absolute and the options are not, which tells the two apart.
+// The host directory ends at the first colon that is not its own: a
+// path of Windows starts with a volume that may have one (C:).
 func parseBind(text string) (bind, error) {
-	end := strings.LastIndexByte(text, ':')
+	volumeName := len(filepath.VolumeName(text))
+	end := strings.IndexByte(text[volumeName:], ':')
 	if end < 0 {
 		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
 	}
-	host, guest := text[:end], text[end+1:]
+	host, parts := text[:volumeName+end], strings.Split(text[volumeName+end+1:], ":")
+	if len(parts) > 2 {
+		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
+	}
+	guest := parts[0]
 	var options []string
-	if before := strings.LastIndexByte(host, ':'); !path.IsAbs(guest) && before >= 0 && path.IsAbs(host[before+1:]) {
-		host, guest, options = host[:before], host[before+1:], strings.Split(guest, ",")
+	if len(parts) == 2 {
+		options = strings.Split(parts[1], ",")
 	}
 	readOnly := false
 	// As docker's: a comma list of options, of which ro is the one

@@ -161,17 +161,20 @@ func (d *Dir) Mkdir(path string, perm uint32) error {
 }
 
 // Symlink stores the target with the host's separator, so that the
-// host can follow the link too. A target that has that separator in it
-// as a character of a name would read back as another: it is refused.
+// host can follow the link too. A target the host would read as another
+// is refused: one that has that separator in it as a character of a
+// name, and one that starts as a volume of the host does (a: on
+// Windows), which the host would store as a path of that volume.
 func (d *Dir) Symlink(path, target string) error {
 	name, err := local(path)
 	if err != nil {
 		return err
 	}
-	if filepath.Separator != '/' && strings.ContainsRune(target, filepath.Separator) {
+	hostTarget := filepath.FromSlash(target)
+	if (filepath.Separator != '/' && strings.ContainsRune(target, filepath.Separator)) || filepath.VolumeName(hostTarget) != "" {
 		return p9.EINVAL
 	}
-	return d.root.Symlink(filepath.FromSlash(target), name)
+	return d.root.Symlink(hostTarget, name)
 }
 
 func (d *Dir) Readlink(path string) (string, error) {

@@ -115,13 +115,24 @@ func NewBuilder(out io.WriterAt) (*Builder, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Where the host lets it, the file loses its name at once: it then
+	// goes with its last descriptor, however the process ends.
+	if removedWhileOpen {
+		if err := os.Remove(tails.Name()); err != nil {
+			return nil, errors.Join(err, tails.Close())
+		}
+	}
 	return &Builder{out: out, next: 1, tails: tails}, nil
 }
 
-// Close releases the builder. The file of the tails goes here and not
-// while it is open: Windows removes no file that is open.
+// Close releases the builder, and the file of the tails where it still
+// has its name.
 func (b *Builder) Close() error {
-	return errors.Join(b.tails.Close(), os.Remove(b.tails.Name()))
+	err := b.tails.Close()
+	if !removedWhileOpen {
+		err = errors.Join(err, os.Remove(b.tails.Name()))
+	}
+	return err
 }
 
 // Content stores size bytes from r as the content of a regular file

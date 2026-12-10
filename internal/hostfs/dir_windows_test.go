@@ -65,6 +65,9 @@ func TestDirRefusesNamesWindowsCannotStore(t *testing.T) {
 		wantErrno(t, "link at "+path, dir.Link("/f", path), p9.EINVAL)
 	}
 	wantErrno(t, "a link target with a backslash", dir.Symlink("/l", `a\f`), p9.EINVAL)
+	// A target that starts as a volume does would be stored as a path of
+	// that volume.
+	wantErrno(t, "a link target with a volume's name", dir.Symlink("/l", "a:b"), p9.EINVAL)
 	list, err := os.ReadDir(root)
 	if err != nil || len(list) != 2 {
 		t.Errorf("the host directory holds %v, %v; want a and f", list, err)

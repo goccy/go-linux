@@ -455,53 +455,41 @@ type volume struct {
 // parseVolume reads HOSTDIR:PATH[:ro].
 func parseVolume(spec string) (volume, error) {
 	bad := fmt.Errorf("-v %s: want HOSTDIR:PATH[:ro]", spec)
-	// The fields are read from the end: a host directory's path may hold
-	// colons of its own (C:\dir on Windows), the path in the machine and
-	// the mode do not.
-	var v volume
-	rest, last, ok := cutLast(spec, ":")
-	if !ok {
+	// The host directory ends at the first colon that is not its own:
+	// a path of Windows starts with a volume that may have one (C:).
+	volumeName := len(filepath.VolumeName(spec))
+	end := strings.IndexByte(spec[volumeName:], ':')
+	if end < 0 {
 		return volume{}, bad
 	}
-	if !strings.HasPrefix(last, "/") {
-		switch last {
+	host, parts := spec[:volumeName+end], strings.Split(spec[volumeName+end+1:], ":")
+	if host == "" || len(parts) > 2 || !strings.HasPrefix(parts[0], "/") {
+		return volume{}, bad
+	}
+	// As docker's: a source that is a relative path (./ or ../) is made
+	// absolute; any other that is no absolute path names a volume, which
+	// golinux has none of.
+	if first, _, _ := strings.Cut(filepath.ToSlash(host), "/"); first == "." || first == ".." {
+		absolute, err := filepath.Abs(host)
+		if err != nil {
+			return volume{}, err
+		}
+		host = absolute
+	}
+	if !filepath.IsAbs(host) {
+		return volume{}, fmt.Errorf("-v %s: named volumes are not served; HOSTDIR is a host directory's path", spec)
+	}
+	v := volume{host: host, guest: parts[0]}
+	if len(parts) == 2 {
+		switch parts[1] {
 		case "ro":
 			v.readOnly = true
 		case "rw":
 		default:
 			return volume{}, bad
 		}
-		if rest, last, ok = cutLast(rest, ":"); !ok || !strings.HasPrefix(last, "/") {
-			return volume{}, bad
-		}
-	}
-	if rest == "" {
-		return volume{}, bad
-	}
-	v.host, v.guest = rest, last
-	// As docker's: a source that is a relative path (./ or ../) is made
-	// absolute; any other that is no absolute path names a volume, which
-	// golinux has none of.
-	if first, _, _ := strings.Cut(filepath.ToSlash(v.host), "/"); first == "." || first == ".." {
-		absolute, err := filepath.Abs(v.host)
-		if err != nil {
-			return volume{}, err
-		}
-		v.host = absolute
-	}
-	if !filepath.IsAbs(v.host) {
-		return volume{}, fmt.Errorf("-v %s: named volumes are not served; HOSTDIR is a host directory's path", spec)
 	}
 	return v, nil
-}
-
-// cutLast cuts s around the last sep in it.
-func cutLast(s, sep string) (before, after string, found bool) {
-	i := strings.LastIndex(s, sep)
-	if i < 0 {
-		return s, "", false
-	}
-	return s[:i], s[i+len(sep):], true
 }
 
 // allowRule reads NAME[:PORT] or *.

@@ -47,7 +47,7 @@ func TestParseVolume(t *testing.T) {
 		}
 	}
 	// A source that is neither names a volume, which golinux has none of.
-	for _, spec := range []string{"", host, host + ":relative", ":/data", ":/data:ro", host + ":ro", host + ":/data:x", host + ":/b:ro:more", "a-volume:/data"} {
+	for _, spec := range []string{"", host, host + ":relative", ":/data", ":/data:ro", host + ":ro", host + ":/data:x", host + ":/b:ro:more", host + ":/b:/c", host + ":ro:/b", "a-volume:/data"} {
 		if got, err := parseVolume(spec); err == nil {
 			t.Errorf("%s: read as %+v", spec, got)
 		}

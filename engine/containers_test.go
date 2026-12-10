@@ -102,6 +102,8 @@ func TestStartRefusesWhatCannotRun(t *testing.T) {
 	for name, binds := range map[string][]string{
 		"a bind that is not HOSTDIR:PATH": {"only-one-part"},
 		"a bind to a relative path":       {dir + ":/data", dir + ":relative"},
+		"a bind of more than three parts": {dir + ":/data:ro:more"},
+		"a bind with a path for options":  {dir + ":/data:/more"},
 		"a named volume":                  {"a-named-volume:/data"},
 	} {
 		if status, answer := d.do("POST", "/containers/create", map[string]any{"Image": d.image, "HostConfig": map[string]any{"Binds": binds}}); status != http.StatusBadRequest {
