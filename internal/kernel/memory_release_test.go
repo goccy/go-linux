@@ -61,6 +61,21 @@ func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
 	if raceDetector || testing.Short() {
 		t.Skip("makes more kernels than the address space holds, which takes seconds")
 	}
+	if !closeReleasesMemory {
+		// The memory is the collector's to free: with it running, kernels
+		// of 64 GiB in all, made and closed one after another, do not
+		// run the process out of memory.
+		for range 512 {
+			k, err := kernel.New(kernel.Config{MemoryBytes: 128 << 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := k.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
 	// Nothing but Close frees a reservation while the collector is off.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if before, ok := addressSpace(t); ok {

@@ -440,6 +440,7 @@ func (s *Stack) dialFlow(flow *udpFlow, addr netip.AddrPort) {
 		}
 		return
 	}
+	reportRefusals(conn)
 	flow.conn = conn
 	for _, payload := range flow.waiting {
 		if _, err := conn.Write(payload); err != nil {
