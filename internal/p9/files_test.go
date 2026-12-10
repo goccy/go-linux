@@ -179,7 +179,7 @@ func TestGetattr(t *testing.T) {
 
 	c.walk(0, 1, "f")
 	a := c.getattr(1)
-	if a.valid != 0x7ff || a.qid.typ != 0 || a.mode != 0o100640 || a.uid != p9.DefaultOwner || a.gid != p9.DefaultOwner {
+	if a.valid != 0x7ff || a.qid.typ != 0 || a.mode != 0o100000|guestPerm(0o640) || a.uid != p9.DefaultOwner || a.gid != p9.DefaultOwner {
 		t.Errorf("file: %+v", a)
 	}
 	if a.nlink != 1 || a.size != 1000 || a.blockSize != 4096 || a.blocks != 2 {
@@ -243,7 +243,7 @@ func TestSetattr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Size() != 4 || fi.Mode().Perm() != 0o600 || !fi.ModTime().Equal(mtime) {
+	if fi.Size() != 4 || fi.Mode().Perm() != hostPerm(0o600) || !fi.ModTime().Equal(mtime) {
 		t.Errorf("after the change: %d bytes, mode %v, mtime %v", fi.Size(), fi.Mode(), fi.ModTime())
 	}
 
@@ -271,7 +271,7 @@ func TestSetattr(t *testing.T) {
 	c.walk(0, 3, "h")
 	c.ok(tLopen, uint32(3), uint32(oRdwr))
 	c.ok(tSetattr, setattr(3, setSize|setMode, 0o640, 2, time.Time{}, time.Time{})...)
-	if fi, err := os.Stat(filepath.Join(root, "h")); err != nil || fi.Size() != 2 || fi.Mode().Perm() != 0o640 {
+	if fi, err := os.Stat(filepath.Join(root, "h")); err != nil || fi.Size() != 2 || fi.Mode().Perm() != hostPerm(0o640) {
 		t.Errorf("after the change of an open file: %v, %v", fi, err)
 	}
 	// A handle open for reading only cannot set the size.
