@@ -19,7 +19,7 @@ LINT := go tool -modfile=tools/go.mod golangci-lint
 #
 # The files of no platform it lints are formatted all the same (gofmt),
 # and those of the race detector's build are linted as such once.
-LINT_PLATFORMS ?= linux/arm64 linux/amd64 darwin/arm64
+LINT_PLATFORMS ?= linux/arm64 linux/amd64 darwin/arm64 windows/amd64
 lint: export GOWORK = off
 lint:
 	@set -e; unformatted=$$(gofmt -l .); \
