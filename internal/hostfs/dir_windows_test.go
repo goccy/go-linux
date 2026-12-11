@@ -1,6 +1,8 @@
 package hostfs
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -147,4 +149,38 @@ func TestDirFileNotOpenedForAnAccess(t *testing.T) {
 	closeAtEnd(t, w)
 	_, err = w.ReadAt(make([]byte, 1), 0)
 	wantErrno(t, "a read through a file opened for writing", err, p9.EBADF)
+}
+
+// TestDirRefusesNamesWindowsWouldChange pins that a name that ends in a
+// dot or a space, which Windows drops, is refused: it would be another
+// file than the one the guest named.
+func TestDirRefusesNamesWindowsWouldChange(t *testing.T) {
+	dir, root := openTestDir(t)
+	writeHostFile(t, root, "f", "x", 0o644)
+	for _, path := range []string{"/f.", "/f ", "/f. .", "/d./f"} {
+		_, err := dir.Stat(path)
+		wantErrno(t, "stat of "+path, err, p9.EINVAL)
+		wantErrno(t, "rename to "+path, dir.Rename("/f", path), p9.EINVAL)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "f")); err != nil || string(got) != "x" {
+		t.Errorf("the file after refused renames: %q, %v", got, err)
+	}
+}
+
+// TestDirRenameReplacesAReadOnlyFile pins that a rename replaces a
+// read-only file as on Linux, where the permission to replace it is the
+// directory's.
+func TestDirRenameReplacesAReadOnlyFile(t *testing.T) {
+	dir, root := openTestDir(t)
+	writeHostFile(t, root, "new", "new", 0o644)
+	writeHostFile(t, root, "old", "old", 0o444)
+	if err := dir.Rename("/new", "/old"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "old")); err != nil || string(got) != "new" {
+		t.Errorf("the replaced file: %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the renamed file's old name: %v", err)
+	}
 }

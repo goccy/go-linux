@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,7 +76,7 @@ func remember(opts Options, parsed reference, given string, key digest) error {
 	_, err = part.Write(raw)
 	err = errors.Join(err, part.Close())
 	if err == nil {
-		err = os.Rename(part.Name(), path)
+		err = replaceFile(part.Name(), path)
 	}
 	if err != nil {
 		return fmt.Errorf("oci: %w", errors.Join(err, os.Remove(part.Name())))
@@ -112,7 +113,7 @@ func records(dir string) (map[string]named, error) {
 	}
 	out := map[string]named{}
 	for _, file := range files {
-		raw, err := os.ReadFile(file)
+		raw, err := readRecord(file)
 		if err != nil {
 			continue // removed meanwhile
 		}
@@ -339,4 +340,15 @@ func removeFile(path string) error {
 		return fmt.Errorf("oci: %w", err)
 	}
 	return nil
+}
+
+// readRecord reads a record of the cache as a file another process may
+// replace or remove while it is read.
+func readRecord(path string) ([]byte, error) {
+	f, err := openRemovable(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(f)
+	return raw, errors.Join(err, f.Close())
 }

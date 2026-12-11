@@ -18,6 +18,7 @@ import (
 	"time"
 
 	linux "github.com/goccy/go-linux"
+	"github.com/goccy/go-linux/internal/bindspec"
 	"github.com/goccy/go-linux/oci"
 )
 
@@ -264,12 +265,8 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 			s.mu.Unlock()
 			return errors.Join(conflict("Conflict. The container name %q is already in use by container %q.", "/"+c.name, other.id), image.Close())
 		}
-		// The list is in the order of creation, which the times tell: a
-		// host's clock may not move between two containers (its ticks
-		// are long on Windows), so this one is made the later.
-		if !c.created.After(other.created) {
-			c.created = other.created.Add(time.Nanosecond)
-		}
+		// The list is in the order of creation, which the times tell.
+		c.created = laterThan(c.created, other.created)
 	}
 	s.containers[c.id] = c
 	s.mu.Unlock()
@@ -484,6 +481,16 @@ func unpublish(listening []*linux.PublishedPort) error {
 	return err
 }
 
+// laterThan is t, or a nanosecond after earlier where t is not after
+// it: the host's clock may not move between two events (its ticks are
+// long on Windows), and their order is told by their times.
+func laterThan(t, earlier time.Time) time.Time {
+	if !t.After(earlier) {
+		return earlier.Add(time.Nanosecond)
+	}
+	return t
+}
+
 // bind is a directory of the host bound to a path of the container.
 type bind struct {
 	host, guest string
@@ -491,16 +498,9 @@ type bind struct {
 }
 
 // parseBind reads a bind as the API writes one: HOSTDIR:PATH[:OPTIONS].
-// The host directory ends at the first colon that is not its own: a
-// path of Windows starts with a volume that may have one (C:).
 func parseBind(text string) (bind, error) {
-	volumeName := len(filepath.VolumeName(text))
-	end := strings.IndexByte(text[volumeName:], ':')
-	if end < 0 {
-		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
-	}
-	host, parts := text[:volumeName+end], strings.Split(text[volumeName+end+1:], ":")
-	if len(parts) > 2 {
+	host, parts, ok := bindspec.Split(text)
+	if !ok || len(parts) > 2 {
 		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
 	}
 	guest := parts[0]
@@ -660,7 +660,9 @@ func (c *container) start() (started bool, err error) {
 		}
 		return false, err
 	}
-	c.program, c.state, c.started, c.ports = program, "running", time.Now(), ports
+	// A run is told from the one before by its start, which is after
+	// the container's creation too.
+	c.program, c.state, c.started, c.ports = program, "running", laterThan(laterThan(time.Now(), c.created), c.started), ports
 	vm := c.vm
 	close(c.next)
 	c.next = make(chan struct{})

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -259,3 +261,37 @@ func identifyEntries(f *os.File, entries []p9.DirEntry) error {
 // an open file was not opened for: a handle without the right to read,
 // write or flush answers that access is denied.
 func notOpenedFor(err error) bool { return errors.Is(err, syscall.ERROR_ACCESS_DENIED) }
+
+// keptAsNamed reports whether Windows keeps every name of a path as it
+// is: it drops the dots and spaces a name ends with, so that "f." would
+// be "f", another file than the guest asked for.
+func keptAsNamed(name string) bool {
+	for _, element := range strings.Split(name, string(filepath.Separator)) {
+		if element != "." && strings.TrimRight(element, ". ") != element {
+			return false
+		}
+	}
+	return true
+}
+
+// renameOver renames oldName to newName, replacing a file of that
+// name. Windows refuses to replace a read-only file, which Linux
+// replaces as any other: its write permission is lifted for the rename,
+// and given back if the rename fails all the same.
+func renameOver(root *os.Root, oldName, newName string) error {
+	err := root.Rename(oldName, newName)
+	if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+		return err
+	}
+	fi, statErr := root.Lstat(newName)
+	if statErr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o200 != 0 {
+		return err
+	}
+	if err := root.Chmod(newName, fi.Mode().Perm()|0o200); err != nil {
+		return err
+	}
+	if err := root.Rename(oldName, newName); err != nil {
+		return errors.Join(err, root.Chmod(newName, fi.Mode().Perm()))
+	}
+	return nil
+}

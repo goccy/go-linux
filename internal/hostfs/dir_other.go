@@ -27,6 +27,15 @@ func fileAttr(f *os.File) (p9.Attr, error) {
 	return attrOf(fi), nil
 }
 
+// keptAsNamed reports whether the host keeps every name of a path as
+// it is: here it does.
+func keptAsNamed(string) bool { return true }
+
+// renameOver renames oldName to newName, replacing a file of that name.
+func renameOver(root *os.Root, oldName, newName string) error {
+	return root.Rename(oldName, newName)
+}
+
 // identifyEntries has nothing to add: the entries of a directory come
 // with their identities.
 func identifyEntries(*os.File, []p9.DirEntry) error { return nil }

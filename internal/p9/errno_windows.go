@@ -5,6 +5,7 @@ import "syscall"
 // The error codes of Windows (winerror.h) that its file system calls
 // fail with and package syscall does not name.
 const (
+	errorInvalidFunction     syscall.Errno = 1
 	errorTooManyOpenFiles    syscall.Errno = 4
 	errorInvalidHandle       syscall.Errno = 6
 	errorNotSameDevice       syscall.Errno = 17
@@ -19,6 +20,7 @@ const (
 	errorNegativeSeek        syscall.Errno = 131
 	errorBadPathname         syscall.Errno = 161
 	errorFilenameExcedRange  syscall.Errno = 206
+	errorDeletePending       syscall.Errno = 303
 	errorFileTooLarge        syscall.Errno = 223
 	errorDirectory           syscall.Errno = 267
 	errorTooManyLinks        syscall.Errno = 1142
@@ -69,4 +71,10 @@ var systemErrnos = map[syscall.Errno]Errno{
 	errorCantResolveFilename:         ELOOP,
 	// What is read as a link is none.
 	errorNotAReparsePoint: EINVAL,
+	// An operation the volume does not have, as a link on FAT, which
+	// Linux refuses so too.
+	errorInvalidFunction: EPERM,
+	// A file removed while it is open, where the volume keeps its name
+	// until it is closed: it is gone for every other use.
+	errorDeletePending: ENOENT,
 }

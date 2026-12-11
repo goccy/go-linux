@@ -27,12 +27,16 @@ import (
 //     all, and as writable by all unless the file is read-only; a change
 //     of mode sets or clears read-only by the owner's write bit and
 //     drops the rest.
-//   - A name with a backslash or a colon in it, or one of a device
-//     (NUL, COM1), cannot be stored: it is refused with EINVAL. Names
-//     that differ only in case are one name.
+//   - A name with a backslash or a colon in it, one of a device (NUL,
+//     COM1), or one that ends in a dot or a space (which Windows drops)
+//     cannot be stored: it is refused with EINVAL. Names that differ
+//     only in case are one name.
 //   - The target of a link is stored with backslashes for the host's
 //     own use and read back with slashes, so a target with a backslash
-//     in it is refused with EINVAL.
+//     in it, or one that starts as a drive does (a:), is refused with
+//     EINVAL.
+//   - A read-only file is replaced by a rename as on Linux, where the
+//     permission to replace it is the directory's.
 type Dir struct {
 	root *os.Root
 }
@@ -56,7 +60,7 @@ func (d *Dir) IOFS() fs.FS { return d.root.FS() }
 // EINVAL for a path with a name the host cannot store.
 func local(path string) (string, error) {
 	name, err := filepath.Localize(rel(path))
-	if err != nil {
+	if err != nil || !keptAsNamed(name) {
 		return "", p9.EINVAL
 	}
 	return name, nil
@@ -126,10 +130,27 @@ func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
 			err = p9.EISDIR
 		}
 	}
+	if err == nil {
+		err = notThroughALink(d.root, name)
+	}
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	return dirFile{f}, nil
+}
+
+// notThroughALink is ELOOP where the name is a symbolic link: os.Root
+// follows a link at the end of a path whatever the flags say, and a
+// file system of the server opens the name's own file only.
+func notThroughALink(root *os.Root, name string) error {
+	a, err := pathAttr(root, name)
+	if err != nil {
+		return err
+	}
+	if a.Type == p9.TypeSymlink {
+		return p9.ELOOP
+	}
+	return nil
 }
 
 // Open opens a regular file. Append is the guest's business: its
@@ -234,7 +255,7 @@ func (d *Dir) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return d.root.Rename(oldName, newName)
+	return renameOver(d.root, oldName, newName)
 }
 
 func (d *Dir) Link(target, path string) error {

@@ -385,3 +385,24 @@ func TestDirSetAttr(t *testing.T) {
 		t.Errorf("a change of a missing file: %v", err)
 	}
 }
+
+// TestDirOpensNoLinkAtTheEnd pins that an open of a name that is a
+// symbolic link refuses, as an open with O_NOFOLLOW does: the guest
+// resolves links itself and opens the file a link leads to by its own
+// name.
+func TestDirOpensNoLinkAtTheEnd(t *testing.T) {
+	dir, root := openTestDir(t)
+	writeHostFile(t, root, "f", "x", 0o644)
+	if err := os.Symlink("f", filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := dir.Open("/l", p9.OpenFlags{Read: true})
+	wantErrno(t, "open of a link", err, p9.ELOOP)
+	f, err := dir.Open("/f", p9.OpenFlags{Read: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Error(err)
+	}
+}

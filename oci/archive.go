@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"syscall"
 )
 
 // Load makes the image of an archive: a tar file written by docker
@@ -86,7 +88,21 @@ func openFiles(name string) (files, error) {
 type directory struct{ root *os.Root }
 
 func (d directory) open(name string) (io.ReadCloser, error) {
-	return d.root.Open(filepath.FromSlash(name))
+	f, err := d.root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return nil, err
+	}
+	// A directory is refused as it is opened: reading one fails on
+	// every system, but with an error of each system's own (Windows
+	// says only that the function is not one of the file).
+	info, err := f.Stat()
+	if err == nil && info.IsDir() {
+		err = &fs.PathError{Op: "open", Path: name, Err: syscall.EISDIR}
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
 }
 
 func (d directory) Close() error { return d.root.Close() }

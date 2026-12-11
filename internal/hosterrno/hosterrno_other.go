@@ -11,7 +11,4 @@ const (
 	// ConnectionRefused is the failure to connect where nothing
 	// listens.
 	ConnectionRefused = syscall.ECONNREFUSED
-	// ReadOfDirectory is the failure to read a directory as a file is
-	// read.
-	ReadOfDirectory = syscall.EISDIR
 )

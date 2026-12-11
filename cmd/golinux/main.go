@@ -38,6 +38,7 @@ import (
 
 	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/engine"
+	"github.com/goccy/go-linux/internal/bindspec"
 	"github.com/goccy/go-linux/net"
 	"github.com/goccy/go-linux/oci"
 )
@@ -455,15 +456,8 @@ type volume struct {
 // parseVolume reads HOSTDIR:PATH[:ro].
 func parseVolume(spec string) (volume, error) {
 	bad := fmt.Errorf("-v %s: want HOSTDIR:PATH[:ro]", spec)
-	// The host directory ends at the first colon that is not its own:
-	// a path of Windows starts with a volume that may have one (C:).
-	volumeName := len(filepath.VolumeName(spec))
-	end := strings.IndexByte(spec[volumeName:], ':')
-	if end < 0 {
-		return volume{}, bad
-	}
-	host, parts := spec[:volumeName+end], strings.Split(spec[volumeName+end+1:], ":")
-	if host == "" || len(parts) > 2 || !strings.HasPrefix(parts[0], "/") {
+	host, parts, ok := bindspec.Split(spec)
+	if !ok || host == "" || len(parts) > 2 || !strings.HasPrefix(parts[0], "/") {
 		return volume{}, bad
 	}
 	// As docker's: a source that is a relative path (./ or ../) is made

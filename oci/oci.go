@@ -269,7 +269,7 @@ func cached(key digest, opts Options, from func() (*source, error)) (*Image, err
 	if err := out.Close(); err != nil {
 		return nil, fmt.Errorf("oci: %w", err)
 	}
-	if err := os.Rename(out.Name(), path); err != nil {
+	if err := replaceFile(out.Name(), path); err != nil {
 		return nil, fmt.Errorf("oci: %w", err)
 	}
 	return open(path)

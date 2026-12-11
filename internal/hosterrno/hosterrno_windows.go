@@ -11,8 +11,4 @@ const (
 	// ConnectionRefused is the failure to connect where nothing
 	// listens: WSAECONNREFUSED.
 	ConnectionRefused syscall.Errno = 10061
-	// ReadOfDirectory is the failure to read a directory as a file is
-	// read: ERROR_INVALID_FUNCTION, as a directory opens like a file
-	// and has no read.
-	ReadOfDirectory syscall.Errno = 1
 )
