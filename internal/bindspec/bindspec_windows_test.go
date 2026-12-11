@@ -9,6 +9,8 @@ func TestSplitAfterTheDrive(t *testing.T) {
 		`C:/d:/g:ro`:         {`C:/d`, []string{"/g", "ro"}, true},
 		`c:\:/g`:             {`c:\`, []string{"/g"}, true},
 		`\\?\C:\d:/g`:        {`\\?\C:\d`, []string{"/g"}, true},
+		`\\.\C:\d:/g`:        {`\\.\C:\d`, []string{"/g"}, true},
+		`\??\C:\d:/g`:        {`\??\C:\d`, []string{"/g"}, true},
 		`\\host\share\d:/g`:  {`\\host\share\d`, []string{"/g"}, true},
 		`\\host\share:/g`:    {`\\host\share`, []string{"/g"}, true},
 		`\\host\share:/g:ro`: {`\\host\share`, []string{"/g", "ro"}, true},

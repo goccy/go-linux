@@ -277,21 +277,23 @@ func keptAsNamed(name string) bool {
 // renameOver renames oldName to newName, replacing a file of that
 // name. Windows refuses to replace a read-only file, which Linux
 // replaces as any other: its write permission is lifted for the rename,
-// and given back if the rename fails all the same.
+// and given back if the rename fails all the same. Read-only is the
+// file's, not the name's: a file with other names (hard links) would
+// keep its write permission under them, so it is not replaced.
 func renameOver(root *os.Root, oldName, newName string) error {
 	err := root.Rename(oldName, newName)
 	if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 		return err
 	}
-	fi, statErr := root.Lstat(newName)
-	if statErr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o200 != 0 {
+	replaced, statErr := pathAttr(root, newName)
+	if statErr != nil || replaced.Type != p9.TypeFile || replaced.Nlink != 1 || replaced.Mode&0o200 != 0 {
 		return err
 	}
-	if err := root.Chmod(newName, fi.Mode().Perm()|0o200); err != nil {
-		return err
+	if chmodErr := root.Chmod(newName, 0o666); chmodErr != nil {
+		return errors.Join(err, chmodErr)
 	}
 	if err := root.Rename(oldName, newName); err != nil {
-		return errors.Join(err, root.Chmod(newName, fi.Mode().Perm()))
+		return errors.Join(err, root.Chmod(newName, 0o444))
 	}
 	return nil
 }

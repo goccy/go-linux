@@ -183,4 +183,19 @@ func TestDirRenameReplacesAReadOnlyFile(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, "new")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the renamed file's old name: %v", err)
 	}
+
+	// A read-only file with another name is not replaced: lifting its
+	// read-only would lift it under the other name too.
+	writeHostFile(t, root, "linked", "linked", 0o644)
+	if err := os.Link(filepath.Join(root, "linked"), filepath.Join(root, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "linked"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	writeHostFile(t, root, "newer", "newer", 0o644)
+	wantErrno(t, "rename over a read-only file with two names", dir.Rename("/newer", "/linked"), p9.EACCES)
+	if fi, err := os.Stat(filepath.Join(root, "other")); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the other name of the read-only file: %v, %v", fi, err)
+	}
 }

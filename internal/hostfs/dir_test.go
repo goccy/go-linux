@@ -398,6 +398,13 @@ func TestDirOpensNoLinkAtTheEnd(t *testing.T) {
 	}
 	_, err := dir.Open("/l", p9.OpenFlags{Read: true})
 	wantErrno(t, "open of a link", err, p9.ELOOP)
+	// Refused before it acts: the file the link leads to keeps what it
+	// holds.
+	_, err = dir.Open("/l", p9.OpenFlags{Write: true, Truncate: true})
+	wantErrno(t, "truncating open of a link", err, p9.ELOOP)
+	if got, err := os.ReadFile(filepath.Join(root, "f")); err != nil || string(got) != "x" {
+		t.Errorf("the file a link leads to after a refused truncating open: %q, %v", got, err)
+	}
 	f, err := dir.Open("/f", p9.OpenFlags{Read: true})
 	if err != nil {
 		t.Fatal(err)

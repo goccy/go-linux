@@ -22,7 +22,7 @@ func Split(spec string) (host string, rest []string, ok bool) {
 	return spec[:start+end], strings.Split(spec[start+end+1:], ":"), true
 }
 
-// driveEnd is the length of the drive spec starts with (C: or \\?\C:),
+// driveEnd is the length of the drive spec starts with (C:, \\?\C:),
 // or 0 for a spec that starts with none: filepath.VolumeName says what
 // the host takes for a volume, whose colon, if any, is a drive's only
 // after a letter alone or a device path's prefix.
@@ -33,7 +33,7 @@ func driveEnd(spec string) int {
 		return 0
 	}
 	switch filepath.ToSlash(volume[:n-2]) {
-	case "", `//?/`, `//./`:
+	case "", `//?/`, `//./`, `/??/`:
 		return n
 	}
 	return 0

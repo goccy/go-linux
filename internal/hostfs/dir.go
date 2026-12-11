@@ -95,12 +95,13 @@ func (d *Dir) ReadDir(path string) ([]p9.DirEntry, error) {
 }
 
 // entriesOf lists directory entries for the guest. A name that is not
-// UTF-8 is left out (the guest could not name it), as is an entry that
-// went away while the directory was read.
+// UTF-8, or that the host would read as another (keptAsNamed), is left
+// out (the guest could not name it), as is an entry that went away
+// while the directory was read.
 func entriesOf(list []fs.DirEntry) []p9.DirEntry {
 	out := make([]p9.DirEntry, 0, len(list))
 	for _, e := range list {
-		if !utf8.ValidString(e.Name()) {
+		if !utf8.ValidString(e.Name()) || !keptAsNamed(e.Name()) {
 			continue
 		}
 		fi, err := e.Info()
@@ -119,7 +120,9 @@ func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := d.root.OpenFile(name, flag|openGuard, perm)
+	// The file is truncated once it is known to be the name's own: the
+	// open may have gone through a link (see namedFile).
+	f, err := d.root.OpenFile(name, flag&^os.O_TRUNC|openGuard, perm)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +134,10 @@ func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
 		}
 	}
 	if err == nil {
-		err = notThroughALink(d.root, name)
+		err = namedFile(d.root, name, f)
+	}
+	if err == nil && flag&os.O_TRUNC != 0 {
+		err = f.Truncate(0)
 	}
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
@@ -139,15 +145,22 @@ func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
 	return dirFile{f}, nil
 }
 
-// notThroughALink is ELOOP where the name is a symbolic link: os.Root
-// follows a link at the end of a path whatever the flags say, and a
-// file system of the server opens the name's own file only.
-func notThroughALink(root *os.Root, name string) error {
-	a, err := pathAttr(root, name)
+// namedFile is ELOOP unless f, opened by name, is the file the name
+// names itself: os.Root follows a symbolic link at the end of a path
+// whatever the flags say, and a file system of the server opens the
+// name's own file only. A name that is a link now, or another file than
+// the one opened (a link the open went through was replaced since), is
+// refused.
+func namedFile(root *os.Root, name string, f *os.File) error {
+	named, err := pathAttr(root, name)
 	if err != nil {
 		return err
 	}
-	if a.Type == p9.TypeSymlink {
+	opened, err := fileAttr(f)
+	if err != nil {
+		return err
+	}
+	if named.Type == p9.TypeSymlink || named.Ino != opened.Ino || named.Dev != opened.Dev {
 		return p9.ELOOP
 	}
 	return nil
