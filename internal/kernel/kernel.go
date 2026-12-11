@@ -205,7 +205,8 @@ func (k *Kernel) Run(ctx context.Context) (Result, error) {
 	defer stop()
 	k.starting.Lock()
 	if !k.exited() {
-		k.tasks.spawn(func() { k.entry(k.mod) })
+		mod := k.mod
+		k.tasks.spawn(func() { k.entry(mod) })
 	}
 	k.starting.Unlock()
 	<-k.done
@@ -225,18 +226,24 @@ func (k *Kernel) Run(ctx context.Context) (Result, error) {
 // memory a guest program corrupted might, is stopped there too.
 func (k *Kernel) Close() error {
 	k.exit(Result{Kind: ExitStopped})
-	k.mod.Interrupt()
-	// A Run that is starting has started its first task or seen the
-	// exit before the tasks are waited for.
-	k.starting.Lock()
-	k.starting.Unlock() //nolint:staticcheck // empty on purpose (SA2001): it waits for a Run that is starting
-	k.tasks.running.Wait()
-	// The guest's memory is address space reserved for its largest
-	// size plus guard pages; it goes back now rather than when the
-	// garbage collector gets to the instance.
+	// Once: every call returns when the first has given everything
+	// back, and the module is not touched after that.
 	k.release.Do(func() {
+		k.mod.Interrupt()
+		// A Run that is starting has started its first task or seen the
+		// exit before the tasks are waited for.
+		k.starting.Lock()
+		k.starting.Unlock() //nolint:staticcheck // empty on purpose (SA2001): it waits for a Run that is starting
+		k.tasks.running.Wait()
+		// Where the guest's memory is address space reserved for its
+		// largest size plus guard pages (Unix), it goes back now rather
+		// than when the garbage collector gets to the instance.
 		linuxwasm2go.ReleaseMemory(k.mod)
 		k.jit.release()
+		// Elsewhere the memory is the Go heap's, which the collector
+		// frees once the instance is unreachable: a closed kernel that
+		// is kept holds it no longer.
+		k.mod = nil
 	})
 	return nil
 }
