@@ -58,7 +58,7 @@ are ordinary Linux programs for arm64.
 | --- | --- | --- | --- | --- |
 | What runs it | a library, in your Go process | a daemon (dockerd, containerd) | an OCI runtime (`runsc`) under Docker or containerd | a virtual machine monitor, one process per microVM |
 | What the host needs | nothing but the program: no cgo, root, daemon or KVM | the daemon, root or a rootless setup | Linux; ptrace, seccomp or KVM | Linux with KVM |
-| Host systems | macOS, Linux; amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
+| Host systems | macOS, Linux, and Windows in part (see Requirements); amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
 | Kernel of the workload | its own Linux, in the process | the host's | gVisor's own, a reimplementation of Linux's system calls in user space | its own Linux, in a VM |
 | Isolation | a machine of its own; nothing of the host but what the `Config` grants | namespaces, cgroups, seccomp | system calls answered by a user-space kernel | hardware virtualization |
 | Workload's processor | emulated arm64, on any host's processor (JIT opt-in on arm64 hosts) | native | native | native |
@@ -392,6 +392,30 @@ before it runs.
 
 Go 1.25.12 or newer. The tests of the distribution image need it fetched
 once: `make testdata`.
+
+### Host systems
+
+macOS and Linux, on amd64 and arm64, are supported in full.
+
+Windows, on amd64 and arm64, is supported in part: the tests pass there,
+and these differ from the other hosts.
+
+- **The guest's memory has no guard.** On macOS and Linux the memory of
+  a machine lies in a reservation of its own, where an access outside
+  it faults. On Windows it is memory of the Go heap, and nothing
+  confines an access of the kernel's code outside it: do not take a
+  machine for a boundary against what it runs there.
+- **A machine's memory is committed when it is made**, used or not:
+  many machines at once need that much memory or page file.
+- **A host directory keeps no Linux permissions.** The guest sees its
+  files as `0777`, or `0555` for a read-only one, and a change of the
+  mode changes only that. Names Windows cannot store (with `\` or `:`,
+  or a device's, as `NUL`) are refused.
+- **`golinux run -t`** does not put the console into raw mode.
+- **No release binaries**: `go install` builds `golinux` there.
+
+Other systems and processors Go has (FreeBSD, riscv64, 32-bit and
+big-endian ones) are built for in CI and not tested.
 
 ## License
 
