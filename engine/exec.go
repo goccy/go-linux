@@ -304,17 +304,21 @@ func (s *Server) archiveGet(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusOK)
 		return nil
 	}
-	// The archive is made before the answer begins: a path that is not
-	// there is the API's "not found", not a broken archive.
-	archive := &spool{}
+	archive := &archiveResponse{w: w}
 	if err := vm.CopyFrom(r.Context(), name, archive); err != nil {
+		if archive.started {
+			// An error response cannot replace an archive already in flight.
+			// Abort the response so it does not end like a complete transfer.
+			if r.Context().Err() == nil {
+				s.logf("engine: copy from container %s: %v", r.PathValue("id"), err)
+			}
+			panic(http.ErrAbortHandler)
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return notFound("Could not find the file %s in container %s", name, r.PathValue("id"))
 		}
 		return err
 	}
-	w.WriteHeader(http.StatusOK)
-	w.Write(archive.data) //nolint:errcheck // the response has begun: a write that fails has no client left to tell
 	return nil
 }
 
@@ -433,10 +437,14 @@ func resolvedPath(fsys *linux.FS, name string) (string, error) {
 	return resolved, nil
 }
 
-// spool collects an archive in memory.
-type spool struct{ data []byte }
+// archiveResponse streams the archive and remembers whether its first
+// write committed the success status.
+type archiveResponse struct {
+	w       io.Writer
+	started bool
+}
 
-func (s *spool) Write(p []byte) (int, error) {
-	s.data = append(s.data, p...)
-	return len(p), nil
+func (a *archiveResponse) Write(p []byte) (int, error) {
+	a.started = true
+	return a.w.Write(p)
 }
