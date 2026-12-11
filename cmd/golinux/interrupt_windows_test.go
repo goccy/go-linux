@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"testing"
 )
@@ -18,6 +20,12 @@ const asGroupLeader = "GOLINUX_TEST_PROCESS_GROUP_LEADER"
 // whatever started it as well.
 func runTests(m *testing.M) int {
 	if os.Getenv(asGroupLeader) != "" {
+		endWithTheLauncher()
+		// A break event comes after interruptSelf has returned, on a
+		// thread of its own, maybe once the test that sent it no longer
+		// takes interrupts: this process takes every one, so that none
+		// ends it. No user sends it one: its group has no Ctrl-C.
+		signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 		return m.Run()
 	}
 	cmd := exec.Command(os.Args[0], os.Args[1:]...)
@@ -35,6 +43,24 @@ func runTests(m *testing.M) int {
 		// The process did not start, or its end is not known.
 		panic(err)
 	}
+}
+
+// endWithTheLauncher ends this process when the one that started it
+// ends: Windows ends no process with the one that made it, and the
+// tests would go on alone after `go test` was interrupted or gave up on
+// them.
+func endWithTheLauncher() {
+	launcher, err := os.FindProcess(os.Getppid())
+	if err == nil {
+		go func() {
+			_, err = launcher.Wait()
+			fmt.Fprintln(os.Stderr, "the process that started the tests has ended:", err)
+			os.Exit(1)
+		}()
+		return
+	}
+	fmt.Fprintln(os.Stderr, "the process that started the tests is not there:", err)
+	os.Exit(1)
 }
 
 var generateConsoleCtrlEvent = syscall.NewLazyDLL("kernel32.dll").NewProc("GenerateConsoleCtrlEvent")

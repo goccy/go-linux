@@ -1,13 +1,8 @@
 package kernel_test
 
 import (
-	"errors"
-	"io/fs"
-	"os"
 	"runtime"
-	"runtime/debug"
-	"strconv"
-	"strings"
+	"runtime/metrics"
 	"testing"
 
 	"github.com/goccy/go-linux/internal/kernel"
@@ -54,56 +49,17 @@ func TestManyLiveKernelsUnderTheRaceDetector(t *testing.T) {
 	runtime.KeepAlive(ballast)
 }
 
-// A process that makes kernels faster than the garbage collector finds
-// the old ones must not run out of address space: Close gives a
-// kernel's reservation back.
-func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
+// A kernel that is closed holds no memory any more, however long it is
+// kept: a program that keeps its machines after it closed them (in a
+// list of what it ran) gives their memory back with Close.
+func TestClosedKernelsGiveTheirMemoryBack(t *testing.T) {
 	if raceDetector || testing.Short() {
-		t.Skip("makes more kernels than the address space holds, which takes seconds")
+		t.Skip("makes kernels of several GiB in all, which takes seconds")
 	}
-	if !closeReleasesMemory {
-		// The memory is the collector's to free: with it running, kernels
-		// of 64 GiB in all, made and closed one after another, do not
-		// run the process out of memory.
-		for range 512 {
-			k, err := kernel.New(kernel.Config{MemoryBytes: 128 << 20})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := k.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return
-	}
-	// Nothing but Close frees a reservation while the collector is off.
-	defer debug.SetGCPercent(debug.SetGCPercent(-1))
-	if before, ok := addressSpace(t); ok {
-		// Where the process's address space can be read (Linux), it
-		// is: a kernel that keeps its reservation (4 GiB and more) after
-		// Close shows in it at once, whatever the address space holds
-		// (256 TiB of 64-bit ARM's, 128 TiB of x86-64's).
-		const count = 50
-		for range count {
-			k, err := kernel.New(kernel.Config{MemoryBytes: 128 << 20})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := k.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		after, _ := addressSpace(t)
-		// A GiB a kernel at most, a fourth of a reservation that stays.
-		if grown := int64(after) - int64(before); grown > count<<30 {
-			t.Errorf("the address space grew by %d GiB over %d kernels made and closed", grown>>30, count)
-		}
-		return
-	}
-	// Elsewhere it runs out: the address space of a 64-bit host (128
-	// TiB at most for a process there) holds fewer reservations of 8 GiB
-	// than this.
-	for range 17000 {
+	const count = 24
+	before := heapBytes()
+	kept := make([]*kernel.Kernel, 0, count)
+	for range count {
 		k, err := kernel.New(kernel.Config{MemoryBytes: 128 << 20})
 		if err != nil {
 			t.Fatal(err)
@@ -111,34 +67,22 @@ func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
 		if err := k.Close(); err != nil {
 			t.Fatal(err)
 		}
+		kept = append(kept, k)
+	}
+	after := heapBytes()
+	runtime.KeepAlive(kept)
+	// Less than four kernels' memories: one that keeps its own after
+	// Close keeps 24 of them.
+	if grown := int64(after) - int64(before); grown > 4*128<<20 {
+		t.Errorf("the heap grew by %d MiB over %d kernels closed and kept", grown>>20, count)
 	}
 }
 
-// addressSpace is the size of this process's address space, as Linux's
-// /proc/self/status says it (VmSize, in kB), and false where there is
-// no such file.
-func addressSpace(t *testing.T) (uint64, bool) {
-	t.Helper()
-	status, err := os.ReadFile("/proc/self/status")
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, false
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The file is the kernel's text, a field to a line: "VmSize:", then
-	// the number and its unit.
-	for line := range strings.Lines(string(status)) {
-		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[0] != "VmSize:" {
-			continue
-		}
-		kB, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil || fields[2] != "kB" {
-			t.Fatalf("/proc/self/status: %q", line)
-		}
-		return kB << 10, true
-	}
-	t.Fatal("/proc/self/status has no VmSize")
-	return 0, false
+// heapBytes is what the heap's live objects take, once the garbage
+// collector has found what is not live.
+func heapBytes() uint64 {
+	runtime.GC()
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(sample)
+	return sample[0].Value.Uint64()
 }

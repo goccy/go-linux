@@ -223,8 +223,9 @@ func TestImagesProcessesAreItsOwn(t *testing.T) {
 	// process, and nothing of the machine's own: its session service
 	// is not among them, and cannot be signalled.
 	// The shell's child is "sh" until it has become the sleep it was
-	// started for: the script lists the processes once it has.
-	got := sh(t, vm, `sleep 100 & until [ "$(cat /proc/$!/comm)" = sleep ]; do :; done
+	// started for: the script lists the processes once it has, and ends
+	// with 3 if it does not within some thousand looks.
+	got := sh(t, vm, `sleep 100 & i=0; until [ "$(cat /proc/$!/comm)" = sleep ]; do i=$((i+1)); [ $i -lt 5000 ] || exit 3; done
 		for p in /proc/[0-9]*; do cat $p/comm; done | sort | tr '\n' ' '; kill %1
 		echo; kill -9 -1 2>/dev/null; echo survived`)
 	names, rest, _ := strings.Cut(got, "\n")

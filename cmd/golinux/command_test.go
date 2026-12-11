@@ -126,17 +126,12 @@ func closeAtEnd(t *testing.T, c io.Closer) {
 type timedReader struct {
 	r   io.Reader
 	ctx context.Context
-	// read is where the read under way sends its end, and buf what it
-	// reads into: the caller's buffer is its own again once Read
-	// returns, which a read that outlives the time does not wait for.
-	read chan readEnd
-	buf  []byte
 }
 
 // readEnd is what a read returned.
 type readEnd struct {
-	n   int
-	err error
+	read []byte
+	err  error
 }
 
 // readWithin is a reader of r whose reads fail once limit has passed
@@ -152,18 +147,18 @@ func (r *timedReader) Read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if r.read == nil {
-		r.read = make(chan readEnd, 1)
-		r.buf = make([]byte, len(p))
-		go func(read chan<- readEnd, buf []byte) {
-			n, err := r.r.Read(buf)
-			read <- readEnd{n, err}
-		}(r.read, r.buf)
-	}
+	// The read goes into a buffer of its own: the caller's is its own
+	// again once Read returns, which a read that outlives the time does
+	// not wait for. No read starts after that one: the time has passed.
+	ended := make(chan readEnd, 1)
+	go func() {
+		buf := make([]byte, len(p))
+		n, err := r.r.Read(buf)
+		ended <- readEnd{buf[:n], err}
+	}()
 	select {
-	case end := <-r.read:
-		r.read = nil
-		return copy(p, r.buf[:end.n]), end.err
+	case end := <-ended:
+		return copy(p, end.read), end.err
 	case <-r.ctx.Done():
 		return 0, r.ctx.Err()
 	}

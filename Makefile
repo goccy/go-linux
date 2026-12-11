@@ -61,9 +61,10 @@ guest:
 		-ldflags='-s -w -buildid=' -o internal/hostprog/guest.linux-arm64 ./internal/hostprog/guest
 
 # testdata fetches the distribution image the tests boot and verifies it.
-# The checksum is sha256sum's where there is one (Linux, and the shell
-# of Git for Windows) and shasum's elsewhere (macOS).
-SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
+# The checksum is shasum's where there is one (macOS, and Linux with
+# Perl) and sha256sum's elsewhere (the shell of Git for Windows): a
+# sha256sum of BSD's passes a line it cannot read, shasum fails it.
+SHA256SUM := $(shell command -v shasum >/dev/null 2>&1 && echo shasum -a 256 || echo sha256sum)
 testdata: testdata/alpine.erofs
 
 testdata/alpine.erofs:
