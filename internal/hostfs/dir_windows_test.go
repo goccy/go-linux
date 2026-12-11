@@ -194,7 +194,13 @@ func TestDirRenameReplacesAReadOnlyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeHostFile(t, root, "newer", "newer", 0o644)
-	wantErrno(t, "rename over a read-only file with two names", dir.Rename("/newer", "/linked"), p9.EACCES)
+	// The host's refusal is the one the server answers with EACCES.
+	if err := dir.Rename("/newer", "/linked"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("rename over a read-only file with two names: %v, want a refusal of permission", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "linked")); err != nil || string(got) != "linked" {
+		t.Errorf("the read-only file with two names after a refused rename: %q, %v", got, err)
+	}
 	if fi, err := os.Stat(filepath.Join(root, "other")); err != nil || fi.Mode().Perm()&0o200 != 0 {
 		t.Errorf("the other name of the read-only file: %v, %v", fi, err)
 	}
