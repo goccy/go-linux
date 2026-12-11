@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"bytes"
 	"context"
 	"runtime"
 	"sync"
@@ -8,25 +9,36 @@ import (
 	"weak"
 )
 
-// started is a console that tells when the guest first writes to it:
-// the kernel has run, and has switched between its stacks.
-type started struct {
+// marked is a console that tells when the guest has written a mark.
+type marked struct {
+	mark []byte
+	mu   sync.Mutex
+	out  []byte
 	once sync.Once
-	ran  chan struct{}
+	seen chan struct{}
 }
 
-func (s *started) Write(p []byte) (int, error) {
-	s.once.Do(func() { close(s.ran) })
+func (c *marked) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out = append(c.out, p...)
+	if bytes.Contains(c.out, c.mark) {
+		c.once.Do(func() { close(c.seen) })
+	}
 	return len(p), nil
 }
 
 // A closed kernel holds its module no longer, whether it ran or not:
 // where the guest's memory is the Go heap's, the module is what holds
-// it, and a program may keep a closed machine.
+// it, and a program may keep a closed machine. The kernel that runs is
+// closed with tasks of the guest waiting, each on a stack of its own: a
+// shell's, and a sleep's it started.
 func TestClosedKernelLetsGoOfItsModule(t *testing.T) {
-	for name, run := range map[string]bool{"never run": false, "run": true} {
+	for name, run := range map[string]bool{"never run": false, "closed with tasks waiting": true} {
 		t.Run(name, func(t *testing.T) {
-			console := &started{ran: make(chan struct{})}
+			// The mark is computed, so that the echo of the typed line
+			// is not taken for it.
+			console := &marked{mark: []byte("waiting-2"), seen: make(chan struct{})}
 			k, err := New(Config{MemoryBytes: 128 << 20, Console: console})
 			if err != nil {
 				t.Fatal(err)
@@ -34,23 +46,23 @@ func TestClosedKernelLetsGoOfItsModule(t *testing.T) {
 			mod := weak.Make(k.mod)
 			ended := make(chan error, 1)
 			if run {
+				k.Input([]byte("sleep 100 & echo waiting-$((1+1))\n"))
 				go func() {
 					_, err := k.Run(context.Background())
 					ended <- err
 				}()
-				<-console.ran
+				received(t, console.seen)
 			}
 			if err := k.Close(); err != nil {
 				t.Fatal(err)
 			}
 			if run {
-				if err := <-ended; err != nil {
+				if err := received(t, ended); err != nil {
 					t.Fatal(err)
 				}
 			}
 			// A weak pointer is cleared by the collection that finds its
 			// value unreachable.
-			runtime.GC()
 			runtime.GC()
 			if mod.Value() != nil {
 				t.Error("the module of a closed kernel is still reachable")
