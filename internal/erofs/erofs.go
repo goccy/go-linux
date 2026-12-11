@@ -115,15 +115,25 @@ func NewBuilder(out io.WriterAt) (*Builder, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The file needs no name: it goes with its last descriptor.
-	if err := os.Remove(tails.Name()); err != nil {
-		return nil, errors.Join(err, tails.Close())
+	// Where the host lets it, the file loses its name at once: it then
+	// goes with its last descriptor, however the process ends.
+	if removedWhileOpen {
+		if err := os.Remove(tails.Name()); err != nil {
+			return nil, errors.Join(err, tails.Close())
+		}
 	}
 	return &Builder{out: out, next: 1, tails: tails}, nil
 }
 
-// Close releases the builder.
-func (b *Builder) Close() error { return b.tails.Close() }
+// Close releases the builder, and the file of the tails where it still
+// has its name.
+func (b *Builder) Close() error {
+	err := b.tails.Close()
+	if !removedWhileOpen {
+		err = errors.Join(err, os.Remove(b.tails.Name()))
+	}
+	return err
+}
 
 // Content stores size bytes from r as the content of a regular file
 // that has the extended attributes xattrs, which lie with the inode

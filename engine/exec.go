@@ -11,7 +11,6 @@ import (
 	"path"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	linux "github.com/goccy/go-linux"
@@ -268,7 +267,7 @@ func (s *Server) archivePut(w http.ResponseWriter, r *http.Request) error {
 	case !info.IsDir() && strings.HasSuffix(name, "/"):
 		// The "/" asks for a directory on the way, as a path through a
 		// file does.
-		return &fs.PathError{Op: "extract", Path: name, Err: syscall.ENOTDIR}
+		return &fs.PathError{Op: "extract", Path: name, Err: linux.ENOTDIR}
 	case !info.IsDir():
 		return badRequest("extraction point is not a directory")
 	}
@@ -371,7 +370,7 @@ func describe(fsys *linux.FS, name string) ([]byte, error) {
 		return nil, err
 	}
 	if directory && !info.IsDir() {
-		return nil, &fs.PathError{Op: "stat", Path: name, Err: syscall.ENOTDIR}
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: linux.ENOTDIR}
 	}
 	// As docker's: a link's target is the path it resolves to, every
 	// link on the way followed (a client follows one level, and trusts
@@ -419,7 +418,7 @@ func resolvedPath(fsys *linux.FS, name string) (string, error) {
 			continue
 		}
 		if links++; links > maxLinks {
-			return "", &fs.PathError{Op: "resolve", Path: name, Err: syscall.ELOOP}
+			return "", &fs.PathError{Op: "resolve", Path: name, Err: linux.ELOOP}
 		}
 		target, err := fsys.ReadLink(strings.TrimPrefix(next, "/"))
 		if err != nil {

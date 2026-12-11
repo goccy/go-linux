@@ -18,6 +18,7 @@ import (
 	"time"
 
 	linux "github.com/goccy/go-linux"
+	"github.com/goccy/go-linux/internal/bindspec"
 	"github.com/goccy/go-linux/oci"
 )
 
@@ -264,6 +265,8 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 			s.mu.Unlock()
 			return errors.Join(conflict("Conflict. The container name %q is already in use by container %q.", "/"+c.name, other.id), image.Close())
 		}
+		// The list is in the order of creation, which the times tell.
+		c.created = laterThan(c.created, other.created)
 	}
 	s.containers[c.id] = c
 	s.mu.Unlock()
@@ -478,44 +481,57 @@ func unpublish(listening []*linux.PublishedPort) error {
 	return err
 }
 
+// laterThan is t, or a nanosecond after earlier where t is not after
+// it: the host's clock may not move between two events (its ticks are
+// long on Windows), and their order is told by their times.
+func laterThan(t, earlier time.Time) time.Time {
+	if !t.After(earlier) {
+		return earlier.Add(time.Nanosecond)
+	}
+	return t
+}
+
 // bind is a directory of the host bound to a path of the container.
 type bind struct {
 	host, guest string
 	readOnly    bool
 }
 
-// parseBind reads a bind as the API writes one: HOSTDIR:PATH[:ro|rw].
+// parseBind reads a bind as the API writes one: HOSTDIR:PATH[:OPTIONS].
 func parseBind(text string) (bind, error) {
-	parts := strings.Split(text, ":")
-	if len(parts) < 2 || len(parts) > 3 {
+	host, parts, ok := bindspec.Split(text)
+	if !ok || len(parts) > 2 {
 		return bind{}, badRequest("the bind %q is not HOSTDIR:PATH[:OPTIONS]", text)
 	}
+	guest := parts[0]
+	var options []string
+	if len(parts) == 2 {
+		options = strings.Split(parts[1], ",")
+	}
 	readOnly := false
-	if len(parts) == 3 {
-		// As docker's: a comma list of options, of which ro is the one
-		// that matters here; the labels of SELinux, the consistency of
-		// a desktop's file sharing, the propagation and nocopy have
-		// nothing to change on a machine.
-		for _, option := range strings.Split(parts[2], ",") {
-			switch option {
-			case "ro":
-				readOnly = true
-			case "rw", "z", "Z", "cached", "delegated", "consistent", "nocopy",
-				"shared", "rshared", "slave", "rslave", "private", "rprivate":
-			default:
-				return bind{}, badRequest("the bind %q: the option %q is not one of docker's", text, option)
-			}
+	// As docker's: a comma list of options, of which ro is the one
+	// that matters here; the labels of SELinux, the consistency of
+	// a desktop's file sharing, the propagation and nocopy have
+	// nothing to change on a machine.
+	for _, option := range options {
+		switch option {
+		case "ro":
+			readOnly = true
+		case "rw", "z", "Z", "cached", "delegated", "consistent", "nocopy",
+			"shared", "rshared", "slave", "rslave", "private", "rprivate":
+		default:
+			return bind{}, badRequest("the bind %q: the option %q is not one of docker's", text, option)
 		}
 	}
 	// A source that is no absolute path is a named volume's, which this
 	// engine has none of.
-	if !filepath.IsAbs(parts[0]) {
+	if !filepath.IsAbs(host) {
 		return bind{}, badRequest("the bind %q: named volumes are not served; a bind's source is a host directory's absolute path", text)
 	}
-	if !path.IsAbs(parts[1]) {
-		return bind{}, badRequest("the bind %q: the path of the container %q is not absolute", text, parts[1])
+	if !path.IsAbs(guest) {
+		return bind{}, badRequest("the bind %q: the path of the container %q is not absolute", text, guest)
 	}
-	return bind{host: parts[0], guest: parts[1], readOnly: readOnly}, nil
+	return bind{host: host, guest: guest, readOnly: readOnly}, nil
 }
 
 // hostPortOf is the port of a published port's address: Publish
@@ -644,7 +660,9 @@ func (c *container) start() (started bool, err error) {
 		}
 		return false, err
 	}
-	c.program, c.state, c.started, c.ports = program, "running", time.Now(), ports
+	// A run is told from the one before by its start, which is after
+	// the container's creation too.
+	c.program, c.state, c.started, c.ports = program, "running", laterThan(laterThan(time.Now(), c.created), c.started), ports
 	vm := c.vm
 	close(c.next)
 	c.next = make(chan struct{})

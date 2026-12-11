@@ -263,7 +263,7 @@ func TestStatFS(t *testing.T) {
 	files := f.u64()
 	f.u64()
 	f.u64()
-	if namelen := f.u32(); magic != 0x01021997 || bsize != want.BlockSize || blocks != want.Blocks || files == 0 || namelen != 255 {
+	if namelen := f.u32(); magic != 0x01021997 || bsize != want.BlockSize || blocks != want.Blocks || (files != 0) != hostCountsFiles || namelen != 255 {
 		t.Errorf("statfs: magic %#x, block size %d, %d blocks, %d files, names of %d; want %+v", magic, bsize, blocks, files, namelen, want)
 	}
 	c.fails(p9.EBADF, tStatfs, uint32(9))

@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -109,11 +108,7 @@ func startRun(t *testing.T, args ...string) *running {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := stdin.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	closeAtEnd(t, stdin)
 	return startRunWithInput(t, stdin, args...)
 }
 
@@ -124,25 +119,18 @@ func startRunWithInput(t *testing.T, stdin *os.File, args ...string) *running {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, stderr)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, r)
+	restore := swapStandardFiles(standardFiles{stdin, w, stderr})
 	// An output that does not come, or does not end, is a failure, not a
 	// wait for the test's timeout: what the tests read comes within
 	// seconds.
-	if err := r.SetReadDeadline(time.Now().Add(testDeadline)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, file := range []*os.File{stderr, r} {
-			if err := file.Close(); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	restore := swapStandardFiles(standardFiles{stdin, w, stderr})
-	ran := &running{t: t, stdout: bufio.NewReader(r), stderr: stderr.Name(), ended: make(chan struct{})}
+	stdout := bufio.NewReader(readWithin(t, r, testDeadline))
+	ran := &running{t: t, stdout: stdout, stderr: stderr.Name(), ended: make(chan struct{})}
 	go func() {
 		defer close(ran.ended)
 		ran.code = run(args)
@@ -177,7 +165,7 @@ func interruptUntil(t *testing.T, ended <-chan struct{}) {
 	defer signal.Stop(taken)
 	deadline := time.After(testDeadline)
 	for {
-		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		if err := interruptSelf(); err != nil {
 			t.Error(err)
 			return
 		}
@@ -295,7 +283,7 @@ func TestRunStopsTheProgramWhenInterrupted(t *testing.T) {
 	if line := ran.line(); line != "ready\n" {
 		t.Fatalf("the program's first line: %q", line)
 	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+	if err := interruptSelf(); err != nil {
 		t.Fatal(err)
 	}
 	if code, stdout, stderr := ran.end(); code != 9 || stdout != "stopping\n" || stderr != "" {

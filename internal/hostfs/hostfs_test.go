@@ -59,7 +59,7 @@ func TestDirNeverLeavesItsDirectory(t *testing.T) {
 	if a, err := dir.Stat("/out"); err != nil || a.Type != p9.TypeSymlink {
 		t.Errorf("a link out of the directory: %+v, %v", a, err)
 	}
-	if target, err := dir.Readlink("/file"); err != nil || target != filepath.Join(outside, "secret") {
+	if target, err := dir.Readlink("/file"); err != nil || target != filepath.ToSlash(filepath.Join(outside, "secret")) {
 		t.Errorf("readlink: %q, %v", target, err)
 	}
 	for _, path := range []string{"/out/secret", "/file", "/../secret"} {

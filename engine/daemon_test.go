@@ -3,10 +3,10 @@ package engine_test
 import (
 	"errors"
 	"net"
-	"syscall"
 	"testing"
 
 	"github.com/goccy/go-linux/engine"
+	"github.com/goccy/go-linux/internal/hosterrno"
 	"github.com/goccy/go-linux/oci"
 )
 
@@ -28,7 +28,7 @@ func TestListenFailsOnAnAddressInUse(t *testing.T) {
 		}
 		t.Fatal("a daemon listens on an address in use")
 	}
-	if !errors.Is(err, syscall.EADDRINUSE) {
+	if !errors.Is(err, hosterrno.AddressInUse) {
 		t.Errorf("the failure to listen: %v", err)
 	}
 }

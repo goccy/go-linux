@@ -74,6 +74,13 @@ func TestDirIOFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeHostFile(t, root, "sub/b.txt", "beta", 0o644)
+	// A directory's listing and the directory itself must agree on its
+	// times. Windows brings the listing up to date when the times are
+	// set, not when a file made in the directory changes them.
+	settled := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(root, "sub"), settled, settled); err != nil {
+		t.Fatal(err)
+	}
 	if err := fstest.TestFS(dir.IOFS(), "a.txt", "sub/b.txt"); err != nil {
 		t.Error(err)
 	}
@@ -100,13 +107,13 @@ func TestDirStat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Type != p9.TypeFile || a.Mode != 0o755 || a.Size != 5 || !a.MTime.Equal(mtime) {
+	if a.Type != p9.TypeFile || a.Mode != guestPerm(0o755) || a.Size != 5 || !a.MTime.Equal(mtime) {
 		t.Errorf("file: %+v", a)
 	}
 	if a.Ino == 0 || a.Nlink != 1 {
 		t.Errorf("file: inode %d, %d links; want the host's", a.Ino, a.Nlink)
 	}
-	if a, err := dir.Stat("/sub"); err != nil || a.Type != p9.TypeDir || a.Mode != 0o750 || a.Size != 0 {
+	if a, err := dir.Stat("/sub"); err != nil || a.Type != p9.TypeDir || a.Mode != guestPerm(0o750) || a.Size != 0 {
 		t.Errorf("directory: %+v, %v", a, err)
 	}
 	if a, err := dir.Stat("/link"); err != nil || a.Type != p9.TypeSymlink || a.Size != 4 {
@@ -223,7 +230,7 @@ func TestDirFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, err := dir.Stat("/f"); err != nil || a.Mode != 0o600 {
+	if a, err := dir.Stat("/f"); err != nil || a.Mode != guestPerm(0o600) {
 		t.Errorf("created: %+v, %v", a, err)
 	}
 	if _, err := f.WriteAt([]byte("0123456789"), 0); err != nil {
@@ -259,7 +266,7 @@ func TestDirChanges(t *testing.T) {
 	if err := dir.Mkdir("/d", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := dir.Stat("/d"); err != nil || a.Type != p9.TypeDir || a.Mode != 0o700 {
+	if a, err := dir.Stat("/d"); err != nil || a.Type != p9.TypeDir || a.Mode != guestPerm(0o700) {
 		t.Errorf("made directory: %+v, %v", a, err)
 	}
 	if err := dir.Mkdir("/d", 0o700); !errors.Is(err, fs.ErrExist) {
@@ -276,7 +283,7 @@ func TestDirChanges(t *testing.T) {
 		t.Error("readlink of a regular file")
 	}
 	// The guest could not name a target that is not UTF-8.
-	if err := os.Symlink("\xff", filepath.Join(root, "bad")); err != nil {
+	if err := os.Symlink(notUTF8, filepath.Join(root, "bad")); err != nil {
 		t.Fatal(err)
 	}
 	_, err := dir.Readlink("/bad")
@@ -339,7 +346,7 @@ func TestDirSetAttr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Size() != 3 || fi.Mode().Perm() != 0o600 || !fi.ModTime().Equal(mtime) {
+	if fi.Size() != 3 || fi.Mode().Perm() != hostPerm(0o600) || !fi.ModTime().Equal(mtime) {
 		t.Errorf("after the change: size %d, mode %v, mtime %v", fi.Size(), fi.Mode(), fi.ModTime())
 	}
 
@@ -356,7 +363,7 @@ func TestDirSetAttr(t *testing.T) {
 	if err := dir.SetAttr("/f", p9.SetAttr{Mode: &mode}); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := dir.Stat("/f"); err != nil || a.Mode != 0o600 || !a.MTime.Equal(mtime) {
+	if a, err := dir.Stat("/f"); err != nil || a.Mode != guestPerm(0o600) || !a.MTime.Equal(mtime) {
 		t.Errorf("after a change of the mode: %+v, %v", a, err)
 	}
 
@@ -365,7 +372,7 @@ func TestDirSetAttr(t *testing.T) {
 	if err := dir.SetAttr("/link", p9.SetAttr{Mode: &other}); err != nil {
 		t.Errorf("a mode change of a link: %v", err)
 	}
-	if a, err := dir.Stat("/f"); err != nil || a.Mode != 0o600 {
+	if a, err := dir.Stat("/f"); err != nil || a.Mode != guestPerm(0o600) {
 		t.Errorf("the link's target after a mode change of the link: %+v, %v", a, err)
 	}
 	wantErrno(t, "a size change of a link", dir.SetAttr("/link", p9.SetAttr{Size: &size}), p9.EINVAL)
@@ -376,5 +383,33 @@ func TestDirSetAttr(t *testing.T) {
 	}
 	if err := dir.SetAttr("/missing", p9.SetAttr{Mode: &mode}); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a change of a missing file: %v", err)
+	}
+}
+
+// TestDirOpensNoLinkAtTheEnd pins that an open of a name that is a
+// symbolic link refuses, as an open with O_NOFOLLOW does: the guest
+// resolves links itself and opens the file a link leads to by its own
+// name.
+func TestDirOpensNoLinkAtTheEnd(t *testing.T) {
+	dir, root := openTestDir(t)
+	writeHostFile(t, root, "f", "x", 0o644)
+	if err := os.Symlink("f", filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := dir.Open("/l", p9.OpenFlags{Read: true})
+	wantErrno(t, "open of a link", err, p9.ELOOP)
+	// Refused before it acts: the file the link leads to keeps what it
+	// holds.
+	_, err = dir.Open("/l", p9.OpenFlags{Write: true, Truncate: true})
+	wantErrno(t, "truncating open of a link", err, p9.ELOOP)
+	if got, err := os.ReadFile(filepath.Join(root, "f")); err != nil || string(got) != "x" {
+		t.Errorf("the file a link leads to after a refused truncating open: %q, %v", got, err)
+	}
+	f, err := dir.Open("/f", p9.OpenFlags{Read: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Error(err)
 	}
 }

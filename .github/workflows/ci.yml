@@ -46,7 +46,20 @@ jobs:
             runner: ubuntu-24.04-arm
           - name: darwin/arm64
             runner: macos-latest
+          # Windows commits a machine's memory when it is allocated, used
+          # or not, so the packages' tests run two at a time there: every
+          # package's at once commit more than the runner has.
+          - name: windows/amd64
+            runner: windows-latest
+            flags: -p 2
+          - name: windows/arm64
+            runner: windows-11-arm
+            flags: -p 2
     runs-on: ${{ matrix.runner }}
+    # The Makefile's recipes are a POSIX shell's, on Windows too.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -61,7 +74,41 @@ jobs:
       - name: Fetch the test image
         run: make testdata
       - name: go test
-        run: go test -count=1 -timeout 45m ./...
+        run: go test -count=1 -timeout 45m ${{ matrix.flags }} ./...
+
+  # The platforms no test job runs on: the module and its tests compile
+  # for them, which a file constrained to the tested platforms by mistake
+  # would break. They cover a system that is neither Linux, macOS nor
+  # Windows, a processor that is neither amd64 nor arm64, a 32-bit one
+  # and a big-endian one.
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: freebsd
+            goarch: amd64
+          - goos: linux
+            goarch: riscv64
+          - goos: linux
+            goarch: "386"
+          - goos: linux
+            goarch: s390x
+    runs-on: ubuntu-latest
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go build
+        run: go build ./...
+      # go vet compiles the tests as well.
+      - name: go vet
+        run: go vet ./...
 
   coverage:
     name: Coverage (linux/arm64)

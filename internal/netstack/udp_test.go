@@ -52,8 +52,8 @@ func listenUDP(t *testing.T) net.PacketConn {
 // listens on.
 //
 // A port of 20000 to 29999 is no listener's of port 0: those are given
-// from 32768 up on Linux and 49152 up on macOS. One that is free now
-// stays free, unless something asks for it by its number.
+// from 32768 up on Linux and 49152 up on macOS and Windows. One that is
+// free now stays free, unless something asks for it by its number.
 func unusedUDPPort(t *testing.T) string {
 	t.Helper()
 	for port := 20000 + rand.IntN(10000); ; port = 20000 + (port-20000+1)%10000 {

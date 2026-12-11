@@ -32,18 +32,22 @@ func TestParseVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An absolute path of this system: on Windows it has a colon of its
+	// own, after the drive's letter.
+	host := filepath.Join(wd, "host", "dir")
 	for spec, want := range map[string]volume{
-		"/host/dir:/data":     {"/host/dir", "/data", false},
+		host + ":/data":       {host, "/data", false},
 		"./relative:/data:ro": {filepath.Join(wd, "relative"), "/data", true},
 		"../up:/data":         {filepath.Join(filepath.Dir(wd), "up"), "/data", false},
-		"/host/dir:/data:rw":  {"/host/dir", "/data", false},
+		host + ":/data:rw":    {host, "/data", false},
+		host + ":/data:ro":    {host, "/data", true},
 	} {
 		if got, err := parseVolume(spec); err != nil || got != want {
 			t.Errorf("%s: %+v, %v; want %+v", spec, got, err, want)
 		}
 	}
 	// A source that is neither names a volume, which golinux has none of.
-	for _, spec := range []string{"", "/host", "/host:relative", ":/data", "/host:/data:x", "/a:/b:ro:more", "a-volume:/data"} {
+	for _, spec := range []string{"", host, host + ":relative", ":/data", ":/data:ro", host + ":ro", host + ":/data:x", host + ":/b:ro:more", host + ":/b:/c", host + ":ro:/b", "a-volume:/data"} {
 		if got, err := parseVolume(spec); err == nil {
 			t.Errorf("%s: read as %+v", spec, got)
 		}

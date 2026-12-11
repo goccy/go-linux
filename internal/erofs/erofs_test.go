@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,10 +47,10 @@ func (tr *tree) dir(path string) *erofs.Node {
 
 // add puts a file in the tree; say is what `stat -c '%f %u:%g %s'` and
 // the test's own additions report of it.
-func (tr *tree) add(path string, n *erofs.Node, say string) {
+func (tr *tree) add(name string, n *erofs.Node, say string) {
 	n.Mtime = mtime
-	tr.dir(filepath.Dir(path)).Entries[filepath.Base(path)] = n
-	tr.want = append(tr.want, path+" "+say)
+	tr.dir(path.Dir(name)).Entries[path.Base(name)] = n
+	tr.want = append(tr.want, name+" "+say)
 }
 
 func (tr *tree) file(path string, content []byte, mode, uid, gid uint32) *erofs.Node {

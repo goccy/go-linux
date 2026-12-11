@@ -160,7 +160,11 @@ func TestFinishReportsAnImageThatCannotBeWritten(t *testing.T) {
 // holds the small files' content.
 func TestNewBuilderNeedsATemporaryFile(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("TMPDIR", filepath.Join(base, "missing"))
+	// The directory for temporary files is $TMPDIR, and %TMP% or else
+	// %TEMP% on Windows.
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, filepath.Join(base, "missing"))
+	}
 	out, err := os.Create(filepath.Join(base, "image.erofs"))
 	if err != nil {
 		t.Fatal(err)

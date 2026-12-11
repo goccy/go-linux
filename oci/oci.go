@@ -269,7 +269,7 @@ func cached(key digest, opts Options, from func() (*source, error)) (*Image, err
 	if err := out.Close(); err != nil {
 		return nil, fmt.Errorf("oci: %w", err)
 	}
-	if err := os.Rename(out.Name(), path); err != nil {
+	if err := replaceFile(out.Name(), path); err != nil {
 		return nil, fmt.Errorf("oci: %w", err)
 	}
 	return open(path)
@@ -284,7 +284,7 @@ const trailerMagic = "go-linux image\n"
 
 // open opens a converted image of the cache.
 func open(path string) (*Image, error) {
-	file, err := os.Open(path)
+	file, err := openRemovable(path)
 	if err != nil {
 		return nil, err
 	}

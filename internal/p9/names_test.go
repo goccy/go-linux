@@ -102,7 +102,7 @@ func TestMkdirAndSymlink(t *testing.T) {
 	}
 	// The host may take bits away (its umask), but no more.
 	fi, err := os.Stat(filepath.Join(root, "d"))
-	if err != nil || !fi.IsDir() || fi.Mode().Perm()&^0o750 != 0 || fi.Mode().Perm()&0o700 != 0o700 {
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&^hostDirPerm(0o750) != 0 || fi.Mode().Perm()&0o700 != 0o700 {
 		t.Errorf("the host directory: %v, %v", fi, err)
 	}
 	c.fails(p9.EEXIST, tMkdir, uint32(0), "d", uint32(0o750), uint32(0))

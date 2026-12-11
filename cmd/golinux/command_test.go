@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +26,7 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runTests(m))
 }
 
 // command runs golinux with args in a process of its own, as a user
@@ -106,6 +108,62 @@ func call(t *testing.T, stdin string, subcommand func() int) (code int, stdout, 
 	return code, readFile(t, filepath.Join(dir, "stdout")), readFile(t, filepath.Join(dir, "stderr"))
 }
 
+// closeAtEnd closes a file of the test when the test ends: before the
+// test's directories are removed, which is when a file made in one
+// after this call has to be closed.
+func closeAtEnd(t *testing.T, c io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// timedReader reads what a command writes to a pipe, until a time: a
+// read that has not ended by then fails, as one of a file with a read
+// deadline does. (A pipe takes no deadline on every system.)
+type timedReader struct {
+	r   io.Reader
+	ctx context.Context
+}
+
+// readEnd is what a read returned.
+type readEnd struct {
+	read []byte
+	err  error
+}
+
+// readWithin is a reader of r whose reads fail once limit has passed
+// from now.
+func readWithin(t *testing.T, r io.Reader, limit time.Duration) *timedReader {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	t.Cleanup(cancel)
+	return &timedReader{r: r, ctx: ctx}
+}
+
+func (r *timedReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	// The read goes into a buffer of its own: the caller's is its own
+	// again once Read returns, which a read that outlives the time does
+	// not wait for. No read starts after that one: the time has passed.
+	ended := make(chan readEnd, 1)
+	go func() {
+		buf := make([]byte, len(p))
+		n, err := r.r.Read(buf)
+		ended <- readEnd{buf[:n], err}
+	}()
+	select {
+	case end := <-ended:
+		return copy(p, end.read), end.err
+	case <-r.ctx.Done():
+		return 0, r.ctx.Err()
+	}
+}
+
 // readFile is the content of a file.
 func readFile(t *testing.T, name string) string {
 	t.Helper()
@@ -120,9 +178,17 @@ func readFile(t *testing.T, name string) string {
 // keeps its images, at a directory of the test's.
 func useTestCache(t *testing.T) {
 	t.Helper()
-	home := t.TempDir()
+	setHome(t, t.TempDir())
+}
+
+// setHome makes home the user's home directory, with the user's cache
+// directory below it: $HOME/Library/Caches on macOS, $XDG_CACHE_HOME,
+// or else $HOME/.cache, on Linux, and %LocalAppData% on Windows.
+func setHome(t *testing.T, home string) {
+	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("LocalAppData", filepath.Join(home, "AppData", "Local"))
 }
 
 // testImage is the test image as an OCI image layout, a path the

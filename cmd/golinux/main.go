@@ -38,6 +38,7 @@ import (
 
 	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/engine"
+	"github.com/goccy/go-linux/internal/bindspec"
 	"github.com/goccy/go-linux/net"
 	"github.com/goccy/go-linux/oci"
 )
@@ -454,16 +455,15 @@ type volume struct {
 
 // parseVolume reads HOSTDIR:PATH[:ro].
 func parseVolume(spec string) (volume, error) {
-	parts := strings.Split(spec, ":")
 	bad := fmt.Errorf("-v %s: want HOSTDIR:PATH[:ro]", spec)
-	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || !strings.HasPrefix(parts[1], "/") {
+	host, parts, ok := bindspec.Split(spec)
+	if !ok || host == "" || len(parts) > 2 || !strings.HasPrefix(parts[0], "/") {
 		return volume{}, bad
 	}
 	// As docker's: a source that is a relative path (./ or ../) is made
 	// absolute; any other that is no absolute path names a volume, which
 	// golinux has none of.
-	host := parts[0]
-	if host == "." || host == ".." || strings.HasPrefix(host, "./") || strings.HasPrefix(host, "../") {
+	if first, _, _ := strings.Cut(filepath.ToSlash(host), "/"); first == "." || first == ".." {
 		absolute, err := filepath.Abs(host)
 		if err != nil {
 			return volume{}, err
@@ -473,9 +473,9 @@ func parseVolume(spec string) (volume, error) {
 	if !filepath.IsAbs(host) {
 		return volume{}, fmt.Errorf("-v %s: named volumes are not served; HOSTDIR is a host directory's path", spec)
 	}
-	v := volume{host: host, guest: parts[1]}
-	if len(parts) == 3 {
-		switch parts[2] {
+	v := volume{host: host, guest: parts[0]}
+	if len(parts) == 2 {
+		switch parts[1] {
 		case "ro":
 			v.readOnly = true
 		case "rw":

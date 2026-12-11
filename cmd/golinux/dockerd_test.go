@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -97,26 +96,17 @@ func TestDockerdServesTheEngineAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, stdin)
 	stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, stdout)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What the daemon says comes within seconds: a message that does not
-	// is a failure, not a wait for the test's timeout.
-	if err := r.SetReadDeadline(time.Now().Add(testDeadline)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, file := range []*os.File{stdin, stdout, r} {
-			if err := file.Close(); err != nil {
-				t.Error(err)
-			}
-		}
-	})
+	closeAtEnd(t, r)
 	restore := swapStandardFiles(standardFiles{stdin, stdout, w})
 	var code int
 	served := make(chan struct{})
@@ -132,7 +122,9 @@ func TestDockerdServesTheEngineAPI(t *testing.T) {
 	// would be.
 	t.Cleanup(func() { interruptUntil(t, served) })
 	// The daemon tells where it serves once it takes interrupts.
-	messages := bufio.NewReader(r)
+	// What it says comes within seconds: a message that does not is a
+	// failure, not a wait for the test's timeout.
+	messages := bufio.NewReader(readWithin(t, r, testDeadline))
 	if line, err := messages.ReadString('\n'); err != nil || line != "golinux: serving the Docker Engine API; use it with DOCKER_HOST=unix://"+socket+"\n" {
 		t.Fatalf("the daemon's first message: %q, %v", line, err)
 	}
@@ -159,7 +151,7 @@ func TestDockerdServesTheEngineAPI(t *testing.T) {
 		t.Errorf("the container's output: %q", logs)
 	}
 
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+	if err := interruptSelf(); err != nil {
 		t.Fatal(err)
 	}
 	select {

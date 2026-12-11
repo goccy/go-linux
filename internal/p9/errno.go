@@ -56,7 +56,9 @@ var errnoNames = map[Errno]string{
 }
 
 // hostErrnos maps the host's system call errors to Linux's by meaning:
-// the numbers differ between systems.
+// the numbers differ between systems. These are the errors every
+// system names; systemErrnos holds the ones only the host's system has
+// and is asked first.
 var hostErrnos = map[syscall.Errno]Errno{
 	syscall.EPERM: EPERM, syscall.ENOENT: ENOENT, syscall.EIO: EIO, syscall.EBADF: EBADF,
 	syscall.EACCES: EACCES, syscall.EBUSY: EBUSY, syscall.EEXIST: EEXIST, syscall.EXDEV: EXDEV,
@@ -75,6 +77,9 @@ func errnoOf(err error) Errno {
 	}
 	var host syscall.Errno
 	if errors.As(err, &host) {
+		if e, ok := systemErrnos[host]; ok {
+			return e
+		}
 		if e, ok := hostErrnos[host]; ok {
 			return e
 		}

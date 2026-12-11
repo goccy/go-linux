@@ -65,8 +65,8 @@ func TestHostDirMountReadsAndWritesTheHostDirectory(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(root, "sub", "new.txt")); err != nil || string(data) != "from the guest\nmore\n" {
 		t.Errorf("host sees %q, %v", data, err)
 	}
-	if fi, err := os.Stat(filepath.Join(root, "sub", "new.txt")); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("host mode %v, %v; want 0600", fi.Mode(), err)
+	if fi, err := os.Stat(filepath.Join(root, "sub", "new.txt")); err != nil || fi.Mode().Perm() != hostPerm(0o600) {
+		t.Errorf("host mode %v, %v; want %v", fi.Mode(), err, hostPerm(0o600))
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "deep", "er", "moved.txt")); err != nil || string(data) != "from the host\n" {
 		t.Errorf("renamed file %q, %v", data, err)

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	stdnet "net"
-	"syscall"
 	"testing"
 	"time"
 
 	linux "github.com/goccy/go-linux"
+	"github.com/goccy/go-linux/internal/hosterrno"
 )
 
 // A connection Dial makes has the guest's address it was made to as its
@@ -51,7 +51,7 @@ func TestPublishReportsAnAddressItCannotListenOn(t *testing.T) {
 		var addr *stdnet.AddrError
 		return errors.As(err, &addr)
 	}
-	inUse := func(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
+	inUse := func(err error) bool { return errors.Is(err, hosterrno.AddressInUse) }
 	for _, c := range []struct {
 		network, address string
 		kind             func(error) bool

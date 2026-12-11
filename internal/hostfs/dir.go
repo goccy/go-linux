@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +19,24 @@ import (
 // Symbolic links are listed and read as links and never followed here:
 // the guest resolves them itself, inside its own tree. Permission
 // bits, sizes, times, link counts and inode numbers are the host's.
+//
+// A Windows host stores less than the guest can ask for:
+//
+//   - Of the permission bits it keeps only whether a file can be
+//     written. The guest sees every file as readable and executable by
+//     all, and as writable by all unless the file is read-only; a change
+//     of mode sets or clears read-only by the owner's write bit and
+//     drops the rest.
+//   - A name with a backslash or a colon in it, one of a device (NUL,
+//     COM1), or one that ends in a dot or a space (which Windows drops)
+//     cannot be stored: it is refused with EINVAL. Names that differ
+//     only in case are one name.
+//   - The target of a link is stored with backslashes for the host's
+//     own use and read back with slashes, so a target with a backslash
+//     in it, or one that starts as a drive does (a:), is refused with
+//     EINVAL.
+//   - A read-only file is replaced by a rename as on Linux, where the
+//     permission to replace it is the directory's.
 type Dir struct {
 	root *os.Root
 }
@@ -36,33 +56,52 @@ func (d *Dir) Close() error { return d.root.Close() }
 // IOFS is the directory as a read-only io/fs.FS.
 func (d *Dir) IOFS() fs.FS { return d.root.FS() }
 
+// local is a server path as a path of the host, for os.Root, or
+// EINVAL for a path with a name the host cannot store.
+func local(path string) (string, error) {
+	name, err := filepath.Localize(rel(path))
+	if err != nil || !keptAsNamed(name) {
+		return "", p9.EINVAL
+	}
+	return name, nil
+}
+
 func (d *Dir) Stat(path string) (p9.Attr, error) {
-	fi, err := d.root.Lstat(rel(path))
+	name, err := local(path)
 	if err != nil {
 		return p9.Attr{}, err
 	}
-	return attrOf(fi), nil
+	return pathAttr(d.root, name)
 }
 
 func (d *Dir) ReadDir(path string) ([]p9.DirEntry, error) {
-	f, err := d.root.Open(rel(path))
+	name, err := local(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := d.root.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	list, err := f.ReadDir(-1)
+	entries := entriesOf(list)
+	if err == nil {
+		err = identifyEntries(f, entries)
+	}
 	if err := errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	return entriesOf(list), nil
+	return entries, nil
 }
 
 // entriesOf lists directory entries for the guest. A name that is not
-// UTF-8 is left out (the guest could not name it), as is an entry that
-// went away while the directory was read.
+// UTF-8, or that the host would read as another (keptAsNamed), is left
+// out (the guest could not name it), as is an entry that went away
+// while the directory was read.
 func entriesOf(list []fs.DirEntry) []p9.DirEntry {
 	out := make([]p9.DirEntry, 0, len(list))
 	for _, e := range list {
-		if !utf8.ValidString(e.Name()) {
+		if !utf8.ValidString(e.Name()) || !keptAsNamed(e.Name()) {
 			continue
 		}
 		fi, err := e.Info()
@@ -77,7 +116,13 @@ func entriesOf(list []fs.DirEntry) []p9.DirEntry {
 
 // open opens a regular file; anything else refuses.
 func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
-	f, err := d.root.OpenFile(rel(path), flag|openGuard, perm)
+	name, err := local(path)
+	if err != nil {
+		return nil, err
+	}
+	// The file is truncated once it is known to be the name's own: the
+	// open may have gone through a link (see namedFile).
+	f, err := d.root.OpenFile(name, flag&^os.O_TRUNC|openGuard, perm)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +133,37 @@ func (d *Dir) open(path string, flag int, perm fs.FileMode) (p9.File, error) {
 			err = p9.EISDIR
 		}
 	}
+	if err == nil {
+		err = namedFile(d.root, name, f)
+	}
+	if err == nil && flag&os.O_TRUNC != 0 {
+		err = f.Truncate(0)
+	}
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	return dirFile{f}, nil
+}
+
+// namedFile is ELOOP unless f, opened by name, is the file the name
+// names itself: os.Root follows a symbolic link at the end of a path
+// whatever the flags say, and a file system of the server opens the
+// name's own file only. A name that is a link now, or another file than
+// the one opened (a link the open went through was replaced since), is
+// refused.
+func namedFile(root *os.Root, name string, f *os.File) error {
+	named, err := pathAttr(root, name)
+	if err != nil {
+		return err
+	}
+	opened, err := fileAttr(f)
+	if err != nil {
+		return err
+	}
+	if named.Type == p9.TypeSymlink || named.Ino != opened.Ino || named.Dev != opened.Dev {
+		return p9.ELOOP
+	}
+	return nil
 }
 
 // Open opens a regular file. Append is the guest's business: its
@@ -115,28 +187,64 @@ func (d *Dir) Create(path string, perm uint32) (p9.File, error) {
 }
 
 func (d *Dir) Mkdir(path string, perm uint32) error {
-	return d.root.Mkdir(rel(path), fs.FileMode(perm).Perm())
+	name, err := local(path)
+	if err != nil {
+		return err
+	}
+	return d.root.Mkdir(name, fs.FileMode(perm).Perm())
 }
 
-func (d *Dir) Symlink(path, target string) error { return d.root.Symlink(target, rel(path)) }
+// Symlink stores the target with the host's separator, so that the
+// host can follow the link too. A target the host would read as another
+// is refused: one that has that separator in it as a character of a
+// name, and one that starts as a volume of the host does (a: on
+// Windows), which the host would store as a path of that volume.
+func (d *Dir) Symlink(path, target string) error {
+	name, err := local(path)
+	if err != nil {
+		return err
+	}
+	hostTarget := filepath.FromSlash(target)
+	if (filepath.Separator != '/' && strings.ContainsRune(target, filepath.Separator)) || filepath.VolumeName(hostTarget) != "" {
+		return p9.EINVAL
+	}
+	return d.root.Symlink(hostTarget, name)
+}
 
 func (d *Dir) Readlink(path string) (string, error) {
-	target, err := d.root.Readlink(rel(path))
-	if err == nil && !utf8.ValidString(target) {
+	name, err := local(path)
+	if err != nil {
+		return "", err
+	}
+	return linkTarget(d.root, name)
+}
+
+// linkTarget is the target of the link at name as the guest reads it:
+// with slashes, whatever separator the host stores.
+func linkTarget(root *os.Root, name string) (string, error) {
+	target, err := root.Readlink(name)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.ValidString(target) {
 		return "", p9.EILSEQ
 	}
-	return target, err
+	return filepath.ToSlash(target), nil
 }
 
 func (d *Dir) Remove(path string, dir bool) error {
-	fi, err := d.root.Lstat(rel(path))
+	name, err := local(path)
+	if err != nil {
+		return err
+	}
+	fi, err := d.root.Lstat(name)
 	if err != nil {
 		return err
 	}
 	if err := removalErrno(fi.IsDir(), dir); err != nil {
 		return err
 	}
-	return d.root.Remove(rel(path))
+	return d.root.Remove(name)
 }
 
 // removalErrno is why a removal that asks for a directory (or for
@@ -151,12 +259,35 @@ func removalErrno(isDir, wantDir bool) error {
 	return nil
 }
 
-func (d *Dir) Rename(from, to string) error { return d.root.Rename(rel(from), rel(to)) }
+func (d *Dir) Rename(from, to string) error {
+	oldName, err := local(from)
+	if err != nil {
+		return err
+	}
+	newName, err := local(to)
+	if err != nil {
+		return err
+	}
+	return renameOver(d.root, oldName, newName)
+}
 
-func (d *Dir) Link(target, path string) error { return d.root.Link(rel(target), rel(path)) }
+func (d *Dir) Link(target, path string) error {
+	oldName, err := local(target)
+	if err != nil {
+		return err
+	}
+	newName, err := local(path)
+	if err != nil {
+		return err
+	}
+	return d.root.Link(oldName, newName)
+}
 
 func (d *Dir) SetAttr(path string, attr p9.SetAttr) error {
-	name := rel(path)
+	name, err := local(path)
+	if err != nil {
+		return err
+	}
 	fi, err := d.root.Lstat(name)
 	if err != nil {
 		return err
@@ -209,16 +340,36 @@ func (d *Dir) StatFS() (p9.StatFS, error) { return statFS(d.root.Name()) }
 // descriptor, which survives a rename or removal of the name.
 type dirFile struct{ f *os.File }
 
-func (f dirFile) ReadAt(p []byte, off int64) (int, error)  { return f.f.ReadAt(p, off) }
-func (f dirFile) WriteAt(p []byte, off int64) (int, error) { return f.f.WriteAt(p, off) }
-func (f dirFile) Truncate(size uint64) error               { return f.f.Truncate(int64(size)) }
-func (f dirFile) Sync() error                              { return f.f.Sync() }
-func (f dirFile) Close() error                             { return f.f.Close() }
+func (f dirFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.f.ReadAt(p, off)
+	return n, accessErr(err)
+}
 
-func (f dirFile) Stat() (p9.Attr, error) {
-	fi, err := f.f.Stat()
-	if err != nil {
-		return p9.Attr{}, err
+func (f dirFile) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.f.WriteAt(p, off)
+	return n, accessErr(err)
+}
+
+func (f dirFile) Truncate(size uint64) error { return accessErr(f.f.Truncate(int64(size))) }
+
+// Sync succeeds for a file that is not open for writing, which has
+// nothing to write out: Windows refuses to flush one, Linux does not.
+func (f dirFile) Sync() error {
+	if err := f.f.Sync(); !notOpenedFor(err) {
+		return err
 	}
-	return attrOf(fi), nil
+	return nil
+}
+
+func (f dirFile) Close() error { return f.f.Close() }
+
+func (f dirFile) Stat() (p9.Attr, error) { return fileAttr(f.f) }
+
+// accessErr is the error of a read or a change through an open file:
+// EBADF, as on Linux, for one the file was not opened for.
+func accessErr(err error) error {
+	if notOpenedFor(err) {
+		return p9.EBADF
+	}
+	return err
 }

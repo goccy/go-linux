@@ -19,7 +19,7 @@ LINT := go tool -modfile=tools/go.mod golangci-lint
 #
 # The files of no platform it lints are formatted all the same (gofmt),
 # and those of the race detector's build are linted as such once.
-LINT_PLATFORMS ?= linux/arm64 linux/amd64 darwin/arm64
+LINT_PLATFORMS ?= linux/arm64 linux/amd64 darwin/arm64 windows/amd64
 lint: export GOWORK = off
 lint:
 	@set -e; unformatted=$$(gofmt -l .); \
@@ -61,12 +61,16 @@ guest:
 		-ldflags='-s -w -buildid=' -o internal/hostprog/guest.linux-arm64 ./internal/hostprog/guest
 
 # testdata fetches the distribution image the tests boot and verifies it.
+# The checksum is shasum's where there is one (macOS, and Linux with
+# Perl) and sha256sum's elsewhere (the shell of Git for Windows): a
+# sha256sum of BSD's passes a line it cannot read, shasum fails it.
+SHA256SUM := $(shell command -v shasum >/dev/null 2>&1 && echo shasum -a 256 || echo sha256sum)
 testdata: testdata/alpine.erofs
 
 testdata/alpine.erofs:
 	mkdir -p testdata
 	curl -fsSL -o $@.download $(UNKERNEL_URL)/alpine.erofs
-	echo "$(ALPINE_SHA256)  $@.download" | shasum -a 256 -c -
+	echo "$(ALPINE_SHA256)  $@.download" | $(SHA256SUM) -c -
 	mv $@.download $@
 
 test: testdata
