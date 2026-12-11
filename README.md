@@ -61,7 +61,7 @@ are ordinary Linux programs for arm64.
 | Host systems | macOS, Linux, and Windows in part (see Requirements); amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
 | Kernel of the workload | its own Linux, in the process | the host's | gVisor's own, a reimplementation of Linux's system calls in user space | its own Linux, in a VM |
 | Isolation | a machine of its own; nothing of the host but what the `Config` grants | namespaces, cgroups, seccomp | system calls answered by a user-space kernel | hardware virtualization |
-| Workload's processor | emulated arm64, on any host's processor (JIT opt-in on arm64 hosts) | native | native | native |
+| Workload's processor | emulated arm64, on any host's processor (JIT opt-in on arm64 Linux and macOS hosts) | native | native | native |
 | Images | OCI, linux/arm64 | OCI | OCI | a root file system image |
 | One self-contained binary | yes, with the image embedded | no | no | no |
 
@@ -409,9 +409,16 @@ and these differ from the other hosts.
   many machines at once need that much memory or page file.
 - **A host directory keeps no Linux permissions.** The guest sees its
   files as `0777`, or `0555` for a read-only one, and a change of the
-  mode changes only that. Names Windows cannot store (with `\` or `:`,
-  or a device's, as `NUL`) are refused.
-- **`golinux run -t`** does not put the console into raw mode.
+  mode changes only that. Names Windows cannot store are refused: with
+  `\ : * ? " < > |` or a control character, a device's (`NUL`), or one
+  that ends in a dot or a space. Names that differ only in case are one
+  name. A symbolic link can be made only with Developer Mode on, or by
+  a user who may make them; a junction or another reparse point of
+  Windows that is no symbolic link cannot be opened.
+- **No JIT**: the guest's processor is emulated by the interpreter on
+  arm64 too.
+- **`golinux run -t`** does not put the console into raw mode, and does
+  not tell the program when the window changes its size.
 
 Other systems and processors Go has (FreeBSD, riscv64, 32-bit and
 big-endian ones) are built for in CI and not tested.
