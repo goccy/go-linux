@@ -13,10 +13,12 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version=v{{.Version}}
-    # The hosts go-linux runs on (README: macOS and Linux).
+    # The hosts go-linux runs on (README, Host systems): macOS and
+    # Linux, and Windows in part.
     goos:
       - darwin
       - linux
+      - windows
     goarch:
       - amd64
       - arm64
@@ -28,6 +30,9 @@ builds:
 archives:
   - name_template: >-
       {{ .ProjectName }}_v{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     # The binary carries the kernel (GPL-2.0-only): its license, notices
     # and the source's whereabouts travel with it.
     files:

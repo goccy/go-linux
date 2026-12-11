@@ -229,8 +229,8 @@ What does not work as with docker:
 
 `golinux` runs an image the way `docker run` does. Each
 [release](https://github.com/goccy/go-linux/releases) has it built for
-macOS and Linux on amd64 and arm64 (archives, and deb, rpm and apk
-packages), with the licenses and notices of what it carries
+macOS, Linux and Windows on amd64 and arm64 (archives, and deb, rpm and
+apk packages for Linux), with the licenses and notices of what it carries
 ([THIRD-PARTY.md](THIRD-PARTY.md)); or
 `go install github.com/goccy/go-linux/cmd/golinux@latest`.
 `golinux version` tells which it is.
@@ -412,7 +412,6 @@ and these differ from the other hosts.
   mode changes only that. Names Windows cannot store (with `\` or `:`,
   or a device's, as `NUL`) are refused.
 - **`golinux run -t`** does not put the console into raw mode.
-- **No release binaries**: `go install` builds `golinux` there.
 
 Other systems and processors Go has (FreeBSD, riscv64, 32-bit and
 big-endian ones) are built for in CI and not tested.
