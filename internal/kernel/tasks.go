@@ -104,12 +104,16 @@ func (t *tasks) spawn(fn func()) {
 
 // run gives the CPU to one stack after another, as the stacks ask.
 func (t *tasks) run(first *stack) {
-	// However the kernel ends, the stacks that wait are unwound.
+	// However the kernel ends, the stacks that wait are unwound (which
+	// goes through switchTo, on current), and then the last stack is let
+	// go: it holds the module, and so the guest's memory, as long as it
+	// is current.
 	defer func() {
 		for task, s := range t.parked {
 			delete(t.parked, task)
 			s.drop()
 		}
+		t.current = nil
 	}()
 	for s := first; ; {
 		t.current = s
