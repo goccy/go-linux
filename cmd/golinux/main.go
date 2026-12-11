@@ -22,6 +22,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -139,20 +140,48 @@ func save(args []string) int {
 		return 1
 	}
 	defer closing(image)
-	file, err := os.Create(*output)
-	if err != nil {
+	if err := saveImage(*output, image); err != nil {
 		fmt.Fprintln(os.Stderr, "golinux:", err)
 		return 1
 	}
+	return 0
+}
+
+// saveImage gives the new image its name only after it is complete.
+func saveImage(output string, image *oci.Image) error {
+	info, err := os.Lstat(output)
+	mode := os.FileMode(0o666)
+	switch {
+	case err == nil:
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: not a regular file", output)
+		}
+		mode = 0o600
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	// New outputs keep the same default permissions as os.Create.
+	dir, _ := filepath.Split(output)
+	part := dir + ".golinux-save-" + rand.Text() + ".part"
+	file, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		os.Remove(part) //nolint:errcheck // the part is gone after a successful rename
+	}()
 	if _, err := image.WriteTo(file); err != nil {
-		fmt.Fprintln(os.Stderr, "golinux:", errors.Join(err, file.Close(), os.Remove(*output)))
-		return 1
+		return errors.Join(err, file.Close())
+	}
+	if info != nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return errors.Join(err, file.Close())
+		}
 	}
 	if err := file.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, "golinux:", errors.Join(err, os.Remove(*output)))
-		return 1
+		return err
 	}
-	return 0
+	return os.Rename(part, output)
 }
 
 func images() int {
