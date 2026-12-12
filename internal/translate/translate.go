@@ -271,6 +271,11 @@ func (b *builder) insn(i insn) bool {
 				b.a.mrsNZCV(r)
 			case sysConst:
 				b.a.movConst(r, i.constVal)
+			case sysFPCR, sysFPSR:
+				// struct kw_regs, where kwemu keeps them: below its V
+				// registers, whose address the state holds.
+				b.a.ldrImm(3, t1, regS, 8*miscVRegs)
+				b.a.ldurW(r, t1, fpRegOff(i.sys))
 			}
 			b.store(i.rt, r)
 		}
@@ -284,6 +289,17 @@ func (b *builder) insn(i insn) bool {
 			b.a.strImm(3, r, regS, 8*miscTPIDR)
 		case sysNZCV:
 			b.a.msrNZCV(r)
+		case sysFPCR, sysFPSR:
+			// The bits kwemu keeps (its FPCR_MASK, FPSR_MASK).
+			if i.sys == sysFPCR {
+				b.a.andW(t2, r, fpcrBits)
+			} else {
+				b.a.movz(t3, fpsrBits&0xffff, 0)
+				b.a.movk(t3, fpsrBits>>16, 1)
+				b.a.andRegW(t2, r, t3)
+			}
+			b.a.ldrImm(3, t1, regS, 8*miscVRegs)
+			b.a.sturW(t2, t1, fpRegOff(i.sys))
 		}
 	case opLoadStore:
 		b.loadStore(i)
@@ -341,6 +357,23 @@ func (b *builder) insn(i insn) bool {
 		panic(fmt.Sprintf("translate: op %d in a block", i.op))
 	}
 	return false
+}
+
+// fpcrBits and fpsrBits are the bits of FPCR and FPSR kwemu keeps
+// (ARMv8.0's, with no trap enables): AHP, DN, FZ, RMode; QC, IDC and the
+// cumulative exception flags.
+const (
+	fpcrBits = 1<<26 | 1<<25 | 1<<24 | 3<<22
+	fpsrBits = 1<<27 | 1<<7 | 0x1f
+)
+
+// fpRegOff is the offset of FPCR or FPSR from struct kw_regs's V
+// registers (miscVRegs).
+func fpRegOff(s sysReg) int64 {
+	if s == sysFPCR {
+		return regsFPCR - regsV
+	}
+	return regsFPSR - regsV
 }
 
 // copyInsn emits a data-processing instruction as it is, with each

@@ -31,6 +31,8 @@ const (
 	regsNZCV  = 264
 	regsTPIDR = 280
 	regsV     = 288
+	regsFPCR  = 268
+	regsFPSR  = 272
 )
 
 // Event kinds (enum kw_event_kind).

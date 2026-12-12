@@ -70,6 +70,21 @@ func (a *asm) pageOffset(d, n reg) { a.emit(0x92402c00 | uint32(n)<<5 | uint32(d
 // with Xn's offset in its page.
 func (a *asm) insertPageOffset(d, n reg) { a.emit(0xb3402c00 | uint32(n)<<5 | uint32(d)) }
 
+// andW emits AND Wd, Wn, #imm for imm = fpcrBits (five ones from bit
+// 22): the only 32-bit logical immediate the translator needs.
+func (a *asm) andW(d, n reg, imm uint32) {
+	if imm != fpcrBits {
+		panic("translate: andW of another immediate")
+	}
+	a.emit(0x12000000 | 10<<16 | 4<<10 | uint32(n)<<5 | uint32(d))
+}
+
+// andRegW emits AND Wd, Wn, Wm.
+func (a *asm) andRegW(d, n, m reg) { a.emit(0x0a000000 | uint32(m)<<16 | uint32(n)<<5 | uint32(d)) }
+
+// sturW emits STUR Wt, [Xn, #off].
+func (a *asm) sturW(t, n reg, off int64) { a.emit(ldstUnscaled(2, 0, t, n, off)) }
+
 // eorBit emits EOR Xd, Xn, #(1 << bit).
 func (a *asm) eorBit(d, n reg, bit uint32) {
 	a.emit(0xd2400000 | (64-bit)%64<<16 | uint32(n)<<5 | uint32(d))

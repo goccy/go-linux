@@ -441,3 +441,63 @@ func TestVerifyRefusesAnExitReasonOfTheGuest(t *testing.T) {
 		t.Log(err)
 	}
 }
+
+// FPCR and FPSR are read and written in struct kw_regs: no other field
+// of it, and only guest values.
+func TestVerifyFPCRAndFPSRAccesses(t *testing.T) {
+	const pc = 0x401000
+	// mrs x0, fpcr; msr fpcr, x1; mrs x2, fpsr; msr fpsr, x3; svc #0
+	base := translateBlock(pc, []uint32{0xd53b4400, 0xd51b4401, 0xd53b4422, 0xd51b4423, 0xd4000001})
+	if base.n != 5 {
+		t.Fatalf("translated %d instructions; want 5", base.n)
+	}
+	if err := verify(pc, base, 0); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	enc := func(f func(*asm)) uint32 {
+		var a asm
+		f(&a)
+		return a.w[0]
+	}
+	find := func(tr translation, _ int, match func(uint32) bool) int {
+		for i, w := range tr.words {
+			if match(w) {
+				return i
+			}
+		}
+		t.Fatal("no such word")
+		return 0
+	}
+	isLoad := func(w uint32) bool { return w&0xffe00c00 == 0xb8400000 && bits(w, 9, 5) == uint32(t1) }
+	isStore := func(w uint32) bool { return w&0xffe00c00 == 0xb8000000 && bits(w, 9, 5) == uint32(t1) }
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a load of another field", func(tr *translation) {
+			i := find(*tr, 0, isLoad)
+			tr.words[i] = enc(func(a *asm) { a.ldurW(0, t1, regsPC-regsV) })
+		}},
+		{"a store of another field", func(tr *translation) {
+			i := find(*tr, 0, isStore)
+			tr.words[i] = enc(func(a *asm) { a.sturW(t2, t1, -24) })
+		}},
+		{"a store of struct kw_regs's address", func(tr *translation) {
+			i := find(*tr, 0, isStore)
+			tr.words[i] = enc(func(a *asm) { a.sturW(t1, t1, regsFPCR-regsV) })
+		}},
+		{"a field through another register", func(tr *translation) {
+			i := find(*tr, 0, isLoad)
+			tr.words[i] = enc(func(a *asm) { a.ldurW(0, t0, regsFPCR-regsV) })
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, 0); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}

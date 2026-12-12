@@ -96,6 +96,8 @@ const (
 	sysTPIDR sysReg = iota + 1
 	sysNZCV
 	sysConst // a register kwemu gives a fixed value (CTR_EL0, DCZID_EL0)
+	sysFPCR  // FPCR, in struct kw_regs
+	sysFPSR  // FPSR, in struct kw_regs
 )
 
 // Values kwemu gives EL0 (src/a64/branch.zig).
@@ -417,6 +419,10 @@ func decodeSystem(i *insn) {
 			r = sysTPIDR
 		case op1 == 3 && crn == 4 && crm == 2 && op2 == 0:
 			r = sysNZCV
+		case op1 == 3 && crn == 4 && crm == 4 && op2 == 0:
+			r = sysFPCR
+		case op1 == 3 && crn == 4 && crm == 4 && op2 == 1:
+			r = sysFPSR
 		case l == 1 && op1 == 3 && crn == 0 && crm == 0 && op2 == 1:
 			r, i.constVal = sysConst, kwemuCTR
 		case l == 1 && op1 == 3 && crn == 0 && crm == 0 && op2 == 7:

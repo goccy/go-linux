@@ -76,6 +76,7 @@ const (
 	kLinks                  // the link slots' address (miscLinks)
 	kSlot                   // the address of link slot cval of kLinks
 	kLinkTarget             // what a link slot holds: a block's address, or the unlinked stub's
+	kFPRegs                 // struct kw_regs's V registers' address (miscVRegs): FPCR and FPSR below them
 )
 
 type value struct {
@@ -590,6 +591,28 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return e, err
 	}
 
+	// FPCR and FPSR in struct kw_regs: 32-bit, through x17 = miscVRegs.
+	if (w&0xffe00c00 == 0xb8400000 || w&0xffe00c00 == 0xb8000000) && bits(w, 9, 5) == uint32(t1) {
+		off := sext(uint64(bits(w, 20, 12)), 9)
+		if r.get(uint32(t1)).k != kFPRegs || (off != regsFPCR-regsV && off != regsFPSR-regsV) {
+			return nil, v.fail(i, "an access of struct kw_regs other than FPCR or FPSR")
+		}
+		t := w & 31
+		if w&0x00400000 != 0 { // LDUR
+			if t == 31 || (!isHome(t) && !isScratch(t)) {
+				return nil, v.fail(i, "a load into a register blocks may not write")
+			}
+			x := guest
+			if t == uint32(t0) {
+				x.ver = int32(i)
+			}
+			r.set(t, x)
+		} else if t != 31 && (forbidden(t) || r.get(t).k != kGuest) {
+			return nil, v.fail(i, "a store into FPCR or FPSR of a value that is no guest value")
+		}
+		return all(r), nil
+	}
+
 	// Accesses of the state: a load or store with x25 as its base.
 	if w&0x0a000000 == 0x08000000 && bits(w, 9, 5) == uint32(regS) {
 		return v.stateAccess(i, r, all)
@@ -711,6 +734,11 @@ func (v *verifier) stateAccess(i int, r regs, all func(regs) []edge) ([]edge, er
 			return nil, v.fail(i, "the link slots' address loaded into x%d", t)
 		}
 		r.set(t, value{k: kLinks, ver: -1, last: -1})
+	case load && off == 8*miscVRegs:
+		if t != uint32(t1) {
+			return nil, v.fail(i, "struct kw_regs's address loaded into x%d", t)
+		}
+		r.set(t, value{k: kFPRegs, ver: -1, last: -1})
 	case load && off == 8*miscIRQ:
 		if t != uint32(t0) {
 			return nil, v.fail(i, "the interrupt word's pointer loaded into x%d", t)

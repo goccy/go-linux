@@ -263,6 +263,27 @@ body:
 	mrs	x25, dczid_el0
 	DUMP
 
+	// ---- FPCR and FPSR by MRS and MSR: only the bits kwemu keeps ----
+	mrs	x19, fpcr
+	mrs	x20, fpsr
+	mov	x0, #-1
+	msr	fpcr, x0
+	mrs	x1, fpcr
+	msr	fpsr, x0
+	mrs	x2, fpsr
+	movz	x26, #0x00c0, lsl #16	// RMode = RZ, a spilled register
+	msr	fpcr, x26
+	mrs	x24, fpcr		// into a spilled register
+	movz	x3, #0x9f
+	movk	x3, #0x0800, lsl #16
+	msr	fpsr, x3
+	mrs	x4, fpsr
+	msr	fpcr, x19
+	msr	fpsr, x20
+	mrs	x5, fpcr
+	mrs	x6, fpsr
+	DUMP
+
 	// ---- self-modifying code ----
 	adr	x0, smc
 	ldr	w1, movz42
