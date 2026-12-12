@@ -379,6 +379,66 @@ body:
 	mrs	x6, fpsr
 	DUMP
 
+	// ---- exclusive loads and stores of one register, and CLREX ----
+	adr	x0, data
+	add	x0, x0, #256
+	movz	x1, #0x1122
+	str	x1, [x0]
+	add	x6, x0, #8
+	ldaxr	x2, [x0]
+	add	x2, x2, #1
+	stlxr	w3, x2, [x0]		// passes: w3 = 0
+	ldxr	w4, [x0]
+	stxr	w5, w1, [x6]		// another address: fails
+	stxr	w7, w1, [x0]		// the monitor closed by the failure: fails
+	ldxrh	w8, [x0]
+	stxrb	w9, w8, [x0]		// another size: fails
+	ldxrb	w10, [x0]
+	clrex
+	stxrb	w11, w10, [x0]		// closed by CLREX: fails
+	ldxr	x12, [x0]
+	stxr	w13, xzr, [x0]		// passes: stores 0
+	ldr	x14, [x0]
+	ldaxrh	w15, [x6]
+	stlxrh	w16, w1, [x6]		// passes
+	ldr	x17, [x6]
+	DUMP
+
+	// pairs, and mixed sizes
+	adr	x0, data
+	add	x0, x0, #512
+	movz	x1, #0x3344
+	movk	x1, #0x5566, lsl #48
+	stp	x1, x1, [x0]
+	ldxp	x2, x3, [x0]
+	add	x2, x2, #1
+	stxp	w4, x3, x2, [x0]	// passes
+	ldaxp	w5, w6, [x0]
+	stlxp	w7, w6, w5, [x0]	// passes: one word
+	ldxr	x8, [x0]
+	stxp	w9, w1, w8, [x0]	// the same 8 bytes: passes
+	ldxp	w10, w11, [x0]
+	stxr	w12, x1, [x0]		// the same 8 bytes: passes
+	ldxp	x13, x14, [x0]
+	stxp	w15, w1, w1, [x0, #0]	// 16 bytes: passes
+	ldxr	w16, [x0]
+	stxp	w17, w1, w1, [x0]	// another size: fails
+	ldxp	x19, x19, [x0]		// Rt = Rt2: Rt2 wins
+	ldp	x20, x21, [x0]
+	ldr	x22, [x0, #8]
+	DUMP
+	mov	x6, sp
+	sub	sp, sp, #32
+	stp	x1, x1, [sp]
+	ldxr	x1, [sp]
+	add	x1, x1, #2
+	stxr	w2, x1, [sp]
+	ldaxp	x3, x4, [sp]
+	stlxp	w5, x4, x3, [sp]
+	ldp	x7, x8, [sp]
+	mov	sp, x6
+	DUMP
+
 	// ---- scalar floating point and vector logic: the same operations
 	// under four FPCR settings (default; FZ and DN; RMode RP; RMode RM),
 	// with FPSR's flags read after each set ----

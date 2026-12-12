@@ -39,6 +39,7 @@ const (
 const (
 	evBudget    = 0
 	evSyscall   = 1
+	evFault     = 2
 	evInterrupt = 6
 )
 
@@ -194,6 +195,7 @@ func (c *CPU) FlushAll() {
 	c.st.newEpoch()
 	c.gen++
 	c.flushes++
+	c.st.misc[miscResvAddr] = closedMonitor // kw_set_pgd closes it
 }
 
 // FlushRange follows kw_flush_tlb_range(start, end).
@@ -279,6 +281,8 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 	}
 	c.st.misc[miscVRegs] = uint64(c.base) + regs + regsV
 	c.loadRegs(regs)
+	// A return to the guest from the kernel closes the exclusive monitor.
+	c.st.misc[miscResvAddr] = closedMonitor
 	var lastMiss uint64 // the access whose TLB miss the last exit filled
 	for {
 		if left == 0 {
@@ -358,12 +362,17 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			again := ran == 0 && at == lastMiss
 			lastMiss = 0
 			if again || !c.fill(cpu) {
-				ev, ok := c.kwemuRun(cpu, regs, &left, kwemu, 1)
+				ev, ok := c.step(cpu, regs, &left, kwemu)
 				if !ok {
 					return ev
 				}
 			} else {
 				lastMiss = at
+			}
+		case exitStep:
+			ev, ok := c.step(cpu, regs, &left, kwemu)
+			if !ok {
+				return ev
 			}
 		default:
 			panic(fmt.Sprintf("translate: exit reason %d", c.st.misc[miscReason]))
@@ -428,6 +437,17 @@ func (c *CPU) cold(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 	n := min(len(code)/4, maxBlock)
 	k := 0
 	for k < n {
+		if w := binary.LittleEndian.Uint32(code[4*k:]); exclusiveWord(w) {
+			// Run here against the translator's monitor, never kwemu's.
+			if *left == 0 {
+				return 0, true
+			}
+			if ev, ok := c.exclusiveGo(cpu, regs, left, decode(w), kwemu); !ok {
+				return ev, false
+			}
+			k++
+			continue
+		}
 		j := k
 		for {
 			w := binary.LittleEndian.Uint32(code[4*j:])
@@ -436,7 +456,7 @@ func (c *CPU) cold(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 				n = j
 				break
 			}
-			if c.mayStore(binary.LittleEndian.Uint32(code[4*j:])) {
+			if w := binary.LittleEndian.Uint32(code[4*j:]); c.mayStore(w) || exclusiveWord(w) {
 				break
 			}
 		}
@@ -446,6 +466,117 @@ func (c *CPU) cold(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 		k = j
 	}
 	return 0, true
+}
+
+// closedMonitor is miscResvAddr of a closed exclusive monitor.
+const closedMonitor = ^uint64(0)
+
+// exclusiveWord says whether w is an instruction that works on the
+// translator's exclusive monitor (isExclusive), with a cheap test first.
+func exclusiveWord(w uint32) bool {
+	return (w&0x3f000000 == 0x08000000 || w&0xfffff0ff == 0xd503305f) && isExclusive(w)
+}
+
+// step runs the instruction at pc outside translated code: an exclusive
+// one in Go (exclusiveGo), any other on kwemu.
+func (c *CPU) step(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
+	if lin, ok := c.fetchPage(cpu, c.pc); ok && c.pc&3 == 0 {
+		if w := c.le32(lin + c.pc&0xfff); exclusiveWord(w) {
+			if *left == 0 {
+				return 0, true
+			}
+			return c.exclusiveGo(cpu, regs, left, decode(w), kwemu)
+		}
+	}
+	return c.kwemuRun(cpu, regs, left, kwemu, 1)
+}
+
+// exclusiveGo runs an exclusive instruction (opExclusive, opCLREX) as
+// translated code does, against the translator's monitor. kwemu's own
+// monitor must stay out of it, or a store kwemu ran after a load
+// translated code ran would fail every time: kwemu runs one only when its
+// address is not aligned, which it refuses (KW_EV_MISALIGNED) before it
+// opens or reads its monitor. The faults are raised here, as kwemu would
+// (its page walk needs the same bits as walk).
+func (c *CPU) exclusiveGo(cpu, regs uint64, left *uint64, i insn, kwemu func() uint32) (uint32, bool) {
+	x := func(g uint32) uint64 {
+		if g == 31 {
+			return 0
+		}
+		return c.st.regs[g]
+	}
+	set := func(g uint32, v uint64) {
+		if g != 31 {
+			c.st.regs[g] = v
+		}
+	}
+	if i.op == opCLREX {
+		c.st.misc[miscResvAddr] = closedMonitor
+	} else {
+		va := c.st.regs[i.rn] // 31: sp
+		bytes := uint64(1) << i.size
+		if i.pair {
+			bytes *= 2
+		}
+		if va&(bytes-1) != 0 {
+			return c.kwemuRun(cpu, regs, left, kwemu, 1) // KW_EV_MISALIGNED
+		}
+		acc := accRead
+		if !i.load {
+			acc = accWrite
+		}
+		lin, ok := c.walk(cpu, va, acc)
+		if i.load {
+			if !ok {
+				return c.fault(cpu, regs, *left, va, acc)
+			}
+			var b [16]byte
+			copy(b[:bytes], c.mem[lin+va&0xfff:])
+			v1, v2 := binary.LittleEndian.Uint64(b[:]), binary.LittleEndian.Uint64(b[8:])
+			if i.pair && i.size == 2 { // a W pair: one word
+				v1, v2 = v1&0xffffffff, v1>>32
+			}
+			set(i.rt, v1)
+			if i.pair {
+				set(i.rt2, v2) // Rt = Rt2 (CONSTRAINED UNPREDICTABLE): Rt2 wins, as in kwemu
+			}
+			c.st.misc[miscResvAddr], c.st.misc[miscResvSize] = va, bytes
+		} else {
+			status := uint64(1)
+			if c.st.misc[miscResvAddr] == va && c.st.misc[miscResvSize] == bytes {
+				if !ok {
+					return c.fault(cpu, regs, *left, va, acc)
+				}
+				if c.pages[lin] != nil {
+					c.dropPage(lin) // a store into translated code
+				}
+				var b [16]byte
+				v1, v2 := x(i.rt), x(i.rt2)
+				if i.pair && i.size == 2 {
+					v1 = v1&0xffffffff | v2<<32
+				}
+				binary.LittleEndian.PutUint64(b[:], v1)
+				binary.LittleEndian.PutUint64(b[8:], v2)
+				copy(c.mem[lin+va&0xfff:], b[:bytes])
+				status = 0
+			}
+			c.st.misc[miscResvAddr] = closedMonitor
+			set(i.rm, status)
+		}
+	}
+	c.pc += 4
+	*left--
+	c.put64(cpu+cpuICount, c.le64(cpu+cpuICount)+1)
+	return 0, true
+}
+
+// fault raises KW_EV_FAULT of an access at va, at the instruction at pc.
+func (c *CPU) fault(cpu, regs, left, va uint64, acc int) (uint32, bool) {
+	c.storeRegs(regs)
+	ev := c.event(cpu, evFault, left)
+	c.put32(cpu+cpuEvAccess, uint32(acc))
+	c.put64(cpu+cpuEvAddr, va)
+	return ev, false
 }
 
 // branchOrSVC says whether w is a branch or SVC: an instruction that
@@ -600,6 +731,11 @@ func (c *CPU) fill(cpu uint64) bool {
 			va = c.st.regs[i.rt] &^ 63
 		}
 		total = 64
+	case opExclusive:
+		va, total = c.st.regs[i.rn], 1<<i.size
+		if i.pair {
+			total *= 2
+		}
 	default:
 		return false
 	}

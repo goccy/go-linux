@@ -490,10 +490,11 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			if r.get(uint32(t1)).k != kGuest {
 				return nil, v.fail(i, "a branch to a stub with a pc that is no guest value")
 			}
-			if x := r.get(uint32(t0)); stub == stubExit && (x.k != kGuest || !x.known || x.cval != exitSyscall) {
-				// Blocks exit to Go only after an SVC; the other reasons
-				// carry host addresses, which their own stubs set.
-				return nil, v.fail(i, "an exit with a reason other than exitSyscall")
+			if x := r.get(uint32(t0)); stub == stubExit && (x.k != kGuest || !x.known || x.cval != exitSyscall && x.cval != exitStep) {
+				// Blocks exit to Go with a guest pc only after an SVC or
+				// for kwemu to run an instruction; the other reasons carry
+				// host addresses, which their own stubs set.
+				return nil, v.fail(i, "an exit with a reason other than exitSyscall or exitStep")
 			}
 			return nil, nil
 		case stubBudget, stubLoopIRQ:
@@ -772,7 +773,8 @@ func (v *verifier) stateAccess(i int, r regs, all func(regs) []edge) ([]edge, er
 		return nil, v.fail(i, "an access of the state that is not a 64-bit load or store")
 	}
 	guestSlot := off >= slot(0) && off <= slot(guestSP) && off%8 == 0
-	tpidr := off == 8*miscTPIDR
+	// TPIDR_EL0 and the exclusive monitor hold guest values.
+	tpidr := off == 8*miscTPIDR || off == 8*miscResvAddr || off == 8*miscResvSize
 	switch {
 	case load && (guestSlot || tpidr):
 		if !isHome(t) && !isScratch(t) {

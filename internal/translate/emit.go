@@ -92,6 +92,18 @@ func (a *asm) msrFPCR(t reg) { a.emit(0xd51b4400 | uint32(t)) }
 func (a *asm) mrsFPSR(t reg) { a.emit(0xd53b4420 | uint32(t)) }
 func (a *asm) msrFPSR(t reg) { a.emit(0xd51b4420 | uint32(t)) }
 
+// andLowBits emits AND Xd, Xn, #(1<<k - 1), k of 1 to 4: the bits an
+// access of 1<<k bytes must have clear to be aligned.
+func (a *asm) andLowBits(d, n reg, k uint32) {
+	if k < 1 || k > 4 {
+		panic("translate: andLowBits of another size")
+	}
+	a.emit(0x92400000 | (k-1)<<10 | uint32(n)<<5 | uint32(d))
+}
+
+// movn emits MOVN Xd, #imm16: ^imm16.
+func (a *asm) movn(d reg, imm uint32) { a.emit(0x92800000 | imm<<5 | uint32(d)) }
+
 // eorBit emits EOR Xd, Xn, #(1 << bit).
 func (a *asm) eorBit(d, n reg, bit uint32) {
 	a.emit(0xd2400000 | (64-bit)%64<<16 | uint32(n)<<5 | uint32(d))

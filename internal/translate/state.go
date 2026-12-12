@@ -80,8 +80,10 @@ const (
 	miscLinkSlot        // the unlinked stub's slot
 	miscHostFPCR        // the host's FPCR and FPSR while translated code runs
 	miscHostFPSR
-	miscFPState // 1: the guest's FPCR and FPSR are in the host's (stubFPLoad)
-	miscCount   = 32
+	miscFPState  // 1: the guest's FPCR and FPSR are in the host's (stubFPLoad)
+	miscResvAddr // the exclusive monitor (opExclusive): its address, ^0 when closed
+	miscResvSize // and its bytes
+	miscCount    = 32
 )
 
 const (
@@ -101,6 +103,7 @@ const (
 	exitSyscall = 4 // an SVC retired: the guest pc past it
 	exitMiss    = 5 // a load or store missed the TLB: its access's host address
 	exitLoopIRQ = 6 // the interrupt word is set at a block's loop back: the block's host address
+	exitStep    = 7 // Go runs the instruction at the guest pc (CPU.step): an exclusive one translated code leaves out
 )
 
 // state is the memory of the layout above. Translated code holds its

@@ -325,6 +325,10 @@ func (b *builder) insn(i insn) bool {
 		b.loadStore(i)
 	case opDCZVA:
 		b.dcZVA(i)
+	case opExclusive:
+		b.exclusive(i)
+	case opCLREX:
+		b.closeMonitor()
 	case opB:
 		target := b.insnPC() + uint64(i.off)
 		if i.link {
@@ -539,6 +543,78 @@ func (b *builder) tlbCheck(write bool, total int64) {
 		b.a.adr(t1, access-b.a.pos())
 		b.toStub(stubMiss)
 	})
+}
+
+// exclusive emits LDXR, LDAXR, STXR, STLXR and their pairs (one CPU: the
+// acquire and release orderings are plain accesses), against the
+// translator's exclusive monitor in the state, as kwemu's one-CPU
+// monitor works: a load opens it on its bytes; a store stores (status
+// 0) only on a monitor of exactly its bytes, and closes it either way.
+// An address not aligned to the access's bytes, and an LDXP of Rt = Rt2
+// (an LDP of those is CONSTRAINED UNPREDICTABLE on the host), are run by
+// Go (exitStep, CPU.step). The access itself is a plain load or store of
+// the same size (loadStore), TLB checks and all.
+func (b *builder) exclusive(i insn) {
+	pc := b.insnPC()
+	if i.pair && i.load && i.rt == i.rt2 {
+		b.exit(exitStep, pc)
+		return
+	}
+	k := i.size // log2 of the bytes
+	plain := insn{op: opLoadStore, load: i.load, size: i.size, form: i.size << 30, mode: modeOffset, rn: i.rn, rt: i.rt}
+	if i.pair {
+		k++
+		plain.pair, plain.rt2, plain.form = true, i.rt2, (i.size&1)<<31 // LDP/STP of W or X
+	}
+	b.addConst(t0, b.load(i.rn, t3), 0)
+	if k > 0 {
+		b.a.andLowBits(t2, t0, k)
+		b.a.cbnz(true, t2, 0)
+		b.later(func(b *builder) { b.exit(exitStep, pc) })
+	}
+	if i.load {
+		plain.form |= 1 << 22
+		b.loadStore(plain)
+		b.a.strImm(3, t0, regS, 8*miscResvAddr)
+		b.a.movz(t2, 1<<k, 0)
+		b.a.strImm(3, t2, regS, 8*miscResvSize)
+		return
+	}
+	// The monitor holds [t0, t0 + 1<<k)?
+	b.a.ldrImm(3, t1, regS, 8*miscResvAddr)
+	b.a.eorLSR(t1, t1, t0, 0)
+	b.a.cbnz(true, t1, 0)
+	other := b.a.pos() - 1
+	b.a.ldrImm(3, t1, regS, 8*miscResvSize)
+	b.a.eorBit(t1, t1, k)
+	b.a.cbnz(true, t1, 0)
+	size := b.a.pos() - 1
+	b.loadStore(plain)
+	b.status(i.rm, 0)
+	b.closeMonitor()
+	b.a.b(0)
+	done := b.a.pos() - 1
+	b.a.patch(other, b.a.pos())
+	b.a.patch(size, b.a.pos())
+	b.status(i.rm, 1)
+	b.closeMonitor()
+	b.a.patch(done, b.a.pos())
+}
+
+// status sets Ws, an exclusive store's status.
+func (b *builder) status(s uint32, v uint32) {
+	if s == 31 {
+		return
+	}
+	r := dest(s, t2)
+	b.a.movz(r, v, 0)
+	b.store(s, r)
+}
+
+// closeMonitor closes the exclusive monitor.
+func (b *builder) closeMonitor() {
+	b.a.movn(t1, 0)
+	b.a.strImm(3, t1, regS, 8*miscResvAddr)
 }
 
 // dcZVA emits DC ZVA: zero the 64 bytes at Xt rounded down to 64.

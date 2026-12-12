@@ -26,6 +26,8 @@ const (
 	opMRS                 // MRS Xt, TPIDR_EL0 / NZCV / a constant register
 	opMSR                 // MSR TPIDR_EL0 / NZCV, Xt
 	opDCZVA               // DC ZVA, Xt: zero 64 bytes
+	opExclusive           // LDXR, LDAXR, STXR, STLXR, and their pairs (rm: the status register)
+	opCLREX               // CLREX: close the exclusive monitor
 )
 
 // field is a register field of a copied instruction.
@@ -431,6 +433,17 @@ func fpEnvWord(w uint32) bool {
 	return false
 }
 
+// isExclusive says whether w is an instruction translated code and Go
+// run against the translator's exclusive monitor (opExclusive, opCLREX),
+// never kwemu, whose own monitor would disagree with it.
+func isExclusive(w uint32) bool {
+	switch decode(w).op {
+	case opExclusive, opCLREX:
+		return true
+	}
+	return false
+}
+
 func decodeBranchSys(i *insn) {
 	w := i.word
 	switch {
@@ -496,6 +509,8 @@ func decodeSystem(i *insn) {
 			i.op = opNOP
 		case crn == 3 && (op2 == 4 || op2 == 5 || op2 == 6): // DSB, DMB, ISB (one CPU)
 			i.op = opNOP
+		case crn == 3 && op2 == 2: // CLREX
+			i.op = opCLREX
 		}
 	case 1:
 		if l == 0 && op1 == 3 && crn == 7 && crm == 4 && op2 == 1 { // DC ZVA
@@ -533,6 +548,24 @@ func decodeSystem(i *insn) {
 func decodeLoadStore(i *insn) {
 	w := i.word
 	switch {
+	case w&0x3f000000 == 0x08000000: // load/store exclusive, ordered
+		// LDXR, LDAXR, STXR, STLXR (o2 = 0, o1 = 0) and LDXP, LDAXP,
+		// STXP, STLXP (o1 = 1, a W or X pair), with Rt2 (where there is
+		// none) and a load's Rs 11111, as kwemu requires. LDAR, STLR, CAS
+		// and CASP are kwemu's: they leave the monitor alone.
+		o2, l, o1 := bits(w, 23, 23), bits(w, 22, 22), bits(w, 21, 21)
+		size, rs, rt2 := bits(w, 31, 30), bits(w, 20, 16), bits(w, 14, 10)
+		if o2 != 0 || o1 == 1 && size < 2 || o1 == 0 && rt2 != 31 || l == 1 && rs != 31 {
+			return
+		}
+		i.op = opExclusive
+		i.load = l == 1
+		i.pair = o1 == 1
+		i.size = size
+		i.rm = rs
+		i.rn = bits(w, 9, 5)
+		i.rt = bits(w, 4, 0)
+		i.rt2 = rt2
 	case w&0x3b000000 == 0x18000000: // load register (literal)
 		i.rt = bits(w, 4, 0)
 		if bits(w, 26, 26) == 1 { // SIMD&FP: LDR St, Dt, Qt

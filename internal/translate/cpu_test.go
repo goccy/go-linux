@@ -408,9 +408,6 @@ func (m *machine) linear(va uint64) (uint64, bool) {
 	}
 }
 
-// evFault is KW_EV_FAULT, what a stand-in kwemu returns for a fault.
-const evFault = 2
-
 // kwemuStoresAndNops stands in for kwemu where a test needs it to run
 // STR Wt, [Xn, #imm], MOVZ Xd, #imm, NOP, IC IVAU (nothing to do: it has
 // no translations here) and SVC #0, until the budget ends or the SVC.
@@ -960,5 +957,35 @@ func TestPhysBaseOffAPageBoundary(t *testing.T) {
 	}
 	if st := m.cpu.Stats(); st.Translated != 0 {
 		t.Errorf("%d blocks translated from a page off its boundary", st.Translated)
+	}
+}
+
+// An exclusive store to a page it may not write (copy on write) after an
+// exclusive load of it raises the write fault, translated or not, rather
+// than failing for ever: kwemu, whose own monitor is closed, would not
+// try the store.
+func TestExclusiveStoreFaults(t *testing.T) {
+	for _, hot := range []bool{false, true} {
+		m := newMachine(t)
+		const va, data = 0x400000, 0x600000
+		code, d := m.page(), m.page()
+		m.put(code, 0xc85f7c01, 0xc8027c01, 0xd4000001) // ldxr x1, [x0]; stxr w2, x1, [x0]; svc #0
+		m.mapPage(va, code, pteR|pteX)
+		m.mapPage(data, d, pteR) // read only
+		if hot {
+			m.hot(va)
+		}
+		le := binary.LittleEndian
+		le.PutUint64(m.mem[testRegs:], data)
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+		ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			t.Fatalf("hot %v: kwemu asked at %#x", hot, le.Uint64(m.mem[testRegs+regsPC:]))
+			return 0
+		}, func() {})
+		access, addr, pc := le.Uint32(m.mem[testCPU+cpuEvAccess:]), le.Uint64(m.mem[testCPU+cpuEvAddr:]), le.Uint64(m.mem[testRegs+regsPC:])
+		if ev != evFault || access != accWrite || addr != data || pc != va+4 {
+			t.Errorf("hot %v: event %d, access %d, address %#x, pc %#x; want a write fault at %#x, pc %#x", hot, ev, access, addr, pc, uint64(data), uint64(va+4))
+		}
 	}
 }
