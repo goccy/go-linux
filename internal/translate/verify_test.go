@@ -161,7 +161,11 @@ func TestVerifyRefuses(t *testing.T) {
 	}{
 		{"an access through another register", func(tr *translation) {
 			i := find(*tr, 0, isAccess)
-			tr.words[i] = tr.words[i]&^(31<<16) | uint32(t2)<<16
+			tr.words[i] = tr.words[i]&^(31<<16) | uint32(t0)<<16 // the whole address, not its offset in the page
+		}},
+		{"an access at an offset of another address", func(tr *translation) {
+			i := find(*tr, 0, func(w uint32) bool { return w == wOffset })
+			tr.words[i] = enc(func(a *asm) { a.pageOffset(t2, 3) }) // of x3
 		}},
 		{"a load through the write half", func(tr *translation) {
 			tr.words[find(*tr, 0, func(w uint32) bool { return w == ldpRead })] = ldpWrite
@@ -179,7 +183,7 @@ func TestVerifyRefuses(t *testing.T) {
 		{"a budget test that exits on a positive budget", func(tr *translation) {
 			tr.words[1] &^= 1 << 24 // TBNZ -> TBZ
 		}},
-		{"the guest sees a TLB entry's add", func(tr *translation) {
+		{"the guest sees a TLB entry's page", func(tr *translation) {
 			i := find(*tr, 0, func(w uint32) bool { return w == ldpRead })
 			tr.words[i+1] = enc(func(a *asm) { a.movReg(0, t1) })
 		}},

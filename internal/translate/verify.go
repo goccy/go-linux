@@ -31,10 +31,14 @@ import (
 //   - an access of host memory other than to the guest registers and
 //     TPIDR_EL0 in the state, the interrupt word through its pointer in
 //     the state, a TLB set at an index of tlbBits bits, and the guest's
-//     memory through a host address formed from a TLB entry's add after
+//     memory through a host address formed from a TLB entry's page and
+//     the access's offset in its page (its address's bits 0-11), after
 //     that entry's tag matched the page of the access's first and last
 //     byte (a store with the write half of the entry), in either way of
-//     the entry's set;
+//     the entry's set. With the CPU's TLB holding only pages of the
+//     guest's memory, and 0 in emptied entries, that keeps an access
+//     within those pages (and the bytes after one) even where the
+//     processor speculates past a mispredicted tag check;
 //   - an access list (sites) that maps a word to no instruction of the
 //     block, which Run would charge wrongly at a TLB miss;
 //   - a value the guest may see (a guest register, the guest's memory,
@@ -63,10 +67,11 @@ const (
 	kIndex                  // a TLB set's index, of t0 (ver)
 	kEntry                  // S + index*64 (ver)
 	kTag                    // a TLB entry's tag (ver, woff)
-	kAdd                    // a TLB entry's add (ver, woff), not yet checked
+	kPage                   // a TLB entry's page (ver, woff), not yet checked
 	kCompare                // tag ^ (t0 + last) >> 12 (ver, woff, last): 0 on a match
-	kChecked                // kAdd whose tag matched: t0 + it is in the guest's memory for last+1 bytes
-	kHostAddr               // t0 + kChecked
+	kChecked                // kPage whose tag matched: it plus t0's offset in its page is in the guest's memory for last+1 bytes
+	kHostAddr               // kChecked with t0's offset in its page
+	kOffset                 // t0's offset in its page (ver)
 	kCode                   // a host address in the block: ver is the word index
 	kLinks                  // the link slots' address (miscLinks)
 	kSlot                   // the address of link slot cval of kLinks
@@ -98,7 +103,8 @@ var (
 	wLoadRead1  = word(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset+32) })
 	wLoadWrit1  = word(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset+48) })
 	wCompare    = word(func(a *asm) { a.eorLSR(t3, t3, t2, 12) })
-	wHostAddr   = word(func(a *asm) { a.addReg(t1, t1, t0, 0) })
+	wHostAddr   = word(func(a *asm) { a.insertPageOffset(t1, t0) })
+	wOffset     = word(func(a *asm) { a.pageOffset(t2, t0) })
 	wIRQPtr     = word(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscIRQ) })
 	wSlot       = word(func(a *asm) { a.addReg(t0, t0, t1, 4) })
 	wSlotLoad   = word(func(a *asm) { a.ldrImm(3, t0, t0, 0) })
@@ -504,9 +510,9 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		case g == uint32(t0) && w>>31 == 0 && x.k == kIRQ: // the interrupt check
 			return all(r), nil
 		case g == uint32(t3) && w>>31 == 1 && x.k == kCompare && w&0x01000000 != 0: // a TLB tag check: CBNZ
-			// Falling through, the tag matched: t1's add is checked.
+			// Falling through, the tag matched: t1's page is checked.
 			match := r
-			if a := r.get(uint32(t1)); a.k == kAdd && a.ver == x.ver && a.woff == x.woff {
+			if a := r.get(uint32(t1)); a.k == kPage && a.ver == x.ver && a.woff == x.woff {
 				match.set(uint32(t1), value{k: kChecked, ver: x.ver, last: x.last, woff: half(x.woff)})
 			}
 			v.edges = append(v.edges[:0], edge{ts[0], match}, edge{ts[1], r})
@@ -514,7 +520,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		case g == uint32(t3) && w>>31 == 1 && x.k == kCompare: // a TLB tag check: CBZ
 			// Branching, the tag matched.
 			match := r
-			if a := r.get(uint32(t1)); a.k == kAdd && a.ver == x.ver && a.woff == x.woff {
+			if a := r.get(uint32(t1)); a.k == kPage && a.ver == x.ver && a.woff == x.woff {
 				match.set(uint32(t1), value{k: kChecked, ver: x.ver, last: x.last, woff: half(x.woff)})
 			}
 			v.edges = append(v.edges[:0], edge{ts[0], r}, edge{ts[1], match})
@@ -762,7 +768,7 @@ func (v *verifier) tlbStep(i int, r regs, all func(regs) []edge) ([]edge, bool, 
 		}
 		ver := r.get(uint32(t1)).ver
 		r.set(uint32(t3), value{k: kTag, ver: ver, last: -1, woff: woff})
-		r.set(uint32(t1), value{k: kAdd, ver: ver, last: -1, woff: woff})
+		r.set(uint32(t1), value{k: kPage, ver: ver, last: -1, woff: woff})
 		return all(r), true, nil
 	case w == wCompare:
 		tag, last := r.get(uint32(t3)), r.get(uint32(t2))
@@ -770,6 +776,12 @@ func (v *verifier) tlbStep(i int, r regs, all func(regs) []edge) ([]edge, bool, 
 			return nil, true, v.fail(i, "a TLB tag compared with no access's last byte")
 		}
 		r.set(uint32(t3), value{k: kCompare, ver: tag.ver, last: last.last, woff: tag.woff})
+		return all(r), true, nil
+	case w == wOffset:
+		if r.get(uint32(t0)).k != kGuest || r.get(uint32(t0)).ver < 0 {
+			return nil, true, v.fail(i, "a page offset of no access's address")
+		}
+		r.set(uint32(t2), value{k: kOffset, ver: r.get(uint32(t0)).ver, last: -1})
 		return all(r), true, nil
 	case w == wHostAddr:
 		if c := r.get(uint32(t1)); c.k != kChecked || r.get(uint32(t0)).k != kGuest || r.get(uint32(t0)).ver != c.ver {
@@ -821,11 +833,11 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 	switch {
 	case w&0x3b200c00 == 0x38200800: // single register, register offset
 		d := decode(w)
-		if d.op != opLoadStore || d.mode != modeReg || d.rn != uint32(t0) || d.rm != uint32(t1) || d.option != 3 || d.amount != 0 {
-			return nil, true, v.fail(i, "a guest access not through x16 + x17")
+		if d.op != opLoadStore || d.mode != modeReg || d.rn != uint32(t1) || d.rm != uint32(t2) || d.option != 3 || d.amount != 0 {
+			return nil, true, v.fail(i, "a guest access not through x17 + x24")
 		}
-		c := r.get(uint32(t1))
-		if c.k != kChecked || r.get(uint32(t0)).k != kGuest || r.get(uint32(t0)).ver != c.ver {
+		c, o := r.get(uint32(t1)), r.get(uint32(t2))
+		if c.k != kChecked || o.k != kOffset || o.ver != c.ver {
 			return nil, true, v.fail(i, "a guest access without a TLB check of its address")
 		}
 		if err := checked(c, !d.load, int64(1)<<d.size); err != nil {

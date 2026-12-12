@@ -424,10 +424,10 @@ func (b *builder) loadStore(i insn) {
 		}
 	}
 	b.tlbCheck(!i.load, total)
-	// The access: t0 + t1 is the host address.
+	// The access: t1 is the host address of t0's page.
 	if i.pair {
 		r1, r2 := b.dataRegs(i, t2, t3)
-		b.a.addReg(t1, t1, t0, 0)
+		b.a.insertPageOffset(t1, t0)
 		// opc V 101 0 010 L imm7=0 Rt2 Rn Rt
 		b.a.emit(i.form | 0x29000000 | uint32(r2)<<10 | uint32(t1)<<5 | uint32(r1))
 		if i.load && !i.simd {
@@ -439,9 +439,12 @@ func (b *builder) loadStore(i insn) {
 			}
 		}
 	} else {
-		r1, _ := b.dataRegs(i, t2, t3)
+		// The offset in the page apart (it depends on t0 only, so the
+		// access waits for no more than the page): t2.
+		b.a.pageOffset(t2, t0)
+		r1, _ := b.dataRegs(i, t3, t3)
 		// size 111 V 00 opc 1 Rm 011 0 10 Rn Rt
-		b.a.emit(i.form | 0x38206800 | uint32(t1)<<16 | uint32(t0)<<5 | uint32(r1))
+		b.a.emit(i.form | 0x38206800 | uint32(t2)<<16 | uint32(t1)<<5 | uint32(r1))
 		if i.load && !i.simd && i.rt != 31 {
 			b.store(i.rt, r1)
 		}
@@ -457,11 +460,17 @@ func (b *builder) loadStore(i insn) {
 }
 
 // tlbCheck emits the TLB check of an access of total bytes at t0 (a
-// store if write) and leaves the entry's add in t1: the access's host
-// address is t0 + t1. The entry is indexed by the first byte's page
-// (tlbIndex) and tagged with the last byte's (t2). A miss of the first
-// way looks at the second, out of line, and goes back to the access or
-// exits (stubMiss) with the access's host address.
+// store if write) and leaves the entry's page in t1: the host address of
+// t0's page, which the access adds t0's offset in its page to. The entry
+// is indexed by the first byte's page (tlbIndex) and tagged with the
+// last byte's (t2). A miss of the first way looks at the second, out of
+// line, and goes back to the access or exits (stubMiss) with the
+// access's host address.
+//
+// While the processor speculates past a mispredicted tag check, t1 is
+// another entry's page: one of the guest's memory, or 0 for an emptied
+// entry; the offset keeps the access within that page (and the bytes
+// after it), never at an address the guest chose.
 func (b *builder) tlbCheck(write bool, total int64) {
 	woff := int64(tlbOffset)
 	if write {
@@ -476,7 +485,7 @@ func (b *builder) tlbCheck(write bool, total int64) {
 	access := b.a.pos()
 	b.sites = append(b.sites, uint32(access)<<8|uint32(b.k))
 	b.later(func(b *builder) {
-		// The set's address is gone (x17 holds the first way's add):
+		// The set's address is gone (x17 holds the first way's page):
 		// again, and the second way 32 bytes on.
 		b.a.tlbIndexCode()
 		b.a.addReg(t1, regS, t1, 6)
@@ -497,7 +506,7 @@ func (b *builder) dcZVA(i insn) {
 	// AND Xd, Xn, #~63
 	b.a.emit(0x927ae400 | uint32(base)<<5 | uint32(t0))
 	b.tlbCheck(true, 64)
-	b.a.addReg(t1, t1, t0, 0)
+	b.a.insertPageOffset(t1, t0)
 	for off := int64(0); off < 64; off += 16 {
 		b.a.stpX(zr, zr, t1, off)
 	}

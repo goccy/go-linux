@@ -63,6 +63,13 @@ func (a *asm) andHighOrLow(d, n reg) {
 	a.emit(0x92000000 | 1<<22 | 16<<16 | 17<<10 | uint32(n)<<5 | uint32(d))
 }
 
+// pageOffset emits AND Xd, Xn, #0xfff: the offset of Xn in its page.
+func (a *asm) pageOffset(d, n reg) { a.emit(0x92402c00 | uint32(n)<<5 | uint32(d)) }
+
+// insertPageOffset emits BFXIL Xd, Xn, #0, #12: Xd, a page's address,
+// with Xn's offset in its page.
+func (a *asm) insertPageOffset(d, n reg) { a.emit(0xb3402c00 | uint32(n)<<5 | uint32(d)) }
+
 // eorBit emits EOR Xd, Xn, #(1 << bit).
 func (a *asm) eorBit(d, n reg, bit uint32) {
 	a.emit(0xd2400000 | (64-bit)%64<<16 | uint32(n)<<5 | uint32(d))

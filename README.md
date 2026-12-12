@@ -36,7 +36,7 @@ are ordinary Linux programs for arm64.
   connections 46 ms later.
 - **JIT.** Two opt-in JITs compile the guest's code to native code on
   arm64 hosts: `BasicBlockJIT` translates each basic block once it has
-  run a few times (a shell loop 13.5 times as fast, `sha256sum` 12
+  run a few times (a shell loop 12.8 times as fast, `sha256sum` 12
   times), and `RegionJIT` compiles regions of hot code through
   WebAssembly (2.1 and 6 times). Both prove each piece of code they
   make on its machine code, to keep its memory accesses in the guest's
@@ -391,18 +391,20 @@ and compile code the guest chooses.
   guest's processor is arm64 like the host's, so most instructions are
   copied, with their memory accesses checked against the guest's page
   tables, and branches within a page are linked block to block. A shell
-  loop ran 13.5 times as fast, `sort` 4.2 times, `sha256sum` 12 times,
+  loop ran 12.8 times as fast, `sort` 4.1 times, `sha256sum` 12 times,
   starting a program 1.4 times, and writing and reading a 32 MiB file
   1.1 times (after its first runs, which translate). Floating-point and
   vector arithmetic and atomics are still interpreted. Each translation
   is proved on its machine code before it runs: every memory access goes
   through a check of the guest's page tables with the right permission,
   every branch stays in the block or goes to the runtime's entry points,
-  and every loop charges the instruction budget. Unlike `RegionJIT`'s
-  code, it does not keep a mispredicted access inside the guest's memory
-  while the processor speculates (Spectre variant 1): the guest may read
-  any memory of the process that way, other machines' and the program's
-  own. Run a guest with it only in a process whose memory it may read.
+  and every loop charges the instruction budget. As with `RegionJIT`, a
+  load or store stays inside the guest's memory even while the processor
+  speculates past a mispredicted check (Spectre variant 1): it adds its
+  offset within a page to the host address of a page of the guest's
+  memory (or of the unmapped page at address 0), reaching at most the few
+  bytes just past it. Mispredicted branch targets (variant 2) are left to
+  the processor's and the operating system's defenses.
 - `RegionJIT` compiles regions of hot code: once a block has run 2^17
   instructions, the emulator compiles it with the hot blocks it branches
   to into WebAssembly, which the host compiles to native code. A shell

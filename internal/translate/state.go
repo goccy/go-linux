@@ -20,12 +20,12 @@ package translate
 //	S-256 + 8*g   guest register g (0-30; 31 is sp)
 //	S + 8*k       the fields of misc (miscTPIDR, ...)
 //	S + 256       the TLB: tlbSets sets of two ways (the second looked at
-//	              when the first misses), each {read tag, read add, write
-//	              tag, write add}, indexed by tlbIndex of the virtual
+//	              when the first misses), each {read tag, read page, write
+//	              tag, write page}, indexed by tlbIndex of the virtual
 //	              page number of an access's first byte, tagged with that
 //	              of its last byte (so that an access across two pages
-//	              misses); add is the host address of the page minus its
-//	              virtual address. A set is 64 bytes: one cache line
+//	              misses); page is the page's host address (0 in an
+//	              emptied entry). A set is 64 bytes: one cache line
 //	jumpOffset    the jump cache: jumpEntries entries of {tag, host address
 //	              of a translation}, indexed by jumpIndex of the guest
 //	              pc, two ways a set (index and index ^ jumpWay); the tag
@@ -127,10 +127,12 @@ func (s *state) clearTLB() {
 	}
 }
 
+// clearSet empties set i: the tags match no page, and the pages are 0,
+// so that an access a mispredicted tag check lets the processor start
+// reads nothing (tlbCheck).
 func (s *state) clearSet(i uint16) {
 	for w := range s.tlb[i] {
-		s.tlb[i][w][0] = invalidTag
-		s.tlb[i][w][2] = invalidTag
+		s.tlb[i][w] = [4]uint64{invalidTag, 0, invalidTag, 0}
 	}
 }
 

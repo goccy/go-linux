@@ -212,8 +212,8 @@ func TestFlushAllEmptiesTheTLB(t *testing.T) {
 		m.cpu.FlushAll()
 		for i := range m.cpu.st.tlb {
 			for w, e := range m.cpu.st.tlb[i] {
-				if e[0] != invalidTag || e[2] != invalidTag {
-					t.Fatalf("%d fills: set %d way %d still holds %#x %#x", n, i, w, e[0], e[2])
+				if e != [4]uint64{invalidTag, 0, invalidTag, 0} {
+					t.Fatalf("%d fills: set %d way %d holds %#x; want it empty, its pages 0", n, i, w, e)
 				}
 			}
 		}
@@ -390,6 +390,24 @@ func TestKwemuStoreAtTheBudgetsEnd(t *testing.T) {
 	}
 }
 
+// linear is the linear address of va's page as the stand-in kwemu finds
+// it: the page tables at phys_base, with no permission checked.
+func (m *machine) linear(va uint64) (uint64, bool) {
+	le := binary.LittleEndian
+	pb := le.Uint64(m.mem[testCPU+cpuPhysBase:])
+	table := le.Uint64(m.mem[testCPU+cpuPGD:])
+	for level := 3; ; level-- {
+		e := le.Uint64(m.mem[pb+table+(va>>(12+9*uint(level))&511)*8:])
+		if e&pteV == 0 {
+			return 0, false
+		}
+		table = (e >> 10 & (1<<44 - 1)) << 12
+		if level == 0 {
+			return pb + table, true
+		}
+	}
+}
+
 // evFault is KW_EV_FAULT, what a stand-in kwemu returns for a fault.
 const evFault = 2
 
@@ -401,7 +419,7 @@ func (m *machine) kwemuStoresAndNops() uint32 {
 	reg := func(g uint32) uint64 { return le.Uint64(m.mem[testRegs+8*uint64(g):]) }
 	for le.Uint64(m.mem[testCPU+cpuBudget:]) > 0 {
 		pc := le.Uint64(m.mem[testRegs+regsPC:])
-		lin, ok := m.cpu.walk(testCPU, pc, accExec)
+		lin, ok := m.linear(pc)
 		if !ok {
 			m.t.Fatalf("kwemu: no code at %#x", pc)
 		}
@@ -416,9 +434,9 @@ func (m *machine) kwemuStoresAndNops() uint32 {
 			le.PutUint64(m.mem[testRegs+8*uint64(w&31):], uint64(w>>5&0xffff))
 		case w&0xffc00000 == 0xb9000000:
 			va := reg(w>>5&31) + uint64(w>>10&0xfff)*4
-			lin, ok := m.cpu.walk(testCPU, va, accWrite)
+			lin, ok := m.linear(va)
 			if !ok {
-				m.t.Fatalf("kwemu: no writable page at %#x", va)
+				m.t.Fatalf("kwemu: no page at %#x", va)
 			}
 			le.PutUint32(m.mem[lin+va&0xfff:], uint32(reg(w&31)))
 		default:
@@ -839,5 +857,108 @@ func TestFreeRecordsAcrossAnArenaReset(t *testing.T) {
 	m.cpu.FlushAll()
 	if ev := runAt(va); ev != evSyscall || m.reg(0) != 2 {
 		t.Errorf("event %d, x0 %d; want a system call with x0 2", ev, m.reg(0))
+	}
+}
+
+// A flush of a range empties the entries of its pages to tags that match
+// nothing and pages of 0: an access the processor speculates through an
+// emptied entry reads no page of the host (tlbCheck).
+func TestFlushRangeEmptiesEntriesToNoPage(t *testing.T) {
+	m := newMachine(t)
+	const vpn = 0x400
+	m.cpu.setTLB(vpn, 0x7000, false)
+	m.cpu.setTLB(vpn, 0x7000, true)
+	m.cpu.FlushRange(vpn<<12, vpn<<12+pageSize)
+	for w, e := range m.cpu.st.tlb[tlbIndex(vpn)] {
+		if e != [4]uint64{invalidTag, 0, invalidTag, 0} {
+			t.Errorf("way %d holds %#x; want it empty, its pages 0", w, e)
+		}
+	}
+}
+
+// A page that is not on a page boundary (a kernel's phys_base that is
+// not; then no page is) goes into no TLB entry: an access through it,
+// which would insert its offset into the page's address, is kwemu's.
+func TestAccessToAPageOffItsBoundary(t *testing.T) {
+	m := newMachine(t)
+	const va, data = 0x400000, 0x500000
+	code, d := m.page(), m.page()
+	m.put(code, 0xa9400c02, 0xd4000001) // ldp x2, x3, [x0]; svc #0
+	m.mapPage(va, code, pteR|pteX)
+	m.mapPage(data, d, pteR|pteW)
+	le := binary.LittleEndian
+	le.PutUint64(m.mem[testCPU+cpuPhysBase:], 0x800)
+	// The page tables are read at phys_base too: move them.
+	copy(m.mem[0x800+testRoot:], append([]byte(nil), m.mem[testRoot:testPages+0x10000]...))
+	m.hot(va)
+	le.PutUint64(m.mem[testRegs:], data)
+	le.PutUint64(m.mem[testRegs+regsPC:], va)
+	le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+	asked := false
+	m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 { asked = true; return evFault }, func() {})
+	if !asked {
+		t.Error("the access did not go to kwemu")
+	}
+	for i := range m.cpu.st.tlb {
+		for w, e := range m.cpu.st.tlb[i] {
+			if (e[0] != invalidTag && e[1]&(pageSize-1) != 0) || (e[2] != invalidTag && e[3]&(pageSize-1) != 0) {
+				t.Errorf("set %d way %d holds a page off its boundary: %#x", i, w, e)
+			}
+		}
+	}
+}
+
+// An arena reset leaves no jump cache address pointing into the code it
+// will reuse.
+func TestArenaResetEmptiesJumpAddresses(t *testing.T) {
+	m := newMachine(t)
+	const va = 0x400000
+	p := m.page()
+	m.put(p, 0xd2800020, 0xd4000001) // movz x0, #1; svc #0
+	m.mapPage(va, p, pteR|pteX)
+	m.hot(va)
+	m.run(va)
+	m.cpu.resetArena()
+	for i, e := range m.cpu.st.jump {
+		if e[1] != 0 {
+			t.Fatalf("jump entry %d still points at %#x", i, e[1])
+		}
+	}
+}
+
+// With a phys_base off a page boundary, no page is translated from or
+// put in the TLB (block records and the TLB name whole pages): kwemu
+// runs it all, and code the kernel changes runs changed.
+func TestPhysBaseOffAPageBoundary(t *testing.T) {
+	m := newMachine(t)
+	const va = 0x400000
+	p := m.page()
+	m.mapPage(va, p, pteR|pteX)
+	le := binary.LittleEndian
+	le.PutUint64(m.mem[testCPU+cpuPhysBase:], 0x800)
+	copy(m.mem[0x800+testRoot:], append([]byte(nil), m.mem[testRoot:testPages+0x10000]...))
+	m.put(p+0x800, 0xd2800020, 0xd4000001) // the page at phys_base 0x800: movz x0, #1; svc #0
+	run := func() {
+		t.Helper()
+		m.hot(va)
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+		if ev := m.cpu.Run(m.mem, testCPU, testRegs, m.kwemuStoresAndNops, func() {}); ev != evSyscall {
+			t.Fatalf("event %d; want a system call", ev)
+		}
+	}
+	for range threshold + 1 {
+		run()
+	}
+	if m.reg(0) != 1 {
+		t.Fatalf("x0 %d; want 1", m.reg(0))
+	}
+	m.put(p+0x800, 0xd2800040) // the kernel's write: movz x0, #2
+	run()
+	if m.reg(0) != 2 {
+		t.Errorf("x0 %d after the code changed; want 2", m.reg(0))
+	}
+	if st := m.cpu.Stats(); st.Translated != 0 {
+		t.Errorf("%d blocks translated from a page off its boundary", st.Translated)
 	}
 }

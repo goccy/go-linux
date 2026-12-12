@@ -119,12 +119,13 @@ const (
 	// it runs (each memory access through a check of the guest's page
 	// tables with the right permission, each branch within the block or
 	// to the runtime's entry points, and a return to Go within a bounded
-	// time), and the processor interprets what is refused. Unlike
-	// RegionJIT's code, it does not keep a mispredicted access inside the
-	// guest's memory while the processor speculates (Spectre variant 1):
-	// the guest may read any memory of the process that way, other
-	// machines' and the program's own. Run a guest with BasicBlockJIT
-	// only in a process whose memory it may read.
+	// time), and the processor interprets what is refused. As
+	// RegionJIT's code does, it keeps a load or store inside the guest's
+	// memory even while the processor speculates past a mispredicted
+	// check (Spectre variant 1): it adds its offset within a page to the
+	// host address of a page of the guest's memory (or of the unmapped
+	// page at address 0), reaching at most the few bytes just past it. Mispredicted branch targets (variant 2) are
+	// left to the processor's and the operating system's defenses.
 	BasicBlockJIT
 )
 

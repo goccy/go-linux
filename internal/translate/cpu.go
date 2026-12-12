@@ -210,10 +210,10 @@ func (c *CPU) FlushRange(start, end uint64) {
 		for w := range c.st.tlb[i] {
 			e := &c.st.tlb[i][w]
 			if e[0] == vpn {
-				e[0] = invalidTag
+				e[0], e[1] = invalidTag, 0
 			}
 			if e[2] == vpn {
-				e[2] = invalidTag
+				e[2], e[3] = invalidTag, 0
 			}
 		}
 		if vpn == last {
@@ -522,7 +522,9 @@ const (
 // walk translates the virtual address va for an access as kwemu's
 // page walker does, and returns the linear address of its page. false:
 // kwemu would fault (or the tables are outside memory, which kwemu
-// would trap on): the caller leaves the access to kwemu.
+// would trap on), or the page is not on a page boundary, of the linear
+// addresses or of the host's (a phys_base that is not; then no page
+// is): the caller leaves the access to kwemu.
 func (c *CPU) walk(cpu, va uint64, access int) (uint64, bool) {
 	if va>>48 != 0 {
 		return 0, false
@@ -565,6 +567,12 @@ func (c *CPU) walk(cpu, va uint64, access int) (uint64, bool) {
 		return 0, false
 	}
 	lin := physBase + (pte>>10&(1<<44-1))<<12
+	if (uint64(c.base)|lin)&(pageSize-1) != 0 {
+		// Not on a page boundary (a phys_base that is not): the TLB
+		// inserts an access's offset into its page's address (BFXIL), and
+		// block records name pages by number. kwemu runs what is there.
+		return 0, false
+	}
 	if lin < physBase || uint64(len(c.mem)) < pageSize || lin > uint64(len(c.mem))-pageSize {
 		return 0, false
 	}
@@ -612,13 +620,14 @@ func (c *CPU) fill(cpu uint64) bool {
 		return false
 	}
 	vpn := va >> 12
-	c.setTLB(vpn, uint64(c.base)+page-vpn<<12, acc == accWrite)
+	c.setTLB(vpn, uint64(c.base)+page, acc == accWrite)
 	return true
 }
 
-// setTLB puts the read or write half of vpn's entry in its set: the
-// first way, whose old content moves to the second.
-func (c *CPU) setTLB(vpn, add uint64, write bool) {
+// setTLB puts the read or write half of vpn's entry, the host address of
+// its page, in its set: the first way, whose old content moves to the
+// second.
+func (c *CPU) setTLB(vpn, page uint64, write bool) {
 	i := tlbIndex(vpn)
 	h := 0
 	if write {
@@ -631,7 +640,7 @@ func (c *CPU) setTLB(vpn, add uint64, write bool) {
 	if first[h] != invalidTag && first[h] != vpn {
 		second[h], second[h+1] = first[h], first[h+1]
 	}
-	first[h], first[h+1] = vpn, add
+	first[h], first[h+1] = vpn, page
 }
 
 // address is the virtual address of a load's or store's first byte, and
@@ -890,8 +899,8 @@ func (c *CPU) protect(lin uint64) {
 	for i := range c.st.tlb {
 		for w := range c.st.tlb[i] {
 			e := &c.st.tlb[i][w]
-			if e[2] != invalidTag && e[3]+e[2]<<12 == host {
-				e[2] = invalidTag
+			if e[2] != invalidTag && e[3] == host {
+				e[2], e[3] = invalidTag, 0
 			}
 		}
 	}
@@ -960,6 +969,13 @@ func (c *CPU) forget(id uint32) {
 
 func (c *CPU) resetArena() {
 	c.arena.reset()
+	// The jump cache's addresses point into code the arena now reuses:
+	// none may lead a mispredicted tag check into the middle of a block
+	// (an access whose x17 and x24 are no TLB page and offset there).
+	// Entries of the old epoch never match; their addresses go to 0.
+	for i := range c.st.jump {
+		c.st.jump[i][1] = 0
+	}
 	c.stats.Resets++
 	c.blocks = c.blocks[:0]
 	c.freeBlocks = c.freeBlocks[:0]
