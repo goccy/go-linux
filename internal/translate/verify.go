@@ -126,10 +126,18 @@ func word(f func(*asm)) uint32 {
 // must be of a guest value), x25 the state pointer, x26 the budget, and
 // the others nothing a block may read.
 type regs struct {
-	s [4]value // t0, t1, t2, t3
-	// fp: the guest's FPCR and FPSR are the host's (stubFPLoad ran).
-	fp bool
+	s  [4]value // t0, t1, t2, t3
+	fp fpState
 }
+
+// fpState is what the verifier knows of the host's FPCR and FPSR.
+type fpState uint8
+
+const (
+	fpUnknown  fpState = iota // either the host's own or the guest's
+	fpHostsOwn                // the host's own: miscFPState tested 0 (stubFPLoad may run)
+	fpGuests                  // the guest's: stubFPLoad ran, or miscFPState tested 1
+)
 
 func scratchIndex(g uint32) int {
 	switch reg(g) {
@@ -171,8 +179,8 @@ func (r *regs) set(g uint32, x value) {
 
 func (r *regs) join(o *regs) bool {
 	changed := false
-	if r.fp && !o.fp {
-		r.fp = false
+	if r.fp != o.fp && r.fp != fpUnknown {
+		r.fp = fpUnknown
 		changed = true
 	}
 	for i := range r.s {
@@ -490,30 +498,34 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			if r.get(uint32(t1)).k != kGuest {
 				return nil, v.fail(i, "a branch to a stub with a pc that is no guest value")
 			}
-			if x := r.get(uint32(t0)); stub == stubExit && (x.k != kGuest || !x.known || x.cval != exitSyscall && x.cval != exitStep) {
-				// Blocks exit to Go with a guest pc only after an SVC or
-				// for kwemu to run an instruction; the other reasons carry
-				// host addresses, which their own stubs set.
-				return nil, v.fail(i, "an exit with a reason other than exitSyscall or exitStep")
+			if x := r.get(uint32(t0)); stub == stubExit && (x.k != kGuest || !x.known || x.cval != exitSyscall) {
+				// Blocks exit to Go only after an SVC; the other reasons
+				// carry host addresses, which their own stubs set.
+				return nil, v.fail(i, "an exit with a reason other than exitSyscall")
 			}
 			return nil, nil
-		case stubBudget, stubLoopIRQ:
+		case stubBudget, stubLoopIRQ, stubStep:
 			// They exit with x17, the block's host address.
 			if x := r.get(uint32(t1)); x.k != kCode || x.ver != 0 {
 				return nil, v.fail(i, "a block's exit without the block's address")
 			}
 			return nil, nil
 		case stubFPLoad:
-			// It returns to x17 (the ADR right before) with the guest's
+			// It returns to x17 (the ADR right before, whose target
+			// targets gave as this word's successor) with the guest's
 			// FPCR and FPSR in the host's, and x16, x24, x27 and x17
-			// holding nothing.
-			if x := r.get(uint32(t1)); x.k != kCode {
+			// holding nothing. It saves the host's own first, so they
+			// must be the host's own.
+			if x := r.get(uint32(t1)); x.k != kCode || len(ts) != 1 || int(x.ver) != ts[0] {
 				return nil, v.fail(i, "a call of stubFPLoad without its return address")
+			}
+			if r.fp != fpHostsOwn {
+				return nil, v.fail(i, "a call of stubFPLoad where the FP state may be loaded")
 			}
 			for _, g := range []reg{t0, t1, t2, t3} {
 				r.set(uint32(g), unknown)
 			}
-			r.fp = true
+			r.fp = fpGuests
 			return all(r), nil
 		case stubMiss:
 			// It exits with x17, the host address of the access whose
@@ -541,10 +553,10 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		case g == uint32(t0) && w>>31 == 0 && x.k == kIRQ: // the interrupt check
 			return all(r), nil
 		case g == uint32(t0) && w>>31 == 1 && x.k == kFPState && w&0x01000000 == 0: // CBZ: FP state not loaded
-			// Falling through, it is.
-			loaded := r
-			loaded.fp = true
-			v.edges = append(v.edges[:0], edge{ts[0], loaded}, edge{ts[1], r})
+			// Falling through, it is; branching, it is not.
+			loaded, own := r, r
+			loaded.fp, own.fp = fpGuests, fpHostsOwn
+			v.edges = append(v.edges[:0], edge{ts[0], loaded}, edge{ts[1], own})
 			return v.edges, nil
 		case g == uint32(t3) && w>>31 == 1 && x.k == kCompare && w&0x01000000 != 0: // a TLB tag check: CBNZ
 			// Falling through, the tag matched: t1's page is checked.
@@ -651,7 +663,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 
 	// An instruction that depends on FPCR or sets FPSR runs only with the
 	// guest's in the host's (stubFPLoad ran on every path here).
-	if fpEnvWord(w) && !r.fp {
+	if fpEnvWord(w) && r.fp != fpGuests {
 		return nil, v.fail(i, "a floating-point instruction without the guest's FPCR and FPSR")
 	}
 

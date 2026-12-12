@@ -103,7 +103,7 @@ const (
 	exitSyscall = 4 // an SVC retired: the guest pc past it
 	exitMiss    = 5 // a load or store missed the TLB: its access's host address
 	exitLoopIRQ = 6 // the interrupt word is set at a block's loop back: the block's host address
-	exitStep    = 7 // Go runs the instruction at the guest pc (CPU.step): an exclusive one translated code leaves out
+	exitStep    = 7 // Go runs the block's first instruction (CPU.step), an exclusive one translated code leaves out: the block's host address
 )
 
 // state is the memory of the layout above. Translated code holds its

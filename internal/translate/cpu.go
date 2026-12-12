@@ -281,7 +281,13 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 	}
 	c.st.misc[miscVRegs] = uint64(c.base) + regs + regsV
 	c.loadRegs(regs)
-	// A return to the guest from the kernel closes the exclusive monitor.
+	// The kernel closes the exclusive monitor before it returns to the
+	// guest (kw_clear_reservation), which the host cannot follow: no slot
+	// of the kernel's function table calls it. Every entry closes it
+	// instead, which the architecture allows (a store-exclusive may fail
+	// for no reason) and LL/SC loops take as a retry. kwemu keeps its
+	// monitor over one return: after a stop for an instruction sample of
+	// its profiler (kw_prof), which the host does not turn on.
 	c.st.misc[miscResvAddr] = closedMonitor
 	var lastMiss uint64 // the access whose TLB miss the last exit filled
 	for {
@@ -303,7 +309,7 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 		pc := c.st.misc[miscPC]
 		at := pc // for exitMiss, the access's host address
 		switch reason {
-		case exitBudget, exitLoopIRQ, exitMiss:
+		case exitBudget, exitLoopIRQ, exitMiss, exitStep:
 			// pc is a host address in a block: the block charged its
 			// instructions on entry, and gives back those it did not
 			// retire.
@@ -311,7 +317,7 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			n := int(hb.n)
 			k := 0
 			switch reason {
-			case exitBudget:
+			case exitBudget, exitStep: // before the block's first instruction
 			case exitLoopIRQ:
 				k = n
 			case exitMiss:

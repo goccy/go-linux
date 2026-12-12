@@ -497,7 +497,7 @@ func TestVerifyMSRFPCR(t *testing.T) {
 }
 
 // An instruction that depends on FPCR or sets FPSR runs only after the
-// check that has stubFPLoad put the guest's in the host's.
+// test of the flag that has stubFPLoad put the guest's in the host's.
 func TestVerifyFPInstructionsNeedTheGuestsFPEnvironment(t *testing.T) {
 	const pc = 0x401000
 	base := translateBlock(pc, []uint32{0x1e622820, 0xd4000001}) // fadd d0, d1, d2; svc #0
@@ -512,24 +512,33 @@ func TestVerifyFPInstructionsNeedTheGuestsFPEnvironment(t *testing.T) {
 		f(&a)
 		return a.w[0]
 	}
-	check := -1
+	flagLoad := -1
 	for i, w := range base.words {
 		if w == enc(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscFPState) }) {
-			check = i
+			flagLoad = i
 		}
 	}
-	if check < 0 {
-		t.Fatal("no check of the FP state")
+	if flagLoad < 0 {
+		t.Fatal("no load of the FP state's flag")
 	}
 	for _, c := range []struct {
 		name   string
 		change func(tr *translation)
 	}{
 		{"the check skipped", func(tr *translation) {
-			tr.words[check+1] = enc(func(a *asm) { a.b(1) })
+			tr.words[flagLoad+1] = enc(func(a *asm) { a.b(1) })
 		}},
 		{"another word checked", func(tr *translation) {
-			tr.words[check] = enc(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscIRQ) })
+			tr.words[flagLoad] = enc(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscIRQ) })
+		}},
+		{"stubFPLoad called without the flag's test", func(tr *translation) {
+			call := refOf(t, tr, stubFPLoad).at
+			tr.words[flagLoad+1] = enc(func(a *asm) { a.b(call - 1 - (flagLoad + 1)) }) // to the ADR before it
+		}},
+		{"stubFPLoad returning elsewhere than its ADR's target", func(tr *translation) {
+			call := refOf(t, tr, stubFPLoad).at
+			tr.words[flagLoad] = enc(func(a *asm) { a.adr(t1, -flagLoad) })         // x17: the block's start
+			tr.words[flagLoad+1] = enc(func(a *asm) { a.b(call - (flagLoad + 1)) }) // past the ADR
 		}},
 	} {
 		tr := base

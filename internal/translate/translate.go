@@ -35,6 +35,7 @@ const (
 	stubLoopIRQ         // x17 = the block's host address: exitLoopIRQ
 	stubMiss            // x17 = an access's host address: exitMiss
 	stubFPLoad          // x17 = return address: the guest's FPCR and FPSR into the host's
+	stubStep            // x17 = the block's host address: exitStep
 	stubUnlinked        // x17 = a link slot: dispatch to its pc and link it
 	numStubs
 )
@@ -98,6 +99,9 @@ func translateBlock(pc uint64, insns []uint32) translation {
 		i := decode(w)
 		if i.op == opFallback {
 			break
+		}
+		if i.op == opExclusive && len(ds) > 0 {
+			break // its own block's first instruction (exclusive)
 		}
 		ds = append(ds, i)
 		if endsBlock(i.op) || len(ds) == maxBlock {
@@ -552,12 +556,16 @@ func (b *builder) tlbCheck(write bool, total int64) {
 // 0) only on a monitor of exactly its bytes, and closes it either way.
 // An address not aligned to the access's bytes, and an LDXP of Rt = Rt2
 // (an LDP of those is CONSTRAINED UNPREDICTABLE on the host), are run by
-// Go (exitStep, CPU.step). The access itself is a plain load or store of
-// the same size (loadStore), TLB checks and all.
+// Go (exitStep, CPU.step): the block exits through stubStep, which gives
+// back the whole block's charge, so the instruction is the block's first
+// (translateBlock ends a block before one). The access itself is a plain
+// load or store of the same size (loadStore), TLB checks and all.
 func (b *builder) exclusive(i insn) {
-	pc := b.insnPC()
+	if b.k != 0 {
+		panic("translate: an exclusive access in the middle of a block")
+	}
 	if i.pair && i.load && i.rt == i.rt2 {
-		b.exit(exitStep, pc)
+		b.blockExit(stubStep)
 		return
 	}
 	k := i.size // log2 of the bytes
@@ -570,7 +578,7 @@ func (b *builder) exclusive(i insn) {
 	if k > 0 {
 		b.a.andLowBits(t2, t0, k)
 		b.a.cbnz(true, t2, 0)
-		b.later(func(b *builder) { b.exit(exitStep, pc) })
+		b.later(func(b *builder) { b.blockExit(stubStep) })
 	}
 	if i.load {
 		plain.form |= 1 << 22

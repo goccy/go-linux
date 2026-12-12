@@ -989,3 +989,57 @@ func TestExclusiveStoreFaults(t *testing.T) {
 		}
 	}
 }
+
+// An exclusive access translated code leaves to Go (an LDXP of Rt = Rt2,
+// an address not aligned) costs the budget and the instruction count
+// only what retired: its block gives its whole charge back. (The
+// stand-in kwemu counts no instructions: the count is translated code's
+// and Go's.)
+func TestExclusiveStepCharge(t *testing.T) {
+	le := binary.LittleEndian
+	for _, c := range []struct {
+		name     string
+		insn     uint32
+		addr     uint64 // x0's offset in the data page
+		kwemu    bool   // kwemu raises KW_EV_MISALIGNED at it
+		wantLeft uint64
+		wantN    [2]uint64 // cold, hot
+	}{
+		{"ldxp x1, x1", 0xc87f0401, 0, false, 94, [2]uint64{1, 2}},
+		{"ldxr x1 not aligned", 0xc85f7c01, 4, true, 99, [2]uint64{0, 1}},
+	} {
+		for _, hot := range []bool{false, true} {
+			m := newMachine(t)
+			const va, data = 0x400000, 0x600000
+			code, d := m.page(), m.page()
+			m.put(code, 0xd503201f, c.insn, 0xd503201f, 0xd503201f, 0xd503201f, 0xd4000001) // nop; insn; nop x3; svc
+			m.mapPage(va, code, pteR|pteX)
+			m.mapPage(data, d, pteR|pteW)
+			if hot {
+				m.hot(va)
+				m.hot(va + 4)
+			}
+			le.PutUint64(m.mem[testRegs:], data+c.addr)
+			le.PutUint64(m.mem[testRegs+regsPC:], va)
+			le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+			kwemu := m.kwemuStoresAndNops
+			if c.kwemu {
+				kwemu = func() uint32 {
+					if le.Uint64(m.mem[testRegs+regsPC:]) != va+4 {
+						return m.kwemuStoresAndNops()
+					}
+					return 5 // KW_EV_MISALIGNED: nothing retired
+				}
+			}
+			m.cpu.Run(m.mem, testCPU, testRegs, kwemu, func() {})
+			left, n := le.Uint64(m.mem[testCPU+cpuBudget:]), le.Uint64(m.mem[testCPU+cpuICount:])
+			wantN := c.wantN[0]
+			if hot {
+				wantN = c.wantN[1]
+			}
+			if left != c.wantLeft || n != wantN {
+				t.Errorf("%s, hot %v: budget left %d, instructions %d; want %d, %d", c.name, hot, left, n, c.wantLeft, wantN)
+			}
+		}
+	}
+}

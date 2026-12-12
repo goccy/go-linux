@@ -178,6 +178,9 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	offs[stubLoopIRQ] = a.pos()
 	a.movz(t0, exitLoopIRQ, 0)
 	a.b(offs[stubExit] - a.pos())
+	offs[stubStep] = a.pos()
+	a.movz(t0, exitStep, 0)
+	a.b(offs[stubExit] - a.pos())
 
 	// fpLoad (x17 = the address to return to): the guest's FPCR (the
 	// bits kwemu keeps: no trap enables) and FPSR into the host's, whose
