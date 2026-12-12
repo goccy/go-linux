@@ -47,7 +47,7 @@ import (
 //     memory or NZCV, constants, and what copied instructions compute
 //     from guest values.
 //
-// The stubs (stubs.go) are not code of a block: they are made once, by
+// The stubs (stubs_unix_arm64.go) are not code of a block: they are made once, by
 // fixed code, and tested on their own.
 func verify(pc uint64, t translation, links int) error {
 	v := &verifier{pc: pc, t: t, words: t.words, links: links}
@@ -105,7 +105,6 @@ var (
 	wCompare    = word(func(a *asm) { a.eorLSR(t3, t3, t2, 12) })
 	wHostAddr   = word(func(a *asm) { a.insertPageOffset(t1, t0) })
 	wOffset     = word(func(a *asm) { a.pageOffset(t2, t0) })
-	wIRQPtr     = word(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscIRQ) })
 	wSlot       = word(func(a *asm) { a.addReg(t0, t0, t1, 4) })
 	wSlotLoad   = word(func(a *asm) { a.ldrImm(3, t0, t0, 0) })
 	wSlotBranch = word(func(a *asm) { a.br(t0) })
@@ -505,7 +504,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		g := w & 31
 		x := r.get(uint32(g))
 		switch {
-		case isGuest(g) && forbidden(g) == false && (writable(g) || g == 31):
+		case isGuest(g) && !forbidden(g) && (writable(g) || g == 31):
 			return all(r), nil
 		case g == uint32(t0) && w>>31 == 0 && x.k == kIRQ: // the interrupt check
 			return all(r), nil

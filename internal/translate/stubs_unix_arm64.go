@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package translate
 
 // The runtime stubs at the start of the arena (state.go has the
