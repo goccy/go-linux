@@ -78,7 +78,10 @@ const (
 	miscVRegs           // host address of struct kw_regs's V registers
 	miscLinks           // host address of the link slots (CPU.links)
 	miscLinkSlot        // the unlinked stub's slot
-	miscCount    = 32
+	miscHostFPCR        // the host's FPCR and FPSR while translated code runs
+	miscHostFPSR
+	miscFPState // 1: the guest's FPCR and FPSR are in the host's (stubFPLoad)
+	miscCount   = 32
 )
 
 const (

@@ -85,6 +85,13 @@ func (a *asm) andRegW(d, n, m reg) { a.emit(0x0a000000 | uint32(m)<<16 | uint32(
 // sturW emits STUR Wt, [Xn, #off].
 func (a *asm) sturW(t, n reg, off int64) { a.emit(ldstUnscaled(2, 0, t, n, off)) }
 
+// mrsFPCR, msrFPCR, mrsFPSR, msrFPSR emit MRS Xt, FPCR; MSR FPCR, Xt;
+// and the same of FPSR.
+func (a *asm) mrsFPCR(t reg) { a.emit(0xd53b4400 | uint32(t)) }
+func (a *asm) msrFPCR(t reg) { a.emit(0xd51b4400 | uint32(t)) }
+func (a *asm) mrsFPSR(t reg) { a.emit(0xd53b4420 | uint32(t)) }
+func (a *asm) msrFPSR(t reg) { a.emit(0xd51b4420 | uint32(t)) }
+
 // eorBit emits EOR Xd, Xn, #(1 << bit).
 func (a *asm) eorBit(d, n reg, bit uint32) {
 	a.emit(0xd2400000 | (64-bit)%64<<16 | uint32(n)<<5 | uint32(d))

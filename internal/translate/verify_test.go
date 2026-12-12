@@ -442,9 +442,9 @@ func TestVerifyRefusesAnExitReasonOfTheGuest(t *testing.T) {
 	}
 }
 
-// FPCR and FPSR are read and written in struct kw_regs: no other field
-// of it, and only guest values.
-func TestVerifyFPCRAndFPSRAccesses(t *testing.T) {
+// MSR FPCR writes only a value ANDed with the bits kwemu keeps: the
+// host's trap enables are never set.
+func TestVerifyMSRFPCR(t *testing.T) {
 	const pc = 0x401000
 	// mrs x0, fpcr; msr fpcr, x1; mrs x2, fpsr; msr fpsr, x3; svc #0
 	base := translateBlock(pc, []uint32{0xd53b4400, 0xd51b4401, 0xd53b4422, 0xd51b4423, 0xd4000001})
@@ -459,36 +459,77 @@ func TestVerifyFPCRAndFPSRAccesses(t *testing.T) {
 		f(&a)
 		return a.w[0]
 	}
-	find := func(tr translation, _ int, match func(uint32) bool) int {
-		for i, w := range tr.words {
-			if match(w) {
+	at := func(tr translation, w uint32) int {
+		for i, x := range tr.words {
+			if x == w {
 				return i
 			}
 		}
-		t.Fatal("no such word")
+		t.Fatalf("no word %#08x", w)
 		return 0
 	}
-	isLoad := func(w uint32) bool { return w&0xffe00c00 == 0xb8400000 && bits(w, 9, 5) == uint32(t1) }
-	isStore := func(w uint32) bool { return w&0xffe00c00 == 0xb8000000 && bits(w, 9, 5) == uint32(t1) }
+	msr := enc(func(a *asm) { a.msrFPCR(t2) })
 	for _, c := range []struct {
 		name   string
 		change func(tr *translation)
 	}{
-		{"a load of another field", func(tr *translation) {
-			i := find(*tr, 0, isLoad)
-			tr.words[i] = enc(func(a *asm) { a.ldurW(0, t1, regsPC-regsV) })
+		{"MSR FPCR of a register as the guest has it", func(tr *translation) {
+			tr.words[at(*tr, msr)] = enc(func(a *asm) { a.msrFPCR(1) })
 		}},
-		{"a store of another field", func(tr *translation) {
-			i := find(*tr, 0, isStore)
-			tr.words[i] = enc(func(a *asm) { a.sturW(t2, t1, -24) })
+		{"MSR FPCR of a constant with trap enables", func(tr *translation) {
+			i := at(*tr, msr)
+			tr.words[i-1] = enc(func(a *asm) { a.movz(t2, 0x1f00, 0) }) // IOE ... IXE
 		}},
-		{"a store of struct kw_regs's address", func(tr *translation) {
-			i := find(*tr, 0, isStore)
-			tr.words[i] = enc(func(a *asm) { a.sturW(t1, t1, regsFPCR-regsV) })
+		{"MSR FPCR of another AND", func(tr *translation) {
+			i := at(*tr, msr)
+			tr.words[i-1] = enc(func(a *asm) { a.andRegW(t2, 1, 1) })
 		}},
-		{"a field through another register", func(tr *translation) {
-			i := find(*tr, 0, isLoad)
-			tr.words[i] = enc(func(a *asm) { a.ldurW(0, t0, regsFPCR-regsV) })
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, 0); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// An instruction that depends on FPCR or sets FPSR runs only after the
+// check that has stubFPLoad put the guest's in the host's.
+func TestVerifyFPInstructionsNeedTheGuestsFPEnvironment(t *testing.T) {
+	const pc = 0x401000
+	base := translateBlock(pc, []uint32{0x1e622820, 0xd4000001}) // fadd d0, d1, d2; svc #0
+	if base.n != 2 {
+		t.Fatalf("translated %d instructions; want 2", base.n)
+	}
+	if err := verify(pc, base, 0); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	enc := func(f func(*asm)) uint32 {
+		var a asm
+		f(&a)
+		return a.w[0]
+	}
+	check := -1
+	for i, w := range base.words {
+		if w == enc(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscFPState) }) {
+			check = i
+		}
+	}
+	if check < 0 {
+		t.Fatal("no check of the FP state")
+	}
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"the check skipped", func(tr *translation) {
+			tr.words[check+1] = enc(func(a *asm) { a.b(1) })
+		}},
+		{"another word checked", func(tr *translation) {
+			tr.words[check] = enc(func(a *asm) { a.ldrImm(3, t0, regS, 8*miscIRQ) })
 		}},
 	} {
 		tr := base

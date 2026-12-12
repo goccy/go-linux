@@ -76,6 +76,26 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	for q := uint32(0); q < 32; q += 2 {
 		a.stpQ(q, q+1, t0, 16*int64(q))
 	}
+	// The guest's FPCR and FPSR back into struct kw_regs and the host's
+	// back into the host's, if stubFPLoad swapped them. A write of either
+	// is dear: only where they differ (mostly both are 0).
+	a.ldrImm(3, t1, regS, 8*miscFPState)
+	notLoaded := a.pos()
+	a.cbz(true, t1, 0)
+	restore := func(mrs, msr func(reg), host int, off int64) {
+		mrs(t1)
+		a.sturW(t1, t0, off)
+		a.ldrImm(3, t2, regS, 8*uint64(host))
+		a.eorLSR(t1, t1, t2, 0)
+		same := a.pos()
+		a.cbz(true, t1, 0)
+		msr(t2)
+		a.patch(same, a.pos())
+	}
+	restore(a.mrsFPCR, a.msrFPCR, miscHostFPCR, regsFPCR-regsV)
+	restore(a.mrsFPSR, a.msrFPSR, miscHostFPSR, regsFPSR-regsV)
+	a.strImm(3, zr, regS, 8*miscFPState)
+	a.patch(notLoaded, a.pos())
 	a.ldrImm(3, 30, regS, 8*miscHostLR)
 	a.ret()
 
@@ -83,6 +103,12 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	// from the link slot x17 numbers, and on a hit stores the
 	// translation's address in the slot.
 	for _, link := range []bool{false, true} {
+		// Each starts a cache line: dispatch is the hottest of the stubs,
+		// and where it falls among fetch blocks shows in every indirect
+		// branch (padding after the B or RET before it, never run).
+		for a.pos()%16 != 0 {
+			a.emit(0xd503201f) // NOP
+		}
 		if link {
 			offs[stubUnlinked] = a.pos()
 			a.ldrImm(3, t2, regS, 8*miscLinks)
@@ -152,6 +178,31 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	offs[stubLoopIRQ] = a.pos()
 	a.movz(t0, exitLoopIRQ, 0)
 	a.b(offs[stubExit] - a.pos())
+
+	// fpLoad (x17 = the address to return to): the guest's FPCR (the
+	// bits kwemu keeps: no trap enables) and FPSR into the host's, whose
+	// own the state keeps meanwhile; writes only where they differ.
+	// Uses x16, x24, x27; leaves the flags alone.
+	offs[stubFPLoad] = a.pos()
+	a.ldrImm(3, t2, regS, 8*miscVRegs)
+	load := func(mrs, msr func(reg), host int, off int64, mask bool) {
+		mrs(t0)
+		a.strImm(3, t0, regS, 8*uint64(host))
+		a.ldurW(t3, t2, off)
+		if mask {
+			a.andW(t3, t3, fpcrBits)
+		}
+		a.eorLSR(t0, t0, t3, 0)
+		same := a.pos()
+		a.cbz(true, t0, 0)
+		msr(t3)
+		a.patch(same, a.pos())
+	}
+	load(a.mrsFPCR, a.msrFPCR, miscHostFPCR, regsFPCR-regsV, true)
+	load(a.mrsFPSR, a.msrFPSR, miscHostFPSR, regsFPSR-regsV, false)
+	a.movz(t0, 1, 0)
+	a.strImm(3, t0, regS, 8*miscFPState)
+	a.br(t1)
 
 	// miss
 	offs[stubMiss] = a.pos()

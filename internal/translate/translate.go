@@ -34,6 +34,7 @@ const (
 	stubBudget          // x17 = the block's host address: exitBudget
 	stubLoopIRQ         // x17 = the block's host address: exitLoopIRQ
 	stubMiss            // x17 = an access's host address: exitMiss
+	stubFPLoad          // x17 = return address: the guest's FPCR and FPSR into the host's
 	stubUnlinked        // x17 = a link slot: dispatch to its pc and link it
 	numStubs
 )
@@ -108,6 +109,12 @@ func translateBlock(pc uint64, insns []uint32) translation {
 	}
 	b := &builder{pc: pc, n: len(ds)}
 	b.prologue()
+	for _, i := range ds {
+		if fpEnvWord(i.word) {
+			b.fpLoad()
+			break
+		}
+	}
 	ended := false
 	for k, i := range ds {
 		b.k = k
@@ -205,6 +212,19 @@ func (b *builder) prologue() {
 	b.later(func(b *builder) { b.blockExit(stubBudget) })
 }
 
+// fpLoad has the guest's FPCR and FPSR in the host's from here on: a
+// block runs an instruction that depends on them (fpEnvWord) only after
+// this. They stay until the exit stub puts the host's back.
+func (b *builder) fpLoad() {
+	b.a.ldrImm(3, t0, regS, 8*miscFPState)
+	b.a.cbz(true, t0, 0)
+	back := b.a.pos()
+	b.later(func(b *builder) {
+		b.a.adr(t1, back-b.a.pos())
+		b.toStub(stubFPLoad)
+	})
+}
+
 // insnPC is the guest address of the instruction being translated.
 func (b *builder) insnPC() uint64 { return b.pc + 4*uint64(b.k) }
 
@@ -271,11 +291,10 @@ func (b *builder) insn(i insn) bool {
 				b.a.mrsNZCV(r)
 			case sysConst:
 				b.a.movConst(r, i.constVal)
-			case sysFPCR, sysFPSR:
-				// struct kw_regs, where kwemu keeps them: below its V
-				// registers, whose address the state holds.
-				b.a.ldrImm(3, t1, regS, 8*miscVRegs)
-				b.a.ldurW(r, t1, fpRegOff(i.sys))
+			case sysFPCR:
+				b.a.mrsFPCR(r) // the guest's while translated code runs
+			case sysFPSR:
+				b.a.mrsFPSR(r)
 			}
 			b.store(i.rt, r)
 		}
@@ -290,16 +309,17 @@ func (b *builder) insn(i insn) bool {
 		case sysNZCV:
 			b.a.msrNZCV(r)
 		case sysFPCR, sysFPSR:
-			// The bits kwemu keeps (its FPCR_MASK, FPSR_MASK).
+			// The bits kwemu keeps (its FPCR_MASK, FPSR_MASK); FPCR's
+			// others (trap enables, later features) never reach the host.
 			if i.sys == sysFPCR {
 				b.a.andW(t2, r, fpcrBits)
+				b.a.msrFPCR(t2)
 			} else {
 				b.a.movz(t3, fpsrBits&0xffff, 0)
 				b.a.movk(t3, fpsrBits>>16, 1)
 				b.a.andRegW(t2, r, t3)
+				b.a.msrFPSR(t2)
 			}
-			b.a.ldrImm(3, t1, regS, 8*miscVRegs)
-			b.a.sturW(t2, t1, fpRegOff(i.sys))
 		}
 	case opLoadStore:
 		b.loadStore(i)
@@ -366,15 +386,6 @@ const (
 	fpcrBits = 1<<26 | 1<<25 | 1<<24 | 3<<22
 	fpsrBits = 1<<27 | 1<<7 | 0x1f
 )
-
-// fpRegOff is the offset of FPCR or FPSR from struct kw_regs's V
-// registers (miscVRegs).
-func fpRegOff(s sysReg) int64 {
-	if s == sysFPCR {
-		return regsFPCR - regsV
-	}
-	return regsFPSR - regsV
-}
 
 // copyInsn emits a data-processing instruction as it is, with each
 // register field pointing at the register's home or at a scratch

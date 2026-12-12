@@ -76,7 +76,7 @@ const (
 	kLinks                  // the link slots' address (miscLinks)
 	kSlot                   // the address of link slot cval of kLinks
 	kLinkTarget             // what a link slot holds: a block's address, or the unlinked stub's
-	kFPRegs                 // struct kw_regs's V registers' address (miscVRegs): FPCR and FPSR below them
+	kFPState                // miscFPState: whether the guest's FPCR and FPSR are the host's
 )
 
 type value struct {
@@ -87,6 +87,8 @@ type value struct {
 	// known: a constant of MOVZ and MOVK, cval.
 	known bool
 	cval  uint64
+	// fpcr: a guest value ANDed with fpcrBits, which MSR FPCR may write.
+	fpcr bool
 }
 
 var (
@@ -109,6 +111,7 @@ var (
 	wSlot       = word(func(a *asm) { a.addReg(t0, t0, t1, 4) })
 	wSlotLoad   = word(func(a *asm) { a.ldrImm(3, t0, t0, 0) })
 	wSlotBranch = word(func(a *asm) { a.br(t0) })
+	wFPCRMask   = word(func(a *asm) { a.andW(t2, 0, fpcrBits) })
 	wIRQ        = word(func(a *asm) { a.ldrImm(2, t0, t0, 0) })
 )
 
@@ -124,6 +127,8 @@ func word(f func(*asm)) uint32 {
 // the others nothing a block may read.
 type regs struct {
 	s [4]value // t0, t1, t2, t3
+	// fp: the guest's FPCR and FPSR are the host's (stubFPLoad ran).
+	fp bool
 }
 
 func scratchIndex(g uint32) int {
@@ -166,6 +171,10 @@ func (r *regs) set(g uint32, x value) {
 
 func (r *regs) join(o *regs) bool {
 	changed := false
+	if r.fp && !o.fp {
+		r.fp = false
+		changed = true
+	}
 	for i := range r.s {
 		a, b := r.s[i], o.s[i]
 		if a == b {
@@ -416,7 +425,16 @@ func (v *verifier) targets(i int, buf []int) ([]int, error) {
 	}
 	switch {
 	case w&0xfc000000 == 0x14000000: // B
-		if v.stub[i] != -1 {
+		switch int(v.stub[i]) {
+		case -1:
+		case stubFPLoad:
+			// Returns to where x17 points: the ADR right before it.
+			t, ok := v.adrTarget(i-1, t1)
+			if !ok {
+				return nil, v.fail(i, "a call of stubFPLoad without its return address right before it")
+			}
+			return append(buf, t), in(t)
+		default:
 			return nil, nil
 		}
 		t := i + int(sext(uint64(w&0x3ffffff), 26))
@@ -484,6 +502,18 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 				return nil, v.fail(i, "a block's exit without the block's address")
 			}
 			return nil, nil
+		case stubFPLoad:
+			// It returns to x17 (the ADR right before) with the guest's
+			// FPCR and FPSR in the host's, and x16, x24, x27 and x17
+			// holding nothing.
+			if x := r.get(uint32(t1)); x.k != kCode {
+				return nil, v.fail(i, "a call of stubFPLoad without its return address")
+			}
+			for _, g := range []reg{t0, t1, t2, t3} {
+				r.set(uint32(g), unknown)
+			}
+			r.fp = true
+			return all(r), nil
 		case stubMiss:
 			// It exits with x17, the host address of the access whose
 			// second way's check (the CBZ before the ADR) missed.
@@ -509,6 +539,12 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			return all(r), nil
 		case g == uint32(t0) && w>>31 == 0 && x.k == kIRQ: // the interrupt check
 			return all(r), nil
+		case g == uint32(t0) && w>>31 == 1 && x.k == kFPState && w&0x01000000 == 0: // CBZ: FP state not loaded
+			// Falling through, it is.
+			loaded := r
+			loaded.fp = true
+			v.edges = append(v.edges[:0], edge{ts[0], loaded}, edge{ts[1], r})
+			return v.edges, nil
 		case g == uint32(t3) && w>>31 == 1 && x.k == kCompare && w&0x01000000 != 0: // a TLB tag check: CBNZ
 			// Falling through, the tag matched: t1's page is checked.
 			match := r
@@ -591,28 +627,6 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return e, err
 	}
 
-	// FPCR and FPSR in struct kw_regs: 32-bit, through x17 = miscVRegs.
-	if (w&0xffe00c00 == 0xb8400000 || w&0xffe00c00 == 0xb8000000) && bits(w, 9, 5) == uint32(t1) {
-		off := sext(uint64(bits(w, 20, 12)), 9)
-		if r.get(uint32(t1)).k != kFPRegs || (off != regsFPCR-regsV && off != regsFPSR-regsV) {
-			return nil, v.fail(i, "an access of struct kw_regs other than FPCR or FPSR")
-		}
-		t := w & 31
-		if w&0x00400000 != 0 { // LDUR
-			if t == 31 || (!isHome(t) && !isScratch(t)) {
-				return nil, v.fail(i, "a load into a register blocks may not write")
-			}
-			x := guest
-			if t == uint32(t0) {
-				x.ver = int32(i)
-			}
-			r.set(t, x)
-		} else if t != 31 && (forbidden(t) || r.get(t).k != kGuest) {
-			return nil, v.fail(i, "a store into FPCR or FPSR of a value that is no guest value")
-		}
-		return all(r), nil
-	}
-
 	// Accesses of the state: a load or store with x25 as its base.
 	if w&0x0a000000 == 0x08000000 && bits(w, 9, 5) == uint32(regS) {
 		return v.stateAccess(i, r, all)
@@ -630,6 +644,46 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	if w&0xffffffe0 == 0xd51b4200 { // MSR NZCV, Xt
 		if !isGuest(w&31) || forbidden(w&31) {
 			return nil, v.fail(i, "MSR NZCV of a value that is no guest value")
+		}
+		return all(r), nil
+	}
+
+	// An instruction that depends on FPCR or sets FPSR runs only with the
+	// guest's in the host's (stubFPLoad ran on every path here).
+	if fpEnvWord(w) && !r.fp {
+		return nil, v.fail(i, "a floating-point instruction without the guest's FPCR and FPSR")
+	}
+
+	// FPCR and FPSR: the guest's are the host's once stubFPLoad ran. FPCR is written only with the bits
+	// kwemu keeps: none enables a trap of the host's.
+	if w&0xffffffc0 == 0xd53b4400 { // MRS Xt, FPCR / FPSR
+		d := w & 31
+		if !writable(d) {
+			return nil, v.fail(i, "MRS into a register blocks may not write")
+		}
+		x := guest
+		if d == uint32(t0) {
+			x.ver = int32(i)
+		}
+		r.set(d, x)
+		return all(r), nil
+	}
+	if w&0xfffffc1f == wFPCRMask&^(31<<5) { // AND w24, Wn, #fpcrBits
+		if n := bits(w, 9, 5); !isGuest(n) || forbidden(n) {
+			return nil, v.fail(i, "FPCR's bits of a value that is no guest value")
+		}
+		r.set(uint32(t2), value{k: kGuest, ver: -1, last: -1, fpcr: true})
+		return all(r), nil
+	}
+	if w&0xffffffe0 == 0xd51b4400 { // MSR FPCR, Xt
+		if x := r.get(w & 31); w&31 != uint32(t2) || !x.fpcr {
+			return nil, v.fail(i, "MSR FPCR of a value with bits other than FPCR's")
+		}
+		return all(r), nil
+	}
+	if w&0xffffffe0 == 0xd51b4420 { // MSR FPSR, Xt
+		if !isGuest(w&31) || forbidden(w&31) {
+			return nil, v.fail(i, "MSR FPSR of a value that is no guest value")
 		}
 		return all(r), nil
 	}
@@ -734,11 +788,11 @@ func (v *verifier) stateAccess(i int, r regs, all func(regs) []edge) ([]edge, er
 			return nil, v.fail(i, "the link slots' address loaded into x%d", t)
 		}
 		r.set(t, value{k: kLinks, ver: -1, last: -1})
-	case load && off == 8*miscVRegs:
-		if t != uint32(t1) {
-			return nil, v.fail(i, "struct kw_regs's address loaded into x%d", t)
+	case load && off == 8*miscFPState:
+		if t != uint32(t0) {
+			return nil, v.fail(i, "the FP state's word loaded into x%d", t)
 		}
-		r.set(t, value{k: kFPRegs, ver: -1, last: -1})
+		r.set(t, value{k: kFPState, ver: -1, last: -1})
 	case load && off == 8*miscIRQ:
 		if t != uint32(t0) {
 			return nil, v.fail(i, "the interrupt word's pointer loaded into x%d", t)
