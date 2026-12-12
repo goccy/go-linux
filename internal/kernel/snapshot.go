@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/goccy/linuxwasm2go"
@@ -286,16 +287,42 @@ func Restore(cfg Config, s *Snapshot) (*Kernel, error) {
 		}
 		return nil, errors.New("kernel: the snapshot has no network device, the configuration has one")
 	}
-	k, err := New(cfg)
-	if err != nil {
-		return nil, err
-	}
-	mem := k.mod.Memory
-	// The new instance's memory holds the kernel image as it is before
-	// boot; beyond it the memory is zero.
-	clear(mem[:linuxwasm2go.InitialMemoryBytes])
-	for _, run := range s.Pages {
-		copy(mem[run.Offset:], run.Data)
+	var k *Kernel
+	var mem []byte
+	mapped, err := base.MapMemory(int(s.MemoryBytes))
+	if err == nil {
+		var size uint64
+		k, size, err = newKernelBase(cfg)
+		if err != nil {
+			base.UnmapMemory(mapped) //nolint:errcheck // returning the setup error
+			return nil, err
+		}
+		for _, run := range s.Pages {
+			copy(mapped[run.Offset:], run.Data)
+		}
+		mod, err := instantiateFromSnapshot(k, mapped, size)
+		if err != nil {
+			base.UnmapMemory(mapped) //nolint:errcheck // returning the instantiation error
+			return nil, err
+		}
+		k.mod = mod
+		k.mappedMem = mapped
+		k.mappedMemCleanup = runtime.AddCleanup(k, unmapKernelMemory, mapped)
+		mem = k.mod.Memory
+	} else if errors.Is(err, errors.ErrUnsupported) {
+		k, err = New(cfg)
+		if err != nil {
+			return nil, err
+		}
+		mem = k.mod.Memory
+		// The new instance's memory holds the kernel image as it is before
+		// boot; beyond it the memory is zero.
+		clear(mem[:linuxwasm2go.InitialMemoryBytes])
+		for _, run := range s.Pages {
+			copy(mem[run.Offset:], run.Data)
+		}
+	} else {
+		return nil, fmt.Errorf("kernel: cannot make the guest's memory: %w", err)
 	}
 	// Interrupts raised for the saved kernel are gone with their host.
 	clear(mem[uint32(linuxwasm2go.WasmHostIrqs(k.mod)):][:4])
