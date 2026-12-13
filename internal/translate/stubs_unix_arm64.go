@@ -111,8 +111,7 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		}
 		if link {
 			offs[stubUnlinked] = a.pos()
-			a.ldrImm(3, t2, regS, 8*miscLinks)
-			a.addReg(t2, t2, t1, 4)
+			a.addReg(t2, regS, t1, 3) // x17: the slot's linkIndex
 			a.strImm(3, t2, regS, 8*miscLinkSlot)
 			a.ldrImm(3, t1, t2, 8)
 		} else {

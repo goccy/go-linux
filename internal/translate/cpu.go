@@ -68,7 +68,7 @@ type CPU struct {
 	// again: no exit names them (blockAt finds only records with code,
 	// which stay until the arena is reset).
 	freeBlocks []uint32
-	links      []uint64 // link slots: {address, pc} (translate.go, linkRef)
+	nlinks     int // link slots taken (state.links)
 	// metered: the metered translation of a block (meteredOf), by the
 	// block's record; it goes when the block does (forget).
 	metered map[uint32]uint32
@@ -172,16 +172,25 @@ func New() (*CPU, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &CPU{st: new(state), arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
+	st, err := a.newState()
+	if err != nil {
+		a.release() //nolint:errcheck // the error above is the one to report
+		return nil, err
+	}
+	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
 	c.st.clearTLB()
 	c.st.clearPageCaches()
 	c.st.clearJump()
 	return c, nil
 }
 
-// Close gives back the memory of the translated code. The CPU must not
-// run again; its counters stay.
-func (c *CPU) Close() error { return c.arena.release() }
+// Close gives back the memory of the translated code and of the state.
+// The CPU must not run again; its counters stay.
+func (c *CPU) Close() error {
+	err := c.arena.release() // and the state's memory
+	c.st = nil
+	return err
+}
 
 // Stats returns the counters.
 func (c *CPU) Stats() Stats { return c.stats }
@@ -910,7 +919,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		id, ok := c.byPC.get(c.blocks, p)
 		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
 	})
-	if t.n > 0 && !c.arena.fits(len(t.words)) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
+	if t.n > 0 && (!c.arena.fits(len(t.words)) || c.nlinks+len(t.links) > maxLinks) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
 		// The arena is full, or the records are many (records without
 		// code take no arena space: code that runs once at fresh
 		// addresses leaves them). A reset empties the link slots: before
@@ -919,12 +928,12 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		known = false
 	}
 	if t.n > 0 {
-		mark := len(c.links)
+		mark := c.nlinks
 		c.linkSlots(&t)
-		if err := verifyAs(pc, t, len(c.links)/2, false); err != nil {
+		if err := verifyAs(pc, t, c.nlinks, false); err != nil {
 			// A fault of the translator: kwemu runs the instruction.
 			c.stats.Refused++
-			c.links = c.links[:mark]
+			c.nlinks = mark
 			t = translation{}
 		}
 	}
@@ -998,19 +1007,19 @@ func (c *CPU) meteredOf(b *block) *block {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
 	t := translateMetered(b.pc, words)
-	if t.n != int(b.n) || !c.arena.fits(len(t.words)) {
+	if t.n != int(b.n) || !c.arena.fits(len(t.words)) || c.nlinks+len(t.links) > maxLinks {
 		return nil
 	}
-	mark := len(c.links)
+	mark := c.nlinks
 	c.linkSlots(&t)
-	if err := verifyAs(b.pc, t, len(c.links)/2, true); err != nil {
+	if err := verifyAs(b.pc, t, c.nlinks, true); err != nil {
 		c.stats.Refused++
-		c.links = c.links[:mark]
+		c.nlinks = mark
 		return nil
 	}
 	addr, placed, err := c.arena.place(t)
 	if err != nil || !placed {
-		c.links = c.links[:mark]
+		c.nlinks = mark
 		return nil
 	}
 	mb := block{pc: b.pc, page: b.page, n: b.n, gen: c.gen, metered: true}
@@ -1035,12 +1044,13 @@ func (c *CPU) linkSlots(t *translation) {
 	t.words = append([]uint32(nil), t.words...)
 	unlinked := uint64(c.arena.stubs[stubUnlinked])
 	for _, l := range t.links {
-		slot := uint32(len(c.links) / 2)
-		c.links = append(c.links, unlinked, l.pc)
-		t.words[l.at] = t.words[l.at]&^(0xffff<<5) | (slot&0xffff)<<5
-		t.words[l.at+1] = t.words[l.at+1]&^(0xffff<<5) | (slot>>16)<<5
+		slot := uint32(c.nlinks)
+		c.nlinks++
+		c.st.links[slot] = [2]uint64{unlinked, l.pc}
+		x := linkIndex(slot)
+		t.words[l.at] = t.words[l.at]&^(0xffff<<5) | (x&0xffff)<<5
+		t.words[l.at+1] = t.words[l.at+1]&^(0xffff<<5) | (x>>16)<<5
 	}
-	c.st.misc[miscLinks] = uint64(uintptr(unsafe.Pointer(&c.links[0])))
 }
 
 // maxBlocks is the most block records before the arena is reset: 16 MiB
@@ -1220,7 +1230,7 @@ func (c *CPU) resetArena() {
 	c.blocks = c.blocks[:0]
 	c.freeBlocks = c.freeBlocks[:0]
 	c.sites = c.sites[:0]
-	c.links = c.links[:0]
+	c.nlinks = 0
 	clear(c.metered)
 	c.byPC.clear()
 	clear(c.pages)

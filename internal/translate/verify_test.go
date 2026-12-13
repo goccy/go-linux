@@ -355,13 +355,12 @@ func TestVerifyRefusesALinkBranchWithAnotherNumber(t *testing.T) {
 	block := func(change bool) translation {
 		b := &builder{pc: 0x401000, n: 1}
 		b.prologue()
-		b.a.movz(t1, 0, 0)
-		b.a.movk(t1, 0, 1)
-		b.a.ldrImm(3, t0, regS, 8*miscLinks)
-		b.a.addReg(t0, t0, t1, 4)
-		b.a.ldrImm(3, t0, t0, 0)
+		x := linkIndex(0)
+		b.a.movz(t1, x&0xffff, 0)
+		b.a.movk(t1, x>>16, 1)
+		b.a.emit(wLinkLoad)
 		if change {
-			b.a.movz(t1, 1, 0)
+			b.a.movz(t1, linkIndex(1)&0xffff, 0)
 		}
 		b.a.br(t0)
 		for len(b.cold) > 0 {

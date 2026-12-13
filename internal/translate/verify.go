@@ -37,7 +37,9 @@ import (
 //     much as its instruction's place;
 //   - an access of host memory other than to the guest registers and
 //     TPIDR_EL0 in the state, the interrupt word through its pointer in
-//     the state, a TLB set at an index of tlbBits bits, and the guest's
+//     the state, a link slot's address (a load, of a slot below the
+//     CPU's count), a page cache (a load), a TLB set at an index of
+//     tlbBits bits, and the guest's
 //     memory through a host address formed from a TLB entry's page and
 //     the access's offset in its page (its address's bits 0-11), after
 //     that entry's tag matched the page of the access's first and last
@@ -90,8 +92,6 @@ const (
 	kHostAddr               // kChecked with t0's offset in its page
 	kOffset                 // t0's offset in its page (ver)
 	kCode                   // a host address in the block: ver is the word index
-	kLinks                  // the link slots' address (miscLinks)
-	kSlot                   // the address of link slot cval of kLinks
 	kLinkTarget             // what a link slot holds: a block's address, or the unlinked stub's
 	kPCTag                  // a page cache's page address (cval: the cache)
 	kPCPage                 // a page cache's host page (cval: the cache), not yet checked
@@ -129,8 +129,6 @@ var (
 	wCompare    = word(func(a *asm) { a.eorLSR(t3, t3, t2, 12) })
 	wHostAddr   = word(func(a *asm) { a.insertPageOffset(t1, t0) })
 	wOffset     = word(func(a *asm) { a.pageOffset(t2, t0) })
-	wSlot       = word(func(a *asm) { a.addReg(t0, t0, t1, 4) })
-	wSlotLoad   = word(func(a *asm) { a.ldrImm(3, t0, t0, 0) })
 	wSlotBranch = word(func(a *asm) { a.br(t0) })
 	wFPCRMask   = word(func(a *asm) { a.andW(t2, 0, fpcrBits) })
 	wIRQ        = word(func(a *asm) { a.ldrImm(2, t0, t0, 0) })
@@ -230,7 +228,7 @@ func (r *regs) join(o *regs) bool {
 }
 
 type verifier struct {
-	links int // link slots there are (CPU.links)
+	links int // link slots there are (CPU.nlinks)
 	pc    uint64
 	t     translation
 	words []uint32
@@ -857,6 +855,18 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return e, err
 	}
 
+	// A link's load of its slot (translate.go, linkRef): a slot of a
+	// number below the CPU's count of slots, whose content the CPU and
+	// the unlinked stub keep.
+	if w == wLinkLoad {
+		n := r.get(uint32(t1))
+		if !n.known || n.cval%2 != 0 || n.cval < uint64(linkIndex(0)) || n.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
+			return nil, v.fail(i, "a link slot of no number the CPU has")
+		}
+		r.set(uint32(t0), value{k: kLinkTarget, ver: -1, last: -1, known: true, cval: n.cval})
+		return all(r), nil
+	}
+
 	// Accesses of the state: a load or store with x25 as its base.
 	if w&0x0a000000 == 0x08000000 && bits(w, 9, 5) == uint32(regS) {
 		return v.stateAccess(i, r, all)
@@ -923,25 +933,10 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return e, err
 	}
 
-	// An exit through a link slot (translate.go, linkRef). Its ADD is
-	// also a copied guest ADD when x16 holds no link slots' address.
+	// An exit through a link slot (translate.go, linkRef).
 	switch {
-	case w == wSlot && r.get(uint32(t0)).k == kLinks:
-		n := r.get(uint32(t1))
-		if !n.known || n.cval >= uint64(v.links) {
-			return nil, v.fail(i, "a link slot of no number the CPU has")
-		}
-		r.set(uint32(t0), value{k: kSlot, ver: -1, last: -1, known: true, cval: n.cval})
-		return all(r), nil
-	case w == wSlotLoad:
-		x := r.get(uint32(t0))
-		if x.k != kSlot {
-			return nil, v.fail(i, "a load of a link slot at no slot")
-		}
-		r.set(uint32(t0), value{k: kLinkTarget, ver: -1, last: -1, known: true, cval: x.cval})
-		return all(r), nil
 	case w == wSlotBranch:
-		// The unlinked stub takes x17 as the slot's number.
+		// The unlinked stub takes x17 as the slot's linkIndex.
 		x, n := r.get(uint32(t0)), r.get(uint32(t1))
 		if x.k != kLinkTarget || !n.known || n.cval != x.cval {
 			return nil, v.fail(i, "an indirect branch that is no link slot's")
@@ -1014,11 +1009,6 @@ func (v *verifier) stateAccess(i int, r regs, all func(regs) []edge) ([]edge, er
 			x.ver = int32(i)
 		}
 		r.set(t, x)
-	case load && off == 8*miscLinks:
-		if t != uint32(t0) {
-			return nil, v.fail(i, "the link slots' address loaded into x%d", t)
-		}
-		r.set(t, value{k: kLinks, ver: -1, last: -1})
 	case load && off == 8*miscFPState:
 		if t != uint32(t0) {
 			return nil, v.fail(i, "the FP state's word loaded into x%d", t)

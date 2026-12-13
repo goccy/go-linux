@@ -19,6 +19,8 @@ func (a *arena) fits(int) bool { return false }
 
 func (a *arena) release() error { return nil }
 
+func (a *arena) newState() (*state, error) { return new(state), nil }
+
 func (a *arena) reset() {}
 
 func (a *arena) run(uintptr, *state, int64) int64 { return 0 }

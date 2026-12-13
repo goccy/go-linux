@@ -187,13 +187,13 @@ func TestLinkedBlocks(t *testing.T) {
 	}
 	unlinked := uint64(m.cpu.arena.stubs[stubUnlinked])
 	linked := 0
-	for i := 0; i < len(m.cpu.links); i += 2 {
-		if m.cpu.links[i] != unlinked {
+	for i := range m.cpu.nlinks {
+		if m.cpu.st.links[i][0] != unlinked {
 			linked++
 		}
 	}
 	if linked < 2 {
-		t.Errorf("%d of %d link slots linked", linked, len(m.cpu.links)/2)
+		t.Errorf("%d of %d link slots linked", linked, m.cpu.nlinks)
 	}
 	if st := m.cpu.Stats(); st.Lookups > 10 {
 		t.Errorf("%d returns to Go for a block: the loop did not run linked", st.Lookups)
@@ -253,7 +253,7 @@ func TestLinkToAReplacedBlock(t *testing.T) {
 			t.Fatalf("event %d, x0 %d, x1 %#x; want a system call with x0 1, x1 0x1234", ev, m.reg(0), m.reg(1))
 		}
 	}
-	if unlinked := uint64(m.cpu.arena.stubs[stubUnlinked]); m.cpu.links[0] == unlinked {
+	if unlinked := uint64(m.cpu.arena.stubs[stubUnlinked]); m.cpu.st.links[0][0] == unlinked {
 		t.Fatal("the block at va is not linked")
 	}
 	// Another page at va: the block at va+8 is translated again from it.

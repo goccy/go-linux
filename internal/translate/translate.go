@@ -93,12 +93,13 @@ type translation struct {
 }
 
 // linkRef is an exit to a pc of the block's own page, through a link
-// slot (CPU.links): the MOVZ and MOVK at word at take the slot's number
+// slot (state.links): the MOVZ and MOVK at word at take the slot's index
 // when the block is placed. Its code:
 //
-//	MOVZ x17, #slot & 0xffff; MOVK x17, #slot >> 16, LSL #16
-//	LDR x16, [x25, #miscLinks]; ADD x16, x16, x17, LSL #4
-//	LDR x16, [x16]; BR x16
+//	MOVZ x17, #index & 0xffff; MOVK x17, #index >> 16, LSL #16
+//	LDR x16, [x25, x17, LSL #3]; BR x16
+//
+// (index: linkIndex of the slot)
 //
 // A slot holds the address of its pc's translation once linked, of the
 // unlinked stub before. A link is never undone: the blocks of one
@@ -230,12 +231,12 @@ func (b *builder) jumpTo(pc uint64) {
 				b.toStub(stubDispatch)
 			})
 		}
+		// The slot, until linkSlots numbers it: the block's own k-th.
+		x := linkIndex(uint32(len(b.links)))
 		b.links = append(b.links, linkRef{at: b.a.pos(), pc: pc})
-		b.a.movz(t1, 0, 0)
-		b.a.movk(t1, 0, 1)
-		b.a.ldrImm(3, t0, regS, 8*miscLinks)
-		b.a.addReg(t0, t0, t1, 4)
-		b.a.ldrImm(3, t0, t0, 0)
+		b.a.movz(t1, x&0xffff, 0)
+		b.a.movk(t1, x>>16, 1)
+		b.a.emit(wLinkLoad)
 		b.a.br(t0)
 	default:
 		b.a.movConst(t1, pc)
@@ -833,3 +834,6 @@ func (b *builder) addConst(d, n reg, v int64) {
 		}
 	}
 }
+
+// wLinkLoad is a link's load of its slot: LDR x16, [x25, x17, LSL #3].
+var wLinkLoad = 0xf8607800 | uint32(t1)<<16 | uint32(regS)<<5 | uint32(t0)

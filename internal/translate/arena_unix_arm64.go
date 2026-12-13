@@ -30,6 +30,8 @@ type arena struct {
 	start int
 	// fresh: code was written since translated code last ran.
 	fresh bool
+	// state is the memory of the CPU's state (newState).
+	state []byte
 }
 
 func newArena() (*arena, error) {
@@ -129,5 +131,24 @@ func (a *arena) release() error {
 	}
 	err := syscall.Munmap(a.mem)
 	a.mem = nil
+	if a.state != nil {
+		if e := syscall.Munmap(a.state); err == nil {
+			err = e
+		}
+		a.state = nil
+	}
 	return err
+}
+
+// newState maps the memory of a CPU's state: zero pages the system
+// gives as they are first touched, so that the link slots cost memory
+// only as they are taken (the garbage collector would clear a reused
+// allocation all through). It goes with the arena (release).
+func (a *arena) newState() (*state, error) {
+	mem, err := syscall.Mmap(-1, 0, int(unsafe.Sizeof(state{})), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		return nil, fmt.Errorf("translate: mapping the state: %w", err)
+	}
+	a.state = mem
+	return (*state)(unsafe.Pointer(unsafe.SliceData(mem))), nil
 }

@@ -35,6 +35,9 @@ package translate
 //	              pc, two ways a set (index and index ^ jumpWay); the tag
 //	              is pc XOR the epoch (miscEpoch), so that a new epoch
 //	              empties the cache at once
+//	linksOffset   the link slots: maxLinks of {the address a link goes to,
+//	              its pc}, a link's slot read as [x25, x17, LSL #3] with
+//	              x17 = linkIndex(slot)
 //
 // The guest's V registers stay in struct kw_regs, at the host address
 // miscVRegs; translated code keeps them in the host's V0-V31.
@@ -80,7 +83,6 @@ const (
 	miscZero            // a zero word: the interrupt word when there is none
 	miscEpoch           // the jump cache's epoch, in bits 48-63
 	miscVRegs           // host address of struct kw_regs's V registers
-	miscLinks           // host address of the link slots (CPU.links)
 	miscLinkSlot        // the unlinked stub's slot
 	miscHostFPCR        // the host's FPCR and FPSR while translated code runs
 	miscHostFPSR
@@ -99,6 +101,8 @@ const (
 	jumpOffset  = tlbOffset + tlbSets*64
 	jumpBits    = 14
 	jumpEntries = 1 << jumpBits
+	linksOffset = jumpOffset + jumpEntries*16 // the link slots
+	maxLinks    = 1 << 17
 )
 
 // Why translated code returned, and what miscPC holds then.
@@ -120,6 +124,9 @@ type state struct {
 	misc   [miscCount]uint64
 	tlb    [tlbSets][2][4]uint64
 	jump   [jumpEntries][2]uint64
+	// links are the link slots (translate.go, linkRef): zero pages until
+	// slots take them, so that only the slots in use cost memory.
+	links [maxLinks][2]uint64
 }
 
 const invalidTag = ^uint64(0)
@@ -222,3 +229,7 @@ const (
 	jumpWayBit = jumpBits - 1
 	jumpWay    = 1 << jumpWayBit
 )
+
+// linkIndex is the index of link slot slot as a link's LDR takes it:
+// the slot's address is x25 + 8*linkIndex.
+func linkIndex(slot uint32) uint32 { return 2 * (linksOffset/16 + slot) }
