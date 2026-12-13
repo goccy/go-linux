@@ -27,7 +27,8 @@ import (
 //     indirect branch, or code that falls off the block's end;
 //   - a cycle that does not pass the charge of the budget at the
 //     block's start (a subtraction of at least 1 from x26 followed by a
-//     test that exits when it went negative);
+//     test that exits when it went negative), or refunds of that charge
+//     (additions to x26) that come to as much as the charge on a path;
 //   - an access of host memory other than to the guest registers and
 //     TPIDR_EL0 in the state, the interrupt word through its pointer in
 //     the state, a TLB set at an index of tlbBits bits, and the guest's
@@ -128,6 +129,8 @@ func word(f func(*asm)) uint32 {
 type regs struct {
 	s  [4]value // t0, t1, t2, t3
 	fp fpState
+	// refunded: the most of the block's charge a path gave back.
+	refunded int
 }
 
 // fpState is what the verifier knows of the host's FPCR and FPSR.
@@ -179,6 +182,10 @@ func (r *regs) set(g uint32, x value) {
 
 func (r *regs) join(o *regs) bool {
 	changed := false
+	if o.refunded > r.refunded {
+		r.refunded = o.refunded
+		changed = true
+	}
 	if r.fp != o.fp && r.fp != fpUnknown {
 		r.fp = fpUnknown
 		changed = true
@@ -296,7 +303,11 @@ func (v *verifier) prologue() error {
 	w := v.words
 	// SUB x26, x26, #n, unshifted, n the block's instructions (Run gives
 	// back what was not retired from that count)
-	if w[0]&0xffc003ff != 0xd1000000|uint32(regBudget)<<5|uint32(regBudget) || int(bits(w[0], 21, 10)) != v.t.n || v.t.n == 0 {
+	charge := v.t.n
+	if v.t.metered {
+		charge = 1 // the first instruction's meter
+	}
+	if w[0]&0xffc003ff != 0xd1000000|uint32(regBudget)<<5|uint32(regBudget) || int(bits(w[0], 21, 10)) != charge || v.t.n == 0 {
 		return v.fail(0, "no charge of the block's instructions at the start")
 	}
 	if w[1]&0xfff8001f != 0xb7f80000|uint32(regBudget) {
@@ -505,8 +516,11 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			}
 			return nil, nil
 		case stubBudget, stubLoopIRQ, stubStep:
-			// They exit with x17, the block's host address.
-			if x := r.get(uint32(t1)); x.k != kCode || x.ver != 0 {
+			// They exit with x17, the block's host address; a metered
+			// block's budget exits with its meter's (a site of its
+			// instruction).
+			x := r.get(uint32(t1))
+			if x.k != kCode || x.ver != 0 && !(stub == stubBudget && v.t.metered && v.isSite(int(x.ver))) {
 				return nil, v.fail(i, "a block's exit without the block's address")
 			}
 			return nil, nil
@@ -587,8 +601,26 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return nil, v.fail(i, "a test-and-branch on a register that is no guest value")
 	}
 
-	// The budget: charged once, at the start (prologue).
+	// The budget: charged once, at the start (prologue), anew on each
+	// pass.
 	if i == 0 {
+		r.refunded = 0
+		return all(r), nil
+	}
+	// The charge of an instruction of a metered block (translate.go,
+	// meter): more of the budget used, never less.
+	if v.t.metered && w == 0xd1000400|uint32(regBudget)<<5|uint32(regBudget) {
+		return all(r), nil
+	}
+	// A refund of the charge of instructions a branch skips
+	// (translate.go, sideExit): in all less than the charge on any path,
+	// so that a pass through the block's start costs at least 1.
+	if w&0xffc003ff == 0x91000000|uint32(regBudget)<<5|uint32(regBudget) {
+		m := int(bits(w, 21, 10))
+		if v.t.metered || m < 1 || r.refunded+m >= v.t.n {
+			return nil, v.fail(i, "a refund of the budget of as much as its charge")
+		}
+		r.refunded += m
 		return all(r), nil
 	}
 
@@ -606,6 +638,9 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	// MOVZ / MOVK.
 	if w&0xff800000 == 0xd2800000 || w&0xff800000 == 0xf2800000 {
 		d := w & 31
+		if d == 31 { // into XZR: nothing
+			return all(r), nil
+		}
 		if !writable(d) {
 			return nil, v.fail(i, "a move into a register blocks may not write")
 		}

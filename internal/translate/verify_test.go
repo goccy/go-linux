@@ -47,6 +47,11 @@ func TestTranslationsVerify(t *testing.T) {
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("block at word %d: %v", k, err)
 		}
+		if mt := translateMetered(pc, code[k:k+tr.n]); mt.n != tr.n {
+			t.Fatalf("metered block at word %d: %d instructions, want %d", k, mt.n, tr.n)
+		} else if err := verify(pc, mt, len(mt.links)); err != nil {
+			t.Fatalf("metered block at word %d: %v", k, err)
+		}
 	}
 	t.Logf("%d blocks of the test program", blocks)
 
@@ -65,6 +70,11 @@ func TestTranslationsVerify(t *testing.T) {
 		random++
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("random block %#08x: %v", words[:tr.n], err)
+		}
+		if mt := translateMetered(pc, words[:tr.n]); mt.n != tr.n {
+			t.Fatalf("metered random block %#08x: %d instructions", words[:tr.n], mt.n)
+		} else if err := verify(pc, mt, len(mt.links)); err != nil {
+			t.Fatalf("metered random block %#08x: %v", words[:tr.n], err)
 		}
 	}
 	t.Logf("%d random blocks", random)
@@ -545,6 +555,74 @@ func TestVerifyFPInstructionsNeedTheGuestsFPEnvironment(t *testing.T) {
 		tr.words = append([]uint32(nil), base.words...)
 		c.change(&tr)
 		if err := verify(pc, tr, 0); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A metered block (translateMetered) verifies, and one changed to give
+// budget back, to charge its first instruction more than once, or to
+// leave at its budget's end with an address that is no meter's is
+// refused.
+func TestVerifyMeteredBlocks(t *testing.T) {
+	const pc = 0x401000
+	// nop; cbz x0, .+12; nop; nop; svc #0
+	insns := []uint32{0xd503201f, 0xb4000060, 0xd503201f, 0xd503201f, 0xd4000001}
+	base := translateMetered(pc, insns)
+	if base.n != len(insns) {
+		t.Fatalf("translated %d of %d instructions", base.n, len(insns))
+	}
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	meter := enc(func(a *asm) { a.subImm(regBudget, regBudget, 1) })
+	meters := 0
+	for _, w := range base.words {
+		if w == meter {
+			meters++
+		}
+	}
+	if meters != len(insns) {
+		t.Fatalf("%d meters for %d instructions", meters, len(insns))
+	}
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a refund", func(tr *translation) {
+			for i := 2; i < len(tr.words); i++ {
+				if tr.words[i] == meter {
+					tr.words[i] = enc(func(a *asm) { a.addImm(regBudget, regBudget, 1) })
+					return
+				}
+			}
+		}},
+		{"a first charge of the whole block", func(tr *translation) {
+			tr.words[0] = enc(func(a *asm) { a.subImm(regBudget, regBudget, uint64(len(insns))) })
+		}},
+		{"a budget exit at a word that is no meter", func(tr *translation) {
+			for k := len(tr.refs) - 1; k >= 0; k-- {
+				if r := tr.refs[k]; r.stub == stubBudget {
+					// The last meter's exit: ADR x17 of word 1 (the test, no site)
+					tr.words[r.at-1] = enc(func(a *asm) { a.adr(t1, 1-(r.at-1)) })
+					return
+				}
+			}
+			t.Fatal("no budget exit")
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
 			t.Errorf("%s: accepted", c.name)
 		} else {
 			t.Logf("%s: %v", c.name, err)

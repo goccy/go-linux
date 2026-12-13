@@ -1043,3 +1043,119 @@ func TestExclusiveStepCharge(t *testing.T) {
 		}
 	}
 }
+
+// Where the budget ends inside a translated block, its metered
+// translation retires exactly the budget: KW_EV_BUDGET at the right pc,
+// with the instruction count right, and no instruction left to kwemu.
+func TestMeteredBlockEndsTheBudgetExactly(t *testing.T) {
+	le := binary.LittleEndian
+	const va = 0x400000
+	for budget := uint64(1); budget <= 9; budget++ {
+		m := newMachine(t)
+		code := m.page()
+		var words []uint32
+		for range 9 {
+			words = append(words, 0xd503201f) // nop
+		}
+		m.put(code, append(words, 0xd4000001)...) // svc #0
+		m.mapPage(va, code, pteR|pteX)
+		m.hot(va)
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], budget)
+		ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			t.Fatalf("budget %d: kwemu asked at %#x", budget, le.Uint64(m.mem[testRegs+regsPC:]))
+			return 0
+		}, func() {})
+		pc, left, n := le.Uint64(m.mem[testRegs+regsPC:]), le.Uint64(m.mem[testCPU+cpuBudget:]), le.Uint64(m.mem[testCPU+cpuICount:])
+		if ev != evBudget || pc != va+4*budget || left != 0 || n != budget {
+			t.Errorf("budget %d: event %d, pc %#x, budget left %d, instructions %d; want %d, %#x, 0, %d", budget, ev, pc, left, n, evBudget, uint64(va+4*budget), budget)
+		}
+	}
+}
+
+// The same where the budget ends in a block reached through a link.
+func TestMeteredBlockEndsTheBudgetExactlyAfterALink(t *testing.T) {
+	le := binary.LittleEndian
+	const va = 0x400000
+	for budget := uint64(3); budget <= 11; budget++ {
+		m := newMachine(t)
+		code := m.page()
+		words := []uint32{0xd503201f, 0x14000002, 0xd503201f} // nop; b .+8; (nop)
+		for range 9 {
+			words = append(words, 0xd503201f) // nop
+		}
+		m.put(code, append(words, 0xd4000001)...) // svc #0
+		m.mapPage(va, code, pteR|pteX)
+		m.hot(va)
+		m.hot(va + 12)
+		if ev := m.run(va); ev != evSyscall { // translates both and links them
+			t.Fatalf("event %d", ev)
+		}
+		le.PutUint64(m.mem[testCPU+cpuICount:], 0)
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], budget)
+		ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			t.Fatalf("budget %d: kwemu asked at %#x", budget, le.Uint64(m.mem[testRegs+regsPC:]))
+			return 0
+		}, func() {})
+		want := uint64(va + 12 + 4*(budget-2))
+		pc, left, n := le.Uint64(m.mem[testRegs+regsPC:]), le.Uint64(m.mem[testCPU+cpuBudget:]), le.Uint64(m.mem[testCPU+cpuICount:])
+		if ev != evBudget || pc != want || left != 0 || n != budget {
+			t.Errorf("budget %d: event %d, pc %#x, budget left %d, instructions %d; want %d, %#x, 0, %d", budget, ev, pc, left, n, evBudget, want, budget)
+		}
+	}
+}
+
+// A block goes on past its conditional branches: taken ones, in the
+// block or out of it, and a TLB miss after a branch within the block,
+// cost the budget and the instruction count only what retired.
+func TestSuperblockCharge(t *testing.T) {
+	le := binary.LittleEndian
+	const va, data = 0x400000, 0x600000
+	const nop, svc = 0xd503201f, 0xd4000001
+	code := []uint32{
+		0xb4000060, // 0: cbz x0, 3
+		nop,        // 1
+		nop,        // 2
+		0xf9400041, // 3: ldr x1, [x2] (a TLB miss the first time)
+		0xb50000a0, // 4: cbnz x0, 9
+		nop,        // 5
+		0xb4000200, // 6: cbz x0, 22 (out of the block: past its end)
+		nop,        // 7
+		svc,        // 8
+		nop,        // 9
+		svc,        // 10
+	}
+	for len(code) < 22 {
+		code = append(code, nop)
+	}
+	code = append(code, nop, svc) // 22, 23
+	for _, c := range []struct {
+		x0      uint64
+		retired uint64
+	}{
+		{0, 7}, // 0 3 4 5 6 22 23
+		{1, 7}, // 0 1 2 3 4 9 10
+	} {
+		m := newMachine(t)
+		p, d := m.page(), m.page()
+		m.put(p, code...)
+		m.mapPage(va, p, pteR|pteX)
+		m.mapPage(data, d, pteR|pteW)
+		for k := range code {
+			m.hot(va + 4*uint64(k)) // wherever a branch or a TLB miss goes on
+		}
+		le.PutUint64(m.mem[testRegs:], c.x0)
+		le.PutUint64(m.mem[testRegs+16:], data)
+		if ev := m.run(va); ev != evSyscall {
+			t.Fatalf("x0 %d: event %d", c.x0, ev)
+		}
+		n, left := le.Uint64(m.mem[testCPU+cpuICount:]), le.Uint64(m.mem[testCPU+cpuBudget:])
+		if n != c.retired || left != 1<<40-c.retired {
+			t.Errorf("x0 %d: instructions %d, budget left %d; want %d, %d", c.x0, n, left, c.retired, uint64(1<<40)-c.retired)
+		}
+		if st := m.cpu.Stats(); st.Misses == 0 || st.Kwemu != 0 {
+			t.Errorf("x0 %d: %d TLB misses, %d kwemu instructions; want some, none", c.x0, st.Misses, st.Kwemu)
+		}
+	}
+}

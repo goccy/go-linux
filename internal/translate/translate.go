@@ -4,13 +4,19 @@ import "fmt"
 
 // Translation of one block of guest code into host code.
 //
-// A block is straight-line guest code inside one page: at most
-// maxBlock instructions, ending after the first branch or SVC, or
-// before the first instruction kwemu has to run. Its code:
+// A block is guest code at consecutive pcs inside one page: at most
+// maxBlock instructions, ending after the first unconditional branch or
+// SVC, before the first instruction kwemu has to run, or before a pc
+// where a block starts already (translateUpTo). It goes on past its
+// conditional branches, as the guest does when they are not taken. Its
+// code:
 //
 //	charge the block's instructions; if that leaves the budget
 //	negative: exit (stubBudget, with the block's host address)
-//	each instruction, translated
+//	each instruction, translated; a conditional branch, taken, goes out
+//	of line, gives back the charge of the instructions it skips and
+//	goes on at its target: in the block if that is a later instruction
+//	of it, else as the end does (sideExit)
 //	the end: a branch through the jump cache (dispatch, which checks the
 //	interrupt word) to the next pc, a branch back to the block's start
 //	after a check of the interrupt word (stubLoopIRQ if set), or an exit
@@ -21,7 +27,8 @@ import "fmt"
 // (stubMiss) with the access's host address, which sites maps to the
 // instruction. Go then refunds the charge of the instructions the block
 // did not retire: all of them for stubBudget, from the access on for a
-// TLB miss.
+// TLB miss. Where the budget ends inside a block, its metered
+// translation (translateMetered) runs it instead.
 
 const maxBlock = 64
 
@@ -56,6 +63,10 @@ type builder struct {
 	pc    uint64 // the block's first instruction
 	n     int    // its instructions
 	k     int    // the instruction being translated
+	// metered: charge an instruction at a time (translateMetered).
+	metered bool
+	// starts holds the word index of each instruction's code.
+	starts []int
 }
 
 type coldCode struct {
@@ -68,8 +79,10 @@ type translation struct {
 	words []uint32 // host code
 	refs  []stubRef
 	n     int      // guest instructions; 0: the first one is kwemu's
-	sites []uint32 // its loads and stores: word index << 8 | instruction index
+	sites []uint32 // its loads and stores (and meters): word index << 8 | instruction index
 	links []linkRef
+	// metered: charged an instruction at a time (translateMetered).
+	metered bool
 }
 
 // linkRef is an exit to a pc of the block's own page, through a link
@@ -94,8 +107,33 @@ type linkRef struct {
 // translateBlock translates the guest instructions insns, which start
 // at pc and stay in one page.
 func translateBlock(pc uint64, insns []uint32) translation {
+	return translate(pc, insns, false, nil)
+}
+
+// translateUpTo is translateBlock that also ends the block before an
+// instruction at whose pc a block starts already (start), and links to
+// it: superblocks share their tails rather than copy them.
+func translateUpTo(pc uint64, insns []uint32, start func(pc uint64) bool) translation {
+	return translate(pc, insns, false, start)
+}
+
+// translateMetered translates the block at pc as translateBlock does,
+// but charged an instruction at a time: each instruction subtracts 1
+// from the budget first and exits there (stubBudget, with its meter's
+// address) when it went negative. Run runs it where the block does not
+// fit the budget left, so that translated code retires exactly the
+// budget (KW_EV_BUDGET at exactly 0) where kwemu would otherwise run
+// the rest.
+func translateMetered(pc uint64, insns []uint32) translation {
+	return translate(pc, insns, true, nil)
+}
+
+func translate(pc uint64, insns []uint32, metered bool, start func(pc uint64) bool) translation {
 	var ds []insn
 	for _, w := range insns {
+		if len(ds) > 0 && start != nil && start(pc+4*uint64(len(ds))) {
+			break
+		}
 		i := decode(w)
 		if i.op == opFallback {
 			break
@@ -111,7 +149,7 @@ func translateBlock(pc uint64, insns []uint32) translation {
 	if len(ds) == 0 {
 		return translation{}
 	}
-	b := &builder{pc: pc, n: len(ds)}
+	b := &builder{pc: pc, n: len(ds), metered: metered}
 	b.prologue()
 	for _, i := range ds {
 		if fpEnvWord(i.word) {
@@ -120,8 +158,15 @@ func translateBlock(pc uint64, insns []uint32) translation {
 		}
 	}
 	ended := false
+	b.starts = make([]int, len(ds))
 	for k, i := range ds {
 		b.k = k
+		if k > 0 {
+			b.starts[k] = b.a.pos()
+			if metered {
+				b.meter()
+			}
+		}
 		ended = b.insn(i)
 	}
 	if !ended {
@@ -133,12 +178,12 @@ func translateBlock(pc uint64, insns []uint32) translation {
 		b.a.patch(c.branch, b.a.pos())
 		c.emit(b)
 	}
-	return translation{words: b.a.w, refs: b.refs, n: len(ds), sites: b.sites, links: b.links}
+	return translation{words: b.a.w, refs: b.refs, n: len(ds), sites: b.sites, links: b.links, metered: metered}
 }
 
 func endsBlock(o op) bool {
 	switch o {
-	case opB, opBCond, opCB, opTB, opBR, opSVC:
+	case opB, opBR, opSVC:
 		return true
 	}
 	return false
@@ -194,6 +239,42 @@ func (b *builder) jumpTo(pc uint64) {
 	}
 }
 
+// sideExit makes the conditional branch just emitted leave the block for
+// taken: a block goes on past its conditional branches (the guest's
+// fall-through), and the branch's way out gives back the charge of the
+// instructions after it, which did not run.
+//
+// A taken that is a later instruction of the block is reached within it
+// instead: the way there gives back the charge of the instructions it
+// skips. (A TLB miss after it is charged right too: Run gives back the
+// instructions from the access on, and those skipped were given back
+// here.)
+func (b *builder) sideExit(taken uint64) {
+	if t := int(taken-b.pc) / 4; taken > b.insnPC() && taken < b.pc+4*uint64(b.n) {
+		skipped := t - b.k - 1
+		if b.metered {
+			skipped = 0 // charged at t's own meter
+		}
+		b.later(func(b *builder) {
+			if skipped > 0 {
+				b.a.addImm(regBudget, regBudget, uint64(skipped))
+			}
+			b.a.b(b.starts[t] - b.a.pos())
+		})
+		return
+	}
+	rest := b.n - b.k - 1
+	if b.metered {
+		rest = 0
+	}
+	b.later(func(b *builder) {
+		if rest > 0 {
+			b.a.addImm(regBudget, regBudget, uint64(rest))
+		}
+		b.jumpTo(taken)
+	})
+}
+
 // loopBack branches to the block's start, or exits through stubLoopIRQ
 // if the interrupt word is set.
 func (b *builder) loopBack() {
@@ -211,9 +292,27 @@ func (b *builder) blockExit(stub int) {
 }
 
 func (b *builder) prologue() {
+	if b.metered {
+		b.meter()
+		return
+	}
 	b.a.subImm(regBudget, regBudget, uint64(b.n))
 	b.a.tbnz(regBudget, 63, 0)
 	b.later(func(b *builder) { b.blockExit(stubBudget) })
+}
+
+// meter charges instruction k of a metered block: an exit through
+// stubBudget with its own address (a site of instruction k) when the
+// budget went negative.
+func (b *builder) meter() {
+	at := b.a.pos()
+	b.sites = append(b.sites, uint32(at)<<8|uint32(b.k))
+	b.a.subImm(regBudget, regBudget, 1)
+	b.a.tbnz(regBudget, 63, 0)
+	b.later(func(b *builder) {
+		b.a.adr(t1, at-b.a.pos())
+		b.toStub(stubBudget)
+	})
 }
 
 // fpLoad has the guest's FPCR and FPSR in the host's from here on: a
@@ -343,9 +442,7 @@ func (b *builder) insn(i insn) bool {
 	case opBCond:
 		taken := b.insnPC() + uint64(i.off)
 		b.a.bcond(i.cond, 0)
-		b.later(func(b *builder) { b.jumpTo(taken) })
-		b.jumpTo(b.insnPC() + 4)
-		return true
+		b.sideExit(taken)
 	case opCB, opTB:
 		taken := b.insnPC() + uint64(i.off)
 		r := zr
@@ -362,9 +459,7 @@ func (b *builder) insn(i insn) bool {
 		default:
 			b.a.tbz(r, i.bit, 0)
 		}
-		b.later(func(b *builder) { b.jumpTo(taken) })
-		b.jumpTo(b.insnPC() + 4)
-		return true
+		b.sideExit(taken)
 	case opBR:
 		if i.rn == 31 {
 			b.a.movz(t1, 0, 0)

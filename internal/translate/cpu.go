@@ -69,8 +69,11 @@ type CPU struct {
 	// which stay until the arena is reset).
 	freeBlocks []uint32
 	links      []uint64 // link slots: {address, pc} (translate.go, linkRef)
-	byPC       pcTable  // the block of each pc
-	sites      []uint32 // the blocks' accesses: word index << 8 | instruction index
+	// metered: the metered translation of a block (meteredOf), by the
+	// block's record; it goes when the block does (forget).
+	metered map[uint32]uint32
+	byPC    pcTable  // the block of each pc
+	sites   []uint32 // the blocks' accesses: word index << 8 | instruction index
 	// pages: the pages that hold translated code, by linear address.
 	pages map[uint64]*codePage
 	// vpages: the blocks of each virtual page number (those in byPC).
@@ -157,6 +160,10 @@ type block struct {
 	sites  uint32 // its accesses: CPU.sites[sites : sites+nsites]
 	n      uint8  // guest instructions; 0: kwemu runs the first
 	nsites uint8
+	// metered: the metered translation (translateMetered) of the block
+	// CPU.metered names it for, which runs only right after that block
+	// was looked up and goes with it.
+	metered bool
 }
 
 // New returns a CPU, or an error where translated code cannot run.
@@ -165,7 +172,7 @@ func New() (*CPU, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &CPU{st: new(state), arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, flushes: 1, gen: 1}
+	c := &CPU{st: new(state), arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
 	c.st.clearTLB()
 	c.st.clearJump()
 	return c, nil
@@ -304,6 +311,13 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			continue
 		}
 		lim := min(left, maxRun)
+		if uint64(b.n) > lim {
+			// The end of the budget falls in the block: its metered
+			// translation stops there.
+			if m := c.meteredOf(b); m != nil {
+				b = m
+			}
+		}
 		rest := c.arena.run(c.code(b), c.st, int64(lim))
 		reason := c.st.misc[miscReason]
 		pc := c.st.misc[miscPC]
@@ -318,12 +332,23 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			k := 0
 			switch reason {
 			case exitBudget, exitStep: // before the block's first instruction
+				if reason == exitBudget && hb.metered {
+					k = c.siteAt(hb, uintptr(pc)-c.code(hb)) // the meter of instruction k
+				}
 			case exitLoopIRQ:
 				k = n
 			case exitMiss:
 				k = c.siteAt(hb, uintptr(pc)-c.code(hb))
 			}
-			rest += int64(n - k)
+			if hb.metered {
+				// Charged an instruction at a time: all but the one it
+				// left at, if it left at one.
+				if reason != exitLoopIRQ {
+					rest++
+				}
+			} else {
+				rest += int64(n - k)
+			}
 			pc = hb.pc + 4*uint64(k)
 			if reason == exitLoopIRQ {
 				pc = hb.pc
@@ -344,10 +369,13 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			}
 			if lim == left+ran {
 				// The whole budget was given and the block at pc is longer
-				// than what is left: kwemu runs that, as it runs cold code
-				// (a stretch at a time, each store's target checked).
-				if ev, ok := c.cold(cpu, regs, &left, kwemu); !ok {
-					return ev
+				// than what is left: its metered translation runs that
+				// (the next round), or else kwemu, as it runs cold code (a
+				// stretch at a time, each store's target checked).
+				if b := c.lookup(cpu, c.pc); b == nil || b.n == 0 || c.meteredOf(b) == nil {
+					if ev, ok := c.cold(cpu, regs, &left, kwemu); !ok {
+						return ev
+					}
 				}
 				continue
 			}
@@ -875,7 +903,10 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	for k := range words {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
-	t := translateBlock(pc, words)
+	t := translateUpTo(pc, words, func(p uint64) bool {
+		id, ok := c.byPC.get(c.blocks, p)
+		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
+	})
 	if t.n > 0 && !c.arena.fits(len(t.words)) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
 		// The arena is full, or the records are many (records without
 		// code take no arena space: code that runs once at fresh
@@ -935,6 +966,52 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	b := &c.blocks[id]
 	c.cache(b)
 	return b
+}
+
+// meteredOf returns the metered translation of block b, which lookup
+// just returned (its code page holds what b was translated from), made
+// the first time it is asked for; nil if it cannot be made, where Run
+// falls back to kwemu for the budget's end.
+func (c *CPU) meteredOf(b *block) *block {
+	id, ok := c.byPC.get(c.blocks, b.pc)
+	if !ok || &c.blocks[id] != b {
+		return nil
+	}
+	if m, ok := c.metered[id]; ok {
+		return &c.blocks[m]
+	}
+	lin, off := uint64(b.page)<<12, b.pc&0xfff
+	words := make([]uint32, b.n)
+	for k := range words {
+		words[k] = c.le32(lin + off + 4*uint64(k))
+	}
+	t := translateMetered(b.pc, words)
+	if t.n != int(b.n) || !c.arena.fits(len(t.words)) {
+		return nil
+	}
+	mark := len(c.links)
+	c.linkSlots(&t)
+	if err := verify(b.pc, t, len(c.links)/2); err != nil {
+		c.stats.Refused++
+		c.links = c.links[:mark]
+		return nil
+	}
+	addr, placed, err := c.arena.place(t)
+	if err != nil || !placed {
+		c.links = c.links[:mark]
+		return nil
+	}
+	mb := block{pc: b.pc, page: b.page, n: b.n, gen: c.gen, metered: true}
+	mb.addr = uint32(addr - c.arena.base)
+	mb.sites = uint32(len(c.sites))
+	mb.nsites = uint8(len(t.sites))
+	c.sites = append(c.sites, t.sites...)
+	c.stats.CodeBytes += 4 * len(t.words)
+	// b may move as blocks grows: id names it.
+	m := c.newBlock(mb)
+	c.byAddr = append(c.byAddr, uint64(mb.addr)<<32|uint64(m))
+	c.metered[id] = m
+	return &c.blocks[m]
 }
 
 // linkSlots gives each of t's links a slot, unlinked, and writes its
@@ -1090,6 +1167,10 @@ const dead = ^uint64(0)
 // forget marks block id dropped, which has left byPC, and takes it out
 // of vpages. Its record stays if it has code (newBlock).
 func (c *CPU) forget(id uint32) {
+	if m, ok := c.metered[id]; ok {
+		c.blocks[m].gen = dead
+		delete(c.metered, id)
+	}
 	b := &c.blocks[id]
 	vpn := b.pc >> 12
 	l := c.vpages[vpn]
@@ -1125,6 +1206,7 @@ func (c *CPU) resetArena() {
 	c.freeBlocks = c.freeBlocks[:0]
 	c.sites = c.sites[:0]
 	c.links = c.links[:0]
+	clear(c.metered)
 	c.byPC.clear()
 	clear(c.pages)
 	clear(c.vpages)
