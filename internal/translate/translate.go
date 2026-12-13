@@ -584,7 +584,11 @@ func (b *builder) loadStore(i insn) {
 			b.addConst(t0, base, i.imm)
 		}
 	}
-	if s := pageCacheSlot[i.rn]; s >= 0 && i.mode != modeLiteral && total&(total-1) == 0 {
+	// An offset that is no multiple of the bytes (a pair at a register's
+	// offset, an unaligned field) would fail the cache's alignment every
+	// time: the TLB checks it. (A post-index access is at the register's
+	// own address.)
+	if s := pageCacheSlot[i.rn]; s >= 0 && i.mode != modeLiteral && total&(total-1) == 0 && (i.mode == modeReg || i.mode == modePost || i.imm%total == 0) {
 		b.pageCache(int(s), !i.load, total)
 	} else {
 		b.tlbCheck(!i.load, total)

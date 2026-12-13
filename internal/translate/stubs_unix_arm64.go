@@ -252,6 +252,9 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 			a.orrImm(t2, t2, flags)
 			a.stpX(t2, t1, t3, pageCacheOffset)
 			a.ldrImm(3, t3, regS, 8*miscPCReturn)
+			// x24 holds a guest-chosen address: an access a mispredicted
+			// BR may start speculatively must not add it to x17's page.
+			a.pageOffset(t2, t0)
 			a.br(t3)
 		}
 	}
