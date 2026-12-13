@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math/rand/v2"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -871,5 +873,61 @@ func TestVerifyMeteredMeterListAndMode(t *testing.T) {
 	plain := translateBlock(pc, insns)
 	if err := verifyAs(pc, plain, len(plain.links), true); err == nil {
 		t.Error("a block verified as metered: accepted")
+	}
+}
+
+// A budget or loop exit is on the branch of its test, never its
+// fall-through, and a loop's tests the interrupt word: Run takes a
+// budget exit as a budget that ran out (it runs the block again,
+// metered) and a loop's as an interrupt.
+func TestVerifyExitsOnTheirTestsBranch(t *testing.T) {
+	const pc = 0x401000
+	loop := translateBlock(pc, []uint32{0x14000000}) // b .
+	// 0 charge; 1 tbnz x26 -> 8; 2-3 the interrupt word; 4 cbnz w16 -> 6;
+	// 5 b -> 0; 6-7 the loop's exit; 8-9 the budget exit.
+	if err := verify(pc, loop, 0); err != nil || len(loop.words) != 10 || loop.words[4] != 0x35000050 {
+		t.Fatalf("the loop as translated: %v, %d words", err, len(loop.words))
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	for _, c := range []struct {
+		name, why string
+		tr        translation
+	}{
+		{"a loop's exit after a test of a guest value", "a loop's exit not after the test of the interrupt word", func() translation {
+			tr := loop
+			tr.words = slices.Clone(loop.words)
+			tr.words[2] = enc(func(a *asm) { a.movz(t0, 1, 0) })
+			tr.words[3] = enc(func(a *asm) { a.movz(t0, 5, 0) })
+			return tr
+		}()},
+		{"a loop's exit on its test's fall-through", "an exit not right after its address and its test", func() translation {
+			tr := loop
+			tr.words = slices.Clone(loop.words)
+			tr.words[4] = enc(func(a *asm) { a.cbnz(false, t0, 3) }) // -> 7: b -> 0 below
+			tr.words[5] = enc(func(a *asm) { a.adr(t1, -5) })
+			tr.words[6] = 0x14000000 // B stubLoopIRQ
+			tr.words[7] = enc(func(a *asm) { a.b(-7) })
+			tr.refs = []stubRef{{6, stubLoopIRQ}, {9, stubBudget}}
+			return tr
+		}()},
+		{"a budget exit on its test's fall-through", "an exit not right after its address and its test", translation{
+			words: []uint32{
+				enc(func(a *asm) { a.subImm(regBudget, regBudget, 1) }),
+				enc(func(a *asm) { a.tbnz(regBudget, 63, 3) }),
+				enc(func(a *asm) { a.adr(t1, -2) }), 0x14000000,
+				enc(func(a *asm) { a.adr(t1, -4) }), 0x14000000,
+			},
+			refs: []stubRef{{3, stubBudget}, {5, stubBudget}},
+			n:    1,
+		}},
+	} {
+		if err := verify(pc, c.tr, 0); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: %v; want refused: %s", c.name, err, c.why)
+		}
 	}
 }

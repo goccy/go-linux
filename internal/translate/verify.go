@@ -453,7 +453,8 @@ func (v *verifier) isMeter(w int) bool {
 
 // exitFrom checks an exit's branch at word i: reached from word i-1
 // only, an ADR of x17 to word target, itself reached from one word only,
-// which it returns.
+// as that word's branch target (never its fall-through), which it
+// returns.
 func (v *verifier) exitFrom(i, target int) (int, bool) {
 	if i < 1 || !v.onlyFrom(i, i-1) {
 		return -1, false
@@ -470,7 +471,7 @@ func (v *verifier) exitFrom(i, target int) (int, bool) {
 			from = j
 		}
 	}
-	return from, from >= 0
+	return from, from >= 0 && from+1 != i-1
 }
 
 // onlyFrom reports whether word w is reached from word from only.
@@ -624,7 +625,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			switch {
 			case !ok:
 				return nil, v.fail(i, "an exit not right after its address and its test")
-			case stub == stubLoopIRQ && v.words[from]&0xff00001f != 0x35000000|uint32(t0):
+			case stub == stubLoopIRQ && (v.words[from]&0xff00001f != 0x35000000|uint32(t0) || r.get(uint32(t0)).k != kIRQ):
 				return nil, v.fail(i, "a loop's exit not after the test of the interrupt word")
 			case stub == stubBudget && from != int(x.ver)+1:
 				return nil, v.fail(i, "a budget exit that is not its charge's test's")

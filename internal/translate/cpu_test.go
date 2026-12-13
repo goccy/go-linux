@@ -1376,3 +1376,31 @@ func TestLinkToAnotherPageAfterTwoCodeChanges(t *testing.T) {
 		}
 	}
 }
+
+// An exclusive access to a page outside memory (tables kwemu would trap
+// on) is kwemu's to run, translated or not, not a fault Go raises.
+func TestExclusiveOutsideMemoryIsKwemus(t *testing.T) {
+	for _, hot := range []bool{false, true} {
+		m := newMachine(t)
+		const va, data = 0x400000, 0x600000
+		code := m.page()
+		m.put(code, 0xc85f7c01, 0xd4000001) // ldxr x1, [x0]; svc #0
+		m.mapPage(va, code, pteR|pteX)
+		m.mapPage(data, uint64(len(m.mem)), pteR|pteW) // past the end of memory
+		if hot {
+			m.hot(va)
+		}
+		le := binary.LittleEndian
+		le.PutUint64(m.mem[testRegs:], data)
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+		asked := false
+		ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			asked = true
+			return evSyscall
+		}, func() {})
+		if !asked || le.Uint64(m.mem[testRegs+regsPC:]) != va {
+			t.Errorf("hot %v: event %d, kwemu asked %v at %#x; want kwemu asked at %#x", hot, ev, asked, le.Uint64(m.mem[testRegs+regsPC:]), uint64(va))
+		}
+	}
+}

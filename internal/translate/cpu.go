@@ -262,14 +262,8 @@ func (c *CPU) FlushRange(start, end uint64) {
 	for vpn := first; ; vpn++ {
 		code = code || len(c.vpages[vpn]) != 0
 		for _, id := range c.vpages[vpn] {
-			b := &c.blocks[id]
-			b.gen = 0
-			i := jumpIndex(b.pc)
-			for _, e := range []*[2]uint64{&c.st.jump[i], &c.st.jump[i^jumpWay]} {
-				if e[0] == c.st.jumpTag(b.pc) {
-					e[0] = invalidTag
-				}
-			}
+			c.blocks[id].gen = 0
+			c.uncache(c.blocks[id].pc)
 		}
 		if vpn == last {
 			break
@@ -559,7 +553,9 @@ func (c *CPU) step(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 // translated code ran would fail every time: kwemu runs one only when its
 // address is not aligned, which it refuses (KW_EV_MISALIGNED) before it
 // opens or reads its monitor. The faults are raised here, as kwemu would
-// (its page walk needs the same bits as walk).
+// (its page walk needs the same bits as pageOf); where kwemu would trap
+// on memory it has not, it runs the instruction, the translator's
+// monitor closed.
 func (c *CPU) exclusiveGo(cpu, regs uint64, left *uint64, i insn, kwemu func() uint32) (uint32, bool) {
 	x := func(g uint32) uint64 {
 		if g == 31 {
@@ -587,7 +583,12 @@ func (c *CPU) exclusiveGo(cpu, regs uint64, left *uint64, i insn, kwemu func() u
 		if !i.load {
 			acc = accWrite
 		}
-		lin, ok := c.walk(cpu, va, acc)
+		lin, r := c.pageOf(cpu, va, acc)
+		if r == walkKwemu {
+			c.st.misc[miscResvAddr] = closedMonitor
+			return c.kwemuRun(cpu, regs, left, kwemu, 1)
+		}
+		ok := r == walkOK
 		if i.load {
 			if !ok {
 				return c.fault(cpu, regs, *left, va, acc)
@@ -721,8 +722,31 @@ const (
 // addresses or of the host's (a phys_base that is not; then no page
 // is): the caller leaves the access to kwemu.
 func (c *CPU) walk(cpu, va uint64, access int) (uint64, bool) {
-	if va>>48 != 0 {
+	lin, r := c.pageOf(cpu, va, access)
+	if r != walkOK || (uint64(c.base)|lin)&(pageSize-1) != 0 {
+		// Not on a page boundary (a phys_base that is not): the TLB
+		// inserts an access's offset into its page's address (BFXIL), and
+		// block records name pages by number. kwemu runs what is there.
 		return 0, false
+	}
+	return lin, true
+}
+
+// walkResult is what a page walk (pageOf) found.
+type walkResult uint8
+
+const (
+	walkOK    walkResult = iota // a page in memory
+	walkFault                   // kwemu would raise KW_EV_FAULT
+	walkKwemu                   // the tables or the page outside memory: kwemu would trap
+)
+
+// pageOf translates the virtual address va for an access as kwemu's
+// page walker does, and returns the linear address of its page, on a
+// page boundary or not.
+func (c *CPU) pageOf(cpu, va uint64, access int) (uint64, walkResult) {
+	if va>>48 != 0 {
+		return 0, walkFault
 	}
 	physBase := c.le64(cpu + cpuPhysBase)
 	table := c.le64(cpu + cpuPGD)
@@ -731,21 +755,21 @@ func (c *CPU) walk(cpu, va uint64, access int) (uint64, bool) {
 		idx := va >> (12 + 9*uint(level)) & 511
 		a := physBase + table + idx*8
 		if a < physBase || uint64(len(c.mem)) < 8 || a > uint64(len(c.mem))-8 {
-			return 0, false
+			return 0, walkKwemu
 		}
 		e := c.le64(a)
 		if e&pteV == 0 {
-			return 0, false
+			return 0, walkFault
 		}
 		if e&(pteR|pteW|pteX) != 0 {
 			if level != 0 {
-				return 0, false
+				return 0, walkFault
 			}
 			pte = e
 			break
 		}
 		if level == 0 {
-			return 0, false
+			return 0, walkFault
 		}
 		table = (e >> 10 & (1<<44 - 1)) << 12
 	}
@@ -759,19 +783,13 @@ func (c *CPU) walk(cpu, va uint64, access int) (uint64, bool) {
 		need = pteX | pteU | pteA
 	}
 	if pte&need != need || pte&(pteW|pteR) == pteW {
-		return 0, false
+		return 0, walkFault
 	}
 	lin := physBase + (pte>>10&(1<<44-1))<<12
-	if (uint64(c.base)|lin)&(pageSize-1) != 0 {
-		// Not on a page boundary (a phys_base that is not): the TLB
-		// inserts an access's offset into its page's address (BFXIL), and
-		// block records name pages by number. kwemu runs what is there.
-		return 0, false
-	}
 	if lin < physBase || uint64(len(c.mem)) < pageSize || lin > uint64(len(c.mem))-pageSize {
-		return 0, false
+		return 0, walkKwemu
 	}
-	return lin, true
+	return lin, walkOK
 }
 
 // fill handles a TLB miss of the load or store at pc: it fills the
@@ -1284,7 +1302,22 @@ func (c *CPU) dropVPage(vpn, lin uint64) {
 	}
 	for _, id := range drop {
 		c.byPC.remove(c.blocks, c.blocks[id].pc)
+		// Its record was stale, so the jump cache has no entry of it of
+		// the epoch; emptied all the same, so that the unlinked stub can
+		// never link a slot to a block that is gone.
+		c.uncache(c.blocks[id].pc)
 		c.forget(id)
+	}
+}
+
+// uncache empties the jump cache's entry of pc, if it has one of the
+// epoch.
+func (c *CPU) uncache(pc uint64) {
+	i := jumpIndex(pc)
+	for _, e := range []*[2]uint64{&c.st.jump[i], &c.st.jump[i^jumpWay]} {
+		if e[0] == c.st.jumpTag(pc) {
+			e[0] = invalidTag
+		}
 	}
 }
 

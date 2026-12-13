@@ -106,7 +106,7 @@ const (
 	jumpEntries  = 1 << jumpBits
 	linksOffset  = jumpOffset + jumpEntries*16 // the link slots
 	maxLinks     = 1 << 17
-	linkedOffset = linksOffset + maxLinks*16 // the slots linked since FlushAll
+	linkedOffset = linksOffset + maxLinks*16 // the slots linked since Go took its notes
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
 )
