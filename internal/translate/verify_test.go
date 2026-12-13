@@ -568,8 +568,8 @@ func TestVerifyFPInstructionsNeedTheGuestsFPEnvironment(t *testing.T) {
 // refused.
 func TestVerifyMeteredBlocks(t *testing.T) {
 	const pc = 0x401000
-	// nop; cbz x0, .+12; nop; nop; svc #0
-	insns := []uint32{0xd503201f, 0xb4000060, 0xd503201f, 0xd503201f, 0xd4000001}
+	// nop; cbz x0, .+12; nop; ldr x1, [x2]; svc #0
+	insns := []uint32{0xd503201f, 0xb4000060, 0xd503201f, 0xf9400041, 0xd4000001}
 	base := translateMetered(pc, insns)
 	if base.n != len(insns) {
 		t.Fatalf("translated %d of %d instructions", base.n, len(insns))
@@ -583,7 +583,7 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 		f(&a)
 		return a.w[0]
 	}
-	meter := enc(func(a *asm) { a.subImm(regBudget, regBudget, 1) })
+	meter := wMeter
 	meters := 0
 	for _, w := range base.words {
 		if w == meter {
@@ -608,6 +608,29 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 		{"a first charge of the whole block", func(tr *translation) {
 			tr.words[0] = enc(func(a *asm) { a.subImm(regBudget, regBudget, uint64(len(insns))) })
 		}},
+		{"the last meter's exit naming the second meter", func(tr *translation) {
+			at, second := lastBudgetExit(t, tr), meterAt(t, tr, 1)
+			tr.words[at-1] = enc(func(a *asm) { a.adr(t1, second-(at-1)) })
+		}},
+		{"a budget exit naming an access", func(tr *translation) {
+			at := lastBudgetExit(t, tr)
+			access := int(tr.sites[len(tr.sites)-1] >> 8)
+			for _, x := range tr.sites {
+				if tr.words[x>>8] != meter {
+					access = int(x >> 8)
+				}
+			}
+			tr.words[at-1] = enc(func(a *asm) { a.adr(t1, access-(at-1)) })
+		}},
+		{"a meter left out", func(tr *translation) {
+			m := meterAt(t, tr, 2)
+			tr.words[m] = 0xd280001f   // movz xzr, #0
+			tr.words[m+1] = 0xd280001f // movz xzr, #0
+		}},
+		{"a meter's test made a second charge", func(tr *translation) {
+			m := meterAt(t, tr, 2)
+			tr.words[m+1] = meter
+		}},
 		{"a budget exit at a word that is no meter", func(tr *translation) {
 			for k := len(tr.refs) - 1; k >= 0; k-- {
 				if r := tr.refs[k]; r.stub == stubBudget {
@@ -617,6 +640,85 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 				}
 			}
 			t.Fatal("no budget exit")
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// lastBudgetExit is the word of the last branch of tr to stubBudget.
+func lastBudgetExit(t *testing.T, tr *translation) int {
+	t.Helper()
+	for k := len(tr.refs) - 1; k >= 0; k-- {
+		if tr.refs[k].stub == stubBudget {
+			return tr.refs[k].at
+		}
+	}
+	t.Fatal("no budget exit")
+	return -1
+}
+
+// meterAt is the word of the meter of instruction k of metered tr.
+func meterAt(t *testing.T, tr *translation, k int) int {
+	t.Helper()
+	for _, x := range tr.sites {
+		if int(x&0xff) == k && tr.words[x>>8] == wMeter {
+			return int(x >> 8)
+		}
+	}
+	t.Fatalf("no meter of instruction %d", k)
+	return -1
+}
+
+// Refunds of a block's charge add up with what Run gives back at an
+// exit to less than the charge, and a budget exit is only reached from
+// the test after the charge: changed blocks that would make Run give
+// back more than was charged, or count out work, are refused.
+func TestVerifyRefundsAndBudgetExits(t *testing.T) {
+	const pc = 0x401000
+	// cbz x0, .+8; nop; ldr x1, [x2]; svc #0
+	base := translateBlock(pc, []uint32{0xb4000040, 0xd503201f, 0xf9400041, 0xd4000001})
+	if base.n != 4 {
+		t.Fatalf("translated %d instructions; want 4", base.n)
+	}
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	refund := -1
+	for i, w := range base.words {
+		if w&0xffc003ff == 0x91000000|uint32(regBudget)<<5|uint32(regBudget) {
+			refund = i
+		}
+	}
+	if refund < 0 {
+		t.Fatal("no refund")
+	}
+	budgetExit := 1 + int(sext(uint64(bits(base.words[1], 18, 5)), 14)) // the ADR before B stubBudget
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a refund of more than the instructions skipped, then a TLB miss", func(tr *translation) {
+			tr.words[refund] = enc(func(a *asm) { a.addImm(regBudget, regBudget, 3) })
+		}},
+		{"a refund, then the budget exit", func(tr *translation) {
+			tr.words[refund+1] = enc(func(a *asm) { a.b(budgetExit - (refund + 1)) })
+		}},
+		{"a branch to the budget exit from the body", func(tr *translation) {
+			tr.words[2] = enc(func(a *asm) { a.cbz(true, 0, budgetExit-2) }) // cbz x0
 		}},
 	} {
 		tr := base

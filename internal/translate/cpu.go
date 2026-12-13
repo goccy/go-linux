@@ -454,8 +454,8 @@ func (c *CPU) storeRegs(regs uint64) {
 	c.put64(regs+regsTPIDR, c.st.misc[miscTPIDR])
 }
 
-// cold runs the block at pc, which has no translation, on kwemu: up to
-// the end of the block as translateBlock would make it, in stretches
+// cold runs the code at pc, which has no translation, on kwemu: up to
+// its first branch or SVC (at most maxBlock instructions), in stretches
 // that end before each store (which may change translated code: the
 // store's target is known only once the instructions before it ran).
 // ok is false when that ended the run with an event (returned).
@@ -968,6 +968,11 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	return b
 }
 
+// noMetered in CPU.metered: the block's metered translation could not
+// be made (the arena full, or verify refused it); kwemu runs the
+// budget's ends there.
+const noMetered = ^uint32(0)
+
 // meteredOf returns the metered translation of block b, which lookup
 // just returned (its code page holds what b was translated from), made
 // the first time it is asked for; nil if it cannot be made, where Run
@@ -978,8 +983,12 @@ func (c *CPU) meteredOf(b *block) *block {
 		return nil
 	}
 	if m, ok := c.metered[id]; ok {
+		if m == noMetered {
+			return nil
+		}
 		return &c.blocks[m]
 	}
+	c.metered[id] = noMetered // until it is made
 	lin, off := uint64(b.page)<<12, b.pc&0xfff
 	words := make([]uint32, b.n)
 	for k := range words {
@@ -1168,7 +1177,9 @@ const dead = ^uint64(0)
 // of vpages. Its record stays if it has code (newBlock).
 func (c *CPU) forget(id uint32) {
 	if m, ok := c.metered[id]; ok {
-		c.blocks[m].gen = dead
+		if m != noMetered {
+			c.blocks[m].gen = dead
+		}
 		delete(c.metered, id)
 	}
 	b := &c.blocks[id]

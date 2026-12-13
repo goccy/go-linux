@@ -391,6 +391,7 @@ func (v *verifier) sites() error {
 	if len(s) > 255 {
 		return v.fail(-1, "%d accesses", len(s))
 	}
+	meters := 0
 	for k, x := range s {
 		if int(x&0xff) >= v.t.n {
 			return v.fail(int(x>>8), "an access of instruction %d of %d", x&0xff, v.t.n)
@@ -398,8 +399,48 @@ func (v *verifier) sites() error {
 		if k > 0 && x>>8 <= s[k-1]>>8 {
 			return v.fail(int(x>>8), "accesses out of the order of their words")
 		}
+		if w := int(x >> 8); v.t.metered && w < len(v.words) && v.words[w] == wMeter {
+			// A meter: one an instruction, in their order, each
+			// followed by its test of the budget.
+			if int(x&0xff) != meters {
+				return v.fail(w, "the meter of instruction %d where %d's is due", x&0xff, meters)
+			}
+			if w+1 >= len(v.words) || v.words[w+1]&0xfff8001f != 0xb7f80000|uint32(regBudget) {
+				return v.fail(w, "a meter without its test of the budget")
+			}
+			meters++
+		}
+	}
+	if v.t.metered && meters != v.t.n {
+		return v.fail(-1, "%d meters for %d instructions", meters, v.t.n)
 	}
 	return nil
+}
+
+// siteInstr is the instruction of site w (isSite).
+func (v *verifier) siteInstr(w int) int {
+	k, _ := slices.BinarySearchFunc(v.t.sites, w, func(s uint32, w int) int { return cmp.Compare(int(s>>8), w) })
+	return int(v.t.sites[k] & 0xff)
+}
+
+// wMeter is a metered block's charge of an instruction (translate.go,
+// meter), followed by a test of the budget.
+var wMeter = word(func(a *asm) { a.subImm(regBudget, regBudget, 1) })
+
+// isMeter reports whether word w is a meter of a metered block: a site
+// (of its instruction) that is wMeter.
+func (v *verifier) isMeter(w int) bool {
+	return v.t.metered && w >= 0 && w < len(v.words) && v.words[w] == wMeter && v.isSite(w)
+}
+
+// onlyFrom reports whether word w is reached from word from only.
+func (v *verifier) onlyFrom(w, from int) bool {
+	for j, ts := range v.succ {
+		if j != from && slices.Contains(ts, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // isSite reports whether word w is an access sites lists (in the
@@ -517,11 +558,31 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			return nil, nil
 		case stubBudget, stubLoopIRQ, stubStep:
 			// They exit with x17, the block's host address; a metered
-			// block's budget exits with its meter's (a site of its
-			// instruction).
+			// block's budget exits with its meter's.
 			x := r.get(uint32(t1))
-			if x.k != kCode || x.ver != 0 && !(stub == stubBudget && v.t.metered && v.isSite(int(x.ver))) {
+			meter := stub == stubBudget && v.t.metered && v.isMeter(int(x.ver))
+			if x.k != kCode || x.ver != 0 && !meter {
 				return nil, v.fail(i, "a block's exit without the block's address")
+			}
+			if stub == stubLoopIRQ {
+				return nil, nil // Run gives nothing back
+			}
+			// Run gives back the whole charge (a metered block's: its
+			// meter's 1): no path may have given back some already, and
+			// a budget exit is only the test's after the charge (the
+			// prologue's, or its meter's), so that the block did no
+			// work Run would count out.
+			if r.refunded != 0 {
+				return nil, v.fail(i, "an exit Run gives the charge back at, after a refund")
+			}
+			if stub == stubBudget {
+				test := 1
+				if meter {
+					test = int(x.ver) + 1
+				}
+				if tw := v.words[test]; tw&0xfff8001f != 0xb7f80000|uint32(regBudget) || test+int(sext(uint64(bits(tw, 18, 5)), 14)) != i-1 || !v.onlyFrom(i-1, test) {
+					return nil, v.fail(i, "a budget exit that is not its charge's test's")
+				}
 			}
 			return nil, nil
 		case stubFPLoad:
@@ -550,6 +611,12 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			}
 			if i < 2 || v.words[i-2]&0xff00001f != 0xb4000000|uint32(t3) || i-2+int(sext(uint64(bits(v.words[i-2], 23, 5)), 19)) != int(x.ver) {
 				return nil, v.fail(i, "a TLB miss's exit naming another access than its check's")
+			}
+			// Run gives back the charge from instruction k on (a metered
+			// block's: k's 1): with refunds of skipped instructions,
+			// which come before k, less than the charge in all.
+			if k := v.siteInstr(int(x.ver)); r.refunded != 0 && r.refunded >= k {
+				return nil, v.fail(i, "a TLB miss's exit after refunds of as much as its instruction's place")
 			}
 			return nil, nil
 		default:
@@ -609,7 +676,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	}
 	// The charge of an instruction of a metered block (translate.go,
 	// meter): more of the budget used, never less.
-	if v.t.metered && w == 0xd1000400|uint32(regBudget)<<5|uint32(regBudget) {
+	if v.isMeter(i) {
 		return all(r), nil
 	}
 	// A refund of the charge of instructions a branch skips
