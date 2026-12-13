@@ -19,7 +19,10 @@ const arenaSize = 64 << 20
 
 // arena is the memory of translated code: the stubs, then blocks, one
 // after the other until it is full; then it starts over after the
-// stubs. Pages are writable only while the translator writes them.
+// stubs. Code is never writable and executable at once: it is writable
+// only while the translator writes it (reserveCode, writable,
+// executable): on Linux the pages written, for the whole process; on
+// macOS the arena, for the translator's thread alone.
 type arena struct {
 	mem   []byte
 	base  uintptr
@@ -35,7 +38,7 @@ type arena struct {
 }
 
 func newArena() (*arena, error) {
-	mem, err := syscall.Mmap(-1, 0, arenaSize, syscall.PROT_NONE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	mem, err := reserveCode()
 	if err != nil {
 		return nil, fmt.Errorf("translate: reserving code memory: %w", err)
 	}
@@ -84,22 +87,24 @@ func (a *arena) place(t translation) (uintptr, bool, error) {
 func (a *arena) reset() { a.used = a.start }
 
 // write puts words at byte offset off, through a writable window over
-// the pages they cover.
-func (a *arena) write(off int, words []uint32) error {
+// the pages they cover, closed again whatever happens meanwhile.
+func (a *arena) write(off int, words []uint32) (err error) {
 	page := syscall.Getpagesize()
 	lo := off &^ (page - 1)
 	hi := (off + 4*len(words) + page - 1) &^ (page - 1)
 	win := a.mem[lo:hi]
-	if err := syscall.Mprotect(win, syscall.PROT_READ|syscall.PROT_WRITE); err != nil {
-		return fmt.Errorf("translate: making code memory writable: %w", err)
+	if err := writable(win); err != nil {
+		return err
 	}
+	defer func() {
+		if e := executable(win); err == nil {
+			err = e
+		}
+	}()
 	for i, w := range words {
 		binary.LittleEndian.PutUint32(a.mem[off+4*i:], w)
 	}
 	syncCode(a.base+uintptr(off), a.base+uintptr(off+4*len(words)))
-	if err := syscall.Mprotect(win, syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
-		return fmt.Errorf("translate: making code executable: %w", err)
-	}
 	a.fresh = true
 	return nil
 }
