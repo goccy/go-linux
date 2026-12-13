@@ -734,6 +734,19 @@ func TestVerifyRefundsAndBudgetExits(t *testing.T) {
 			tr.words[2] = enc(func(a *asm) { a.adr(t1, -2) })           // x17: the block's start
 			tr.words[3] = enc(func(a *asm) { a.b(budgetExit + 1 - 3) }) // to the B stubBudget
 		}},
+		{"the budget's test going to the next word, its exit", func(tr *translation) {
+			// sub x26, #n; tbnz x26, #63, .+4; adr x17, <start>; b stubBudget
+			exit := budgetExit
+			copy(tr.words[2:], tr.words[exit:exit+2])
+			tr.words[1] = enc(func(a *asm) { a.tbnz(regBudget, 63, 1) })
+			tr.refs = append([]stubRef(nil), tr.refs...)
+			for k := range tr.refs {
+				if tr.refs[k].at == exit+1 {
+					tr.refs[k].at = 3
+				}
+			}
+			tr.words[2] = enc(func(a *asm) { a.adr(t1, -2) })
+		}},
 		{"the end's exit made a loop's", func(tr *translation) {
 			for k, r := range tr.refs {
 				if r.stub == stubExit {

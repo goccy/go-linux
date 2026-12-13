@@ -322,7 +322,7 @@ func (v *verifier) prologue() error {
 	// The test's branch goes to the budget's exit: ADR x17 of the block's
 	// start, then B stubBudget.
 	t := 1 + int(sext(uint64(bits(w[1], 18, 5)), 14))
-	if a, ok := v.adrTarget(t, t1); t < 2 || t+1 >= len(w) || !ok || a != 0 || int(v.stub[t+1]) != stubBudget {
+	if a, ok := v.adrTarget(t, t1); t <= 2 || t+1 >= len(w) || !ok || a != 0 || int(v.stub[t+1]) != stubBudget {
 		return v.fail(1, "the test of the budget does not branch to the budget's exit")
 	}
 	return nil
@@ -700,9 +700,10 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		if g == uint32(regBudget) && r.get(uint32(g)).k == kBudget {
 			// The test after a charge (word 0's, or a meter's), to its
 			// exit: on a negative budget, an ADR of x17 to the charge
-			// and B stubBudget.
+			// and B stubBudget, out of line (never its fall-through, so
+			// that a budget that is not negative goes on).
 			t := i + int(sext(uint64(bits(w, 18, 5)), 14))
-			if a, ok := v.adrTarget(t, t1); w&0xfff80000 != 0xb7f80000 || i != 1 && !v.isMeter(i-1) || !ok || a != i-1 || t+1 >= len(v.words) || int(v.stub[t+1]) != stubBudget {
+			if a, ok := v.adrTarget(t, t1); w&0xfff80000 != 0xb7f80000 || i != 1 && !v.isMeter(i-1) || t <= i+1 || !ok || a != i-1 || t+1 >= len(v.words) || int(v.stub[t+1]) != stubBudget {
 				return nil, v.fail(i, "a test of the budget other than a charge's, to its exit")
 			}
 			return all(r), nil
