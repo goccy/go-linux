@@ -934,8 +934,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	}
 
 	// An exit through a link slot (translate.go, linkRef).
-	switch {
-	case w == wSlotBranch:
+	if w == wSlotBranch {
 		// The unlinked stub takes x17 as the slot's linkIndex.
 		x, n := r.get(uint32(t0)), r.get(uint32(t1))
 		if x.k != kLinkTarget || !n.known || n.cval != x.cval {

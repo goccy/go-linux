@@ -21,8 +21,9 @@ const arenaSize = 64 << 20
 // after the other until it is full; then it starts over after the
 // stubs. Code is never writable and executable at once: it is writable
 // only while the translator writes it (reserveCode, writable,
-// executable): on Linux the pages written, for the whole process; on
-// macOS the arena, for the translator's thread alone.
+// executable): the pages written, for the whole process (mprotect); on
+// macOS where threads switch MAP_JIT memory, the arena, for the
+// translator's thread alone.
 type arena struct {
 	mem   []byte
 	base  uintptr
@@ -106,6 +107,30 @@ func (a *arena) write(off int, words []uint32) (err error) {
 	}
 	syncCode(a.base+uintptr(off), a.base+uintptr(off+4*len(words)))
 	a.fresh = true
+	return nil
+}
+
+// reserveProtected reserves the arena's address space, inaccessible
+// until the translator writes it.
+func reserveProtected() ([]byte, error) {
+	return syscall.Mmap(-1, 0, arenaSize, syscall.PROT_NONE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+}
+
+// protectWritable makes the arena's pages win writable, and not
+// executable, for the translator to write them.
+func protectWritable(win []byte) error {
+	if err := syscall.Mprotect(win, syscall.PROT_READ|syscall.PROT_WRITE); err != nil {
+		return fmt.Errorf("translate: making code memory writable: %w", err)
+	}
+	return nil
+}
+
+// protectExecutable makes the arena's pages win executable again, and
+// not writable.
+func protectExecutable(win []byte) error {
+	if err := syscall.Mprotect(win, syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
+		return fmt.Errorf("translate: making code executable: %w", err)
+	}
 	return nil
 }
 

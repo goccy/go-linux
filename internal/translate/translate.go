@@ -218,29 +218,28 @@ func (b *builder) exit(reason uint32, pc uint64) {
 // (after a check of the interrupt word for a pc below the block's or of
 // another page).
 func (b *builder) jumpTo(pc uint64) {
-	switch {
-	case pc == b.pc:
+	if pc == b.pc {
 		b.loopBack()
-	default:
-		if pc < b.pc || pc>>12 != b.pc>>12 {
-			// A cycle of linked blocks has a branch back or to another
-			// page: there it sees the interrupt word, as dispatch would.
-			b.a.ldrImm(3, t0, regS, 8*miscIRQ)
-			b.a.ldrImm(2, t0, t0, 0)
-			b.a.cbnz(false, t0, 0)
-			b.later(func(b *builder) {
-				b.a.movConst(t1, pc)
-				b.toStub(stubDispatch)
-			})
-		}
-		// The slot, until linkSlots numbers it: the block's own k-th.
-		x := linkIndex(uint32(len(b.links)))
-		b.links = append(b.links, linkRef{at: b.a.pos(), pc: pc})
-		b.a.movz(t1, x&0xffff, 0)
-		b.a.movk(t1, x>>16, 1)
-		b.a.emit(wLinkLoad)
-		b.a.br(t0)
+		return
 	}
+	if pc < b.pc || pc>>12 != b.pc>>12 {
+		// A cycle of linked blocks has a branch back or to another page:
+		// there it sees the interrupt word, as dispatch would.
+		b.a.ldrImm(3, t0, regS, 8*miscIRQ)
+		b.a.ldrImm(2, t0, t0, 0)
+		b.a.cbnz(false, t0, 0)
+		b.later(func(b *builder) {
+			b.a.movConst(t1, pc)
+			b.toStub(stubDispatch)
+		})
+	}
+	// The slot, until linkSlots numbers it: the block's own k-th.
+	x := linkIndex(uint32(len(b.links)))
+	b.links = append(b.links, linkRef{at: b.a.pos(), pc: pc})
+	b.a.movz(t1, x&0xffff, 0)
+	b.a.movk(t1, x>>16, 1)
+	b.a.emit(wLinkLoad)
+	b.a.br(t0)
 }
 
 // sideExit makes the conditional branch just emitted leave the block for
