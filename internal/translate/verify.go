@@ -29,6 +29,12 @@ import (
 //     block's start (a subtraction of at least 1 from x26 followed by a
 //     test that exits when it went negative), or refunds of that charge
 //     (additions to x26) that come to as much as the charge on a path;
+//   - an exit to Go Run would count wrongly at: a budget exit other than
+//     right after the test of its charge (the start's, or a metered
+//     block's meter's: one an instruction, each tested), or after a
+//     refund; a loop's exit other than right after the test of the
+//     interrupt word; a TLB miss's or a step's exit after refunds of as
+//     much as its instruction's place;
 //   - an access of host memory other than to the guest registers and
 //     TPIDR_EL0 in the state, the interrupt word through its pointer in
 //     the state, a TLB set at an index of tlbBits bits, and the guest's
@@ -433,6 +439,28 @@ func (v *verifier) isMeter(w int) bool {
 	return v.t.metered && w >= 0 && w < len(v.words) && v.words[w] == wMeter && v.isSite(w)
 }
 
+// exitFrom checks an exit's branch at word i: reached from word i-1
+// only, an ADR of x17 to word target, itself reached from one word only,
+// which it returns.
+func (v *verifier) exitFrom(i, target int) (int, bool) {
+	if i < 1 || !v.onlyFrom(i, i-1) {
+		return -1, false
+	}
+	if t, ok := v.adrTarget(i-1, t1); !ok || t != target {
+		return -1, false
+	}
+	from := -1
+	for j, ts := range v.succ {
+		if slices.Contains(ts, i-1) {
+			if from >= 0 {
+				return -1, false
+			}
+			from = j
+		}
+	}
+	return from, from >= 0
+}
+
 // onlyFrom reports whether word w is reached from word from only.
 func (v *verifier) onlyFrom(w, from int) bool {
 	for j, ts := range v.succ {
@@ -556,33 +584,43 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 				return nil, v.fail(i, "an exit with a reason other than exitSyscall")
 			}
 			return nil, nil
-		case stubBudget, stubLoopIRQ, stubStep:
-			// They exit with x17, the block's host address; a metered
-			// block's budget exits with its meter's.
+		case stubBudget, stubLoopIRQ:
+			// They exit with x17, the block's host address (a metered
+			// block's budget exits with its meter's), right after the
+			// test they are the exit of: a budget exit after the test of
+			// its charge (the prologue's, or its meter's), a loop's after
+			// the test of the interrupt word. Run gives back the charge
+			// at a budget exit (a metered block's: its meter's 1), so no
+			// path there may have given back some already.
 			x := r.get(uint32(t1))
 			meter := stub == stubBudget && v.t.metered && v.isMeter(int(x.ver))
 			if x.k != kCode || x.ver != 0 && !meter {
 				return nil, v.fail(i, "a block's exit without the block's address")
 			}
-			if stub == stubLoopIRQ {
-				return nil, nil // Run gives nothing back
-			}
-			// Run gives back the whole charge (a metered block's: its
-			// meter's 1): no path may have given back some already, and
-			// a budget exit is only the test's after the charge (the
-			// prologue's, or its meter's), so that the block did no
-			// work Run would count out.
-			if r.refunded != 0 {
+			from, ok := v.exitFrom(i, int(x.ver))
+			switch {
+			case !ok:
+				return nil, v.fail(i, "an exit not right after its address and its test")
+			case stub == stubLoopIRQ && v.words[from]&0xff00001f != 0x35000000|uint32(t0):
+				return nil, v.fail(i, "a loop's exit not after the test of the interrupt word")
+			case stub == stubBudget && from != int(x.ver)+1:
+				return nil, v.fail(i, "a budget exit that is not its charge's test's")
+			case stub == stubBudget && r.refunded != 0:
 				return nil, v.fail(i, "an exit Run gives the charge back at, after a refund")
 			}
-			if stub == stubBudget {
-				test := 1
-				if meter {
-					test = int(x.ver) + 1
-				}
-				if tw := v.words[test]; tw&0xfff8001f != 0xb7f80000|uint32(regBudget) || test+int(sext(uint64(bits(tw, 18, 5)), 14)) != i-1 || !v.onlyFrom(i-1, test) {
-					return nil, v.fail(i, "a budget exit that is not its charge's test's")
-				}
+			return nil, nil
+		case stubStep:
+			// It exits for Go to run instruction k, with x17 the address
+			// of its own ADR right before, a site of k: Run gives back the
+			// charge from k on, as at a TLB miss (the site names the
+			// instruction, as an access's does), and Go then runs k, so
+			// that the exit always makes progress.
+			x := r.get(uint32(t1))
+			if t, ok := v.adrTarget(i-1, t1); x.k != kCode || int(x.ver) != i-1 || !ok || t != i-1 || !v.isSite(i-1) || !v.onlyFrom(i, i-1) {
+				return nil, v.fail(i, "a step's exit without its site's address right before it")
+			}
+			if k := v.siteInstr(i - 1); r.refunded != 0 && r.refunded >= k {
+				return nil, v.fail(i, "a step's exit after refunds of as much as its instruction's place")
 			}
 			return nil, nil
 		case stubFPLoad:
@@ -660,6 +698,13 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	case w&0x7e000000 == 0x36000000: // TBZ / TBNZ
 		g := w & 31
 		if g == uint32(regBudget) && r.get(uint32(g)).k == kBudget {
+			// The test after a charge (word 0's, or a meter's), to its
+			// exit: on a negative budget, an ADR of x17 to the charge
+			// and B stubBudget.
+			t := i + int(sext(uint64(bits(w, 18, 5)), 14))
+			if a, ok := v.adrTarget(t, t1); w&0xfff80000 != 0xb7f80000 || i != 1 && !v.isMeter(i-1) || !ok || a != i-1 || t+1 >= len(v.words) || int(v.stub[t+1]) != stubBudget {
+				return nil, v.fail(i, "a test of the budget other than a charge's, to its exit")
+			}
 			return all(r), nil
 		}
 		if isGuest(g) && !forbidden(g) && (writable(g) || g == 31) {

@@ -331,13 +331,13 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 			n := int(hb.n)
 			k := 0
 			switch reason {
-			case exitBudget, exitStep: // before the block's first instruction
-				if reason == exitBudget && hb.metered {
+			case exitBudget: // before the block's first instruction
+				if hb.metered {
 					k = c.siteAt(hb, uintptr(pc)-c.code(hb)) // the meter of instruction k
 				}
 			case exitLoopIRQ:
 				k = n
-			case exitMiss:
+			case exitMiss, exitStep:
 				k = c.siteAt(hb, uintptr(pc)-c.code(hb))
 			}
 			if hb.metered {

@@ -627,6 +627,16 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 			tr.words[m] = 0xd280001f   // movz xzr, #0
 			tr.words[m+1] = 0xd280001f // movz xzr, #0
 		}},
+		{"x17 set after the first meter, then its exit's branch", func(tr *translation) {
+			exit := 1 + int(sext(uint64(bits(tr.words[1], 18, 5)), 14))   // the ADR of meter 0's exit
+			w := meterAt(t, tr, 3) + 2                                    // the ldr's code
+			tr.words[w] = enc(func(a *asm) { a.adr(t1, -w) })             // x17: meter 0
+			tr.words[w+1] = enc(func(a *asm) { a.b(exit + 1 - (w + 1)) }) // to its B stubBudget
+		}},
+		{"a meter's test going on to the next meter", func(tr *translation) {
+			m, next := meterAt(t, tr, 2), meterAt(t, tr, 3)
+			tr.words[m+1] = enc(func(a *asm) { a.tbnz(regBudget, 63, next-(m+1)) })
+		}},
 		{"a meter's test made a second charge", func(tr *translation) {
 			m := meterAt(t, tr, 2)
 			tr.words[m+1] = meter
@@ -719,6 +729,21 @@ func TestVerifyRefundsAndBudgetExits(t *testing.T) {
 		}},
 		{"a branch to the budget exit from the body", func(tr *translation) {
 			tr.words[2] = enc(func(a *asm) { a.cbz(true, 0, budgetExit-2) }) // cbz x0
+		}},
+		{"x17 set elsewhere, then the budget exit's branch", func(tr *translation) {
+			tr.words[2] = enc(func(a *asm) { a.adr(t1, -2) })           // x17: the block's start
+			tr.words[3] = enc(func(a *asm) { a.b(budgetExit + 1 - 3) }) // to the B stubBudget
+		}},
+		{"the end's exit made a loop's", func(tr *translation) {
+			for k, r := range tr.refs {
+				if r.stub == stubExit {
+					tr.refs = append([]stubRef(nil), tr.refs...)
+					tr.refs[k].stub = stubLoopIRQ
+					tr.words[r.at-1] = enc(func(a *asm) { a.adr(t1, -(r.at - 1)) })
+					return
+				}
+			}
+			t.Fatal("no exit")
 		}},
 	} {
 		tr := base
