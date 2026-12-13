@@ -83,6 +83,10 @@ const (
 	kLinks                  // the link slots' address (miscLinks)
 	kSlot                   // the address of link slot cval of kLinks
 	kLinkTarget             // what a link slot holds: a block's address, or the unlinked stub's
+	kPCTag                  // a page cache's page address (cval: the cache)
+	kPCPage                 // a page cache's host page (cval: the cache), not yet checked
+	kPCCompare              // kPCTag ^ (t0 | flags) (ver, cval, woff: flags)
+	kPCMasked               // kPCCompare masked to the page, flags and alignment (ver, cval, woff, last): 0 on a match
 	kFPState                // miscFPState: whether the guest's FPCR and FPSR are the host's
 )
 
@@ -522,6 +526,15 @@ func (v *verifier) targets(i int, buf []int) ([]int, error) {
 				return nil, v.fail(i, "a call of stubFPLoad without its return address right before it")
 			}
 			return append(buf, t), in(t)
+		case stubPageCache, stubPageCache + 1, stubPageCache + 2, stubPageCache + 3, stubPageCache + 4, stubPageCache + 5,
+			stubPageCache + 6, stubPageCache + 7, stubPageCache + 8, stubPageCache + 9, stubPageCache + 10, stubPageCache + 11:
+			// Returns to where x17 points (the ADR right before it), or
+			// exits as a TLB miss there.
+			t, ok := v.adrTarget(i-1, t1)
+			if !ok {
+				return nil, v.fail(i, "a call of stubPageCache without its return address right before it")
+			}
+			return append(buf, t), in(t)
 		default:
 			return nil, nil
 		}
@@ -640,6 +653,32 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			}
 			r.fp = fpGuests
 			return all(r), nil
+		case stubPageCache, stubPageCache + 1, stubPageCache + 2, stubPageCache + 3, stubPageCache + 4, stubPageCache + 5,
+			stubPageCache + 6, stubPageCache + 7, stubPageCache + 8, stubPageCache + 9, stubPageCache + 10, stubPageCache + 11:
+			// It checks the TLB for an access of its bytes at t0 (a store
+			// for the odd ones), fills page cache t3 and returns to x17
+			// (the ADR right before, an access's site) with x17 t0's page,
+			// checked; or exits as a TLB miss at that site, where Run gives
+			// back the charge from its instruction on.
+			x, a, c := r.get(uint32(t1)), r.get(uint32(t0)), r.get(uint32(t3))
+			if x.k != kCode || len(ts) != 1 || int(x.ver) != ts[0] || !v.isSite(ts[0]) {
+				return nil, v.fail(i, "a call of stubPageCache without its access's site to return to")
+			}
+			if a.k != kGuest || a.ver < 0 || c.k != kGuest || !c.known || c.cval >= uint64(len(pageCacheSlots)) {
+				return nil, v.fail(i, "a call of stubPageCache without an access's address and a page cache")
+			}
+			if k := v.siteInstr(ts[0]); r.refunded != 0 && r.refunded >= k {
+				return nil, v.fail(i, "a call of stubPageCache after refunds of as much as its instruction's place")
+			}
+			write := (stub-stubPageCache)&1 == 1
+			woff := int16(tlbOffset)
+			if write {
+				woff += 16
+			}
+			r.set(uint32(t1), value{k: kChecked, ver: a.ver, last: int32(1)<<((stub-stubPageCache)/2) - 1, woff: woff})
+			r.set(uint32(t2), unknown)
+			r.set(uint32(t3), unknown)
+			return all(r), nil
 		case stubMiss:
 			// It exits with x17, the host address of the access whose
 			// second way's check (the CBZ before the ADR) missed.
@@ -676,6 +715,19 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			loaded, own := r, r
 			loaded.fp, own.fp = fpGuests, fpHostsOwn
 			v.edges = append(v.edges[:0], edge{ts[0], loaded}, edge{ts[1], own})
+			return v.edges, nil
+		case g == uint32(t3) && w>>31 == 1 && x.k == kPCMasked && w&0x01000000 != 0: // a page cache's check: CBNZ
+			// Falling through, t0's page is the cache's: t1, its host
+			// page, is checked as a TLB entry's would be.
+			match := r
+			if p := r.get(uint32(t1)); p.k == kPCPage && p.cval == x.cval {
+				woff := int16(tlbOffset)
+				if x.woff&pageCacheWritable != 0 {
+					woff += 16
+				}
+				match.set(uint32(t1), value{k: kChecked, ver: x.ver, last: x.last, woff: woff})
+			}
+			v.edges = append(v.edges[:0], edge{ts[0], match}, edge{ts[1], r})
 			return v.edges, nil
 		case g == uint32(t3) && w>>31 == 1 && x.k == kCompare && w&0x01000000 != 0: // a TLB tag check: CBNZ
 			// Falling through, the tag matched: t1's page is checked.
@@ -785,6 +837,11 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 
 	// The steps of a TLB check.
 	if e, ok, err := v.tlbStep(i, r, all); ok || err != nil {
+		return e, err
+	}
+
+	// The steps of a page cache's check.
+	if e, ok, err := v.pageCacheStep(i, r, all); ok || err != nil {
 		return e, err
 	}
 
@@ -1036,6 +1093,79 @@ func (v *verifier) tlbStep(i int, r regs, all func(regs) []edge) ([]edge, bool, 
 		return all(r), true, nil
 	}
 	return nil, false, nil
+}
+
+// Marks on guest values the page caches' steps make (value.woff).
+const (
+	markKey = 0x1000 // t0 | flags (pageCache): the key to compare
+)
+
+// The words of a page cache's steps (translate.go, pageCache), and the
+// flags and bytes of its mask.
+var (
+	wPCCompare = word(func(a *asm) { a.eorLSR(t3, t3, t2, 0) })
+	wPCKey     = map[uint32]uint64{}
+	wPCMask    = map[uint32][2]uint64{} // flags, bytes
+)
+
+func init() {
+	for _, f := range []uint64{pageCacheValid, pageCacheValid | pageCacheWritable} {
+		wPCKey[word(func(a *asm) { a.orrImm(t2, t0, f) })] = f
+		for n := uint64(1); n <= 32; n *= 2 {
+			wPCMask[word(func(a *asm) { a.andImm(t3, t3, ^uint64(0xfff)|f|(n-1)) })] = [2]uint64{f, n}
+		}
+	}
+}
+
+// pageCacheStep checks the steps of a page cache's check (translate.go,
+// pageCache); ok is false for an instruction that is none of them. A
+// cache's host page counts as checked for t0 once its page address,
+// with pageCacheValid (and pageCacheWritable for a store), matched t0's
+// page and t0 was aligned to the access's bytes. Only stubPageCache
+// fills a cache, with a TLB entry's page and its page address (and Go
+// empties them as it empties TLB entries): it holds what a TLB entry
+// held. Where the processor
+// speculates past a mispredicted check, the page is one a cache held: a
+// page of the guest's memory, or 0.
+func (v *verifier) pageCacheStep(i int, r regs, all func(regs) []edge) ([]edge, bool, error) {
+	w := v.words[i]
+	slot := func() (int, bool) { // an LDP of t3, t1 at [x25, #off]: the cache
+		if w&0xffc07fff != 0xa9400000|uint32(t1)<<10|uint32(regS)<<5|uint32(t3) {
+			return 0, false
+		}
+		off := int(sext(uint64(bits(w, 21, 15)), 7)) * 8
+		s := (off - pageCacheOffset) / 16
+		if off < pageCacheOffset || (off-pageCacheOffset)%16 != 0 || s >= len(pageCacheSlots) {
+			return 0, false
+		}
+		return s, true
+	}
+	x0, x3 := r.get(uint32(t0)), r.get(uint32(t3))
+	if s, ok := slot(); ok {
+		r.set(uint32(t3), value{k: kPCTag, ver: -1, last: -1, cval: uint64(s)})
+		r.set(uint32(t1), value{k: kPCPage, ver: -1, last: -1, cval: uint64(s)})
+		return all(r), true, nil
+	}
+	switch {
+	case wPCKey[w] != 0 && x0.k == kGuest && x0.ver >= 0:
+		r.set(uint32(t2), value{k: kGuest, ver: x0.ver, last: -1, woff: int16(markKey | wPCKey[w])})
+	case w == wPCCompare && x3.k == kPCTag:
+		k := r.get(uint32(t2))
+		if k.k != kGuest || k.woff&markKey == 0 || k.ver < 0 {
+			return nil, true, v.fail(i, "a page cache compared with no access's address")
+		}
+		r.set(uint32(t3), value{k: kPCCompare, ver: k.ver, last: -1, cval: x3.cval, woff: k.woff &^ markKey})
+	case wPCMask[w] != [2]uint64{} && x3.k == kPCCompare:
+		m := wPCMask[w]
+		if uint64(x3.woff) != m[0] {
+			return nil, true, v.fail(i, "a page cache's check of other flags than its key's")
+		}
+		x3.k, x3.last = kPCMasked, int32(m[1]-1)
+		r.set(uint32(t3), x3)
+	default:
+		return nil, false, nil
+	}
+	return all(r), true, nil
 }
 
 // guestAccess checks a load or store of the guest's memory; ok is false

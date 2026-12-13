@@ -133,8 +133,9 @@ func randomWord(rng *rand.Rand) uint32 {
 // TestVerifyRefuses: verify refuses blocks that break each of its
 // promises. Each case makes one change to a block the translator made.
 func TestVerifyRefuses(t *testing.T) {
-	// ldr x24, [x25, #8]; str x3, [sp, #16]; add x16, x17, x0; cbz x24, .+8
-	guestWords := []uint32{0xf9400738, 0xf9000be3, 0x8b000230, 0xb4000058}
+	// ldr x24, [x2, #8]; str x3, [x4, #16]; add x16, x17, x0; cbz x24, .+8
+	// (through base registers with no page cache: the TLB's checks)
+	guestWords := []uint32{0xf9400458, 0xf9000883, 0x8b000230, 0xb4000058}
 	const pc = 0x401000
 	base := translateBlock(pc, guestWords)
 	if base.n != len(guestWords) {
@@ -757,6 +758,78 @@ func TestVerifyRefundsAndBudgetExits(t *testing.T) {
 				}
 			}
 			t.Fatal("no exit")
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A load through a register with a page cache verifies, and a check
+// changed to let the cache's page through unchecked, too narrowly, with
+// other flags, or a call of stubPageCache with a wrong cache or return,
+// is refused.
+func TestVerifyPageCaches(t *testing.T) {
+	const pc = 0x401000
+	base := translateBlock(pc, []uint32{0xf9400261, 0xd4000001}) // ldr x1, [x19]; svc #0
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	find := func(tr translation, match func(uint32) bool) int {
+		for i, w := range tr.words {
+			if match(w) {
+				return i
+			}
+		}
+		t.Fatal("no such word")
+		return -1
+	}
+	isMask := func(w uint32) bool { return wPCMask[w] != [2]uint64{} }
+	isKey := func(w uint32) bool { return wPCKey[w] != 0 }
+	call := func(tr translation) int {
+		for _, r := range tr.refs {
+			if r.stub >= stubPageCache {
+				return r.at
+			}
+		}
+		t.Fatal("no call of stubPageCache")
+		return -1
+	}
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a branch on another register than the check", func(tr *translation) {
+			i := find(*tr, isMask) + 1
+			tr.words[i] = tr.words[i]&^31 | 1 // cbnz x1
+		}},
+		{"a mask of the page only, for 8 bytes", func(tr *translation) {
+			i := find(*tr, isMask)
+			tr.words[i] = enc(func(a *asm) { a.andImm(t3, t3, ^uint64(0xfff)|pageCacheValid) })
+		}},
+		{"a store's key with a load's mask", func(tr *translation) {
+			i := find(*tr, isKey)
+			tr.words[i] = enc(func(a *asm) { a.orrImm(t2, t0, pageCacheValid|pageCacheWritable) })
+		}},
+		{"a page cache past the last", func(tr *translation) {
+			at := call(*tr)
+			tr.words[at-2] = enc(func(a *asm) { a.movz(t3, uint32(len(pageCacheSlots)), 0) })
+		}},
+		{"stubPageCache returning to no access", func(tr *translation) {
+			at := call(*tr)
+			tr.words[at-1] = enc(func(a *asm) { a.adr(t1, -(at - 1)) }) // the block's start
 		}},
 	} {
 		tr := base

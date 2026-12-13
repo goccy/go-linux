@@ -1,6 +1,9 @@
 package translate
 
-import "fmt"
+import (
+	"fmt"
+	mathbits "math/bits"
+)
 
 // Host arm64 instruction encodings the translator emits. Registers are
 // numbers 0-31; 31 is SP or XZR as the instruction defines.
@@ -275,4 +278,51 @@ func (a *asm) patch(i, target int) {
 		panic(fmt.Sprintf("translate: patching %#08x", w))
 	}
 	a.w[i] = w
+}
+
+// logicalImm encodes v as a logical immediate (N, immr, imms in bits 22,
+// 21-16 and 15-10); false if v is none: a rotated run of ones, repeated
+// in elements of 2 to 64 bits.
+func logicalImm(v uint64) (uint32, bool) {
+	if v == 0 || v == ^uint64(0) {
+		return 0, false
+	}
+	size := 64
+	for size > 2 {
+		half := size / 2
+		m := uint64(1)<<half - 1
+		if v&m != v>>half&m {
+			break
+		}
+		size = half
+	}
+	mask := ^uint64(0) >> (64 - size)
+	elem := v & mask
+	ones := mathbits.OnesCount64(elem)
+	run := uint64(1)<<ones - 1
+	for r := range size {
+		if (elem>>r|elem<<(size-r))&mask == run {
+			n := uint32(0)
+			if size == 64 {
+				n = 1
+			}
+			immr := uint32((size - r) % size)
+			imms := uint32(-size<<1|(ones-1)) & 0x3f
+			return n<<22 | immr<<16 | imms<<10, true
+		}
+	}
+	return 0, false
+}
+
+// andImm emits AND Xd, Xn, #v; orrImm ORR Xd, Xn, #v. v must be a
+// logical immediate.
+func (a *asm) andImm(d, n reg, v uint64) { a.logical(0x92000000, d, n, v) }
+func (a *asm) orrImm(d, n reg, v uint64) { a.logical(0xb2000000, d, n, v) }
+
+func (a *asm) logical(op uint32, d, n reg, v uint64) {
+	f, ok := logicalImm(v)
+	if !ok {
+		panic(fmt.Sprintf("translate: %#x is no logical immediate", v))
+	}
+	a.emit(op | f | uint32(n)<<5 | uint32(d))
 }

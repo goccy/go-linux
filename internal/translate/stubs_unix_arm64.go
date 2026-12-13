@@ -211,5 +211,49 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	offs[stubMiss] = a.pos()
 	a.movz(t0, exitMiss, 0)
 	a.b(offs[stubExit] - a.pos())
+
+	// pageCache (stubPageCacheOf: x16 = an access's address, x17 = its
+	// site, x27 = its page cache): the TLB check of the access, as
+	// tlbCheck's, both ways; on a hit, the cache takes the page (x16's
+	// page address with pageCacheValid, and pageCacheWritable for a
+	// store) and it goes on at x17 with x17 the page; on a miss, it exits
+	// as a TLB miss there. Uses x24 and x27; leaves the flags alone.
+	for n := 0; n < 6; n++ {
+		for _, write := range []bool{false, true} {
+			total := int64(1) << n
+			offs[stubPageCacheOf(write, total)] = a.pos()
+			woff := int64(tlbOffset)
+			flags := uint64(pageCacheValid)
+			if write {
+				woff += 16
+				flags |= pageCacheWritable
+			}
+			a.strImm(3, t1, regS, 8*miscPCReturn)
+			a.strImm(3, t3, regS, 8*miscPCSlot)
+			a.addImm(t2, t0, uint64(total-1))
+			way := func(w int64) int {
+				a.tlbIndexCode()
+				a.addReg(t1, regS, t1, 6)
+				a.ldpX(t3, t1, t1, woff+w)
+				a.eorLSR(t3, t3, t2, 12)
+				at := a.pos()
+				a.cbz(true, t3, 0)
+				return at
+			}
+			first := way(0)
+			second := way(32)
+			a.ldrImm(3, t1, regS, 8*miscPCReturn)
+			a.b(offs[stubMiss] - a.pos())
+			a.patch(first, a.pos())
+			a.patch(second, a.pos())
+			a.ldrImm(3, t3, regS, 8*miscPCSlot)
+			a.addReg(t3, regS, t3, 4)
+			a.andImm(t2, t0, ^uint64(0xfff))
+			a.orrImm(t2, t2, flags)
+			a.stpX(t2, t1, t3, pageCacheOffset)
+			a.ldrImm(3, t3, regS, 8*miscPCReturn)
+			a.br(t3)
+		}
+	}
 	return a.w, entry, offs
 }

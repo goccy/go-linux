@@ -1,6 +1,9 @@
 package translate
 
-import "fmt"
+import (
+	"fmt"
+	mathbits "math/bits"
+)
 
 // Translation of one block of guest code into host code.
 //
@@ -44,7 +47,11 @@ const (
 	stubFPLoad          // x17 = return address: the guest's FPCR and FPSR into the host's
 	stubStep            // x17 = a site of an instruction for Go to run: exitStep
 	stubUnlinked        // x17 = a link slot: dispatch to its pc and link it
-	numStubs
+	// stubPageCache: the first of 12 (stubPageCacheOf), x16 = an access's
+	// address, x17 = its site, where it goes on with x17 its page, x27
+	// = its page cache: the TLB check, and the cache filled.
+	stubPageCache
+	numStubs = stubPageCache + 12
 )
 
 type stubRef struct {
@@ -577,7 +584,11 @@ func (b *builder) loadStore(i insn) {
 			b.addConst(t0, base, i.imm)
 		}
 	}
-	b.tlbCheck(!i.load, total)
+	if s := pageCacheSlot[i.rn]; s >= 0 && i.mode != modeLiteral && total&(total-1) == 0 {
+		b.pageCache(int(s), !i.load, total)
+	} else {
+		b.tlbCheck(!i.load, total)
+	}
 	// The access: t1 is the host address of t0's page.
 	if i.pair {
 		r1, r2 := b.dataRegs(i, t2, t3)
@@ -649,6 +660,42 @@ func (b *builder) tlbCheck(write bool, total int64) {
 		b.a.adr(t1, access-b.a.pos())
 		b.toStub(stubMiss)
 	})
+}
+
+// pageCache emits the check of an access of total bytes at t0 (a store
+// if write) against page cache s, and leaves t1 the host address of
+// t0's page, as tlbCheck does: when t0 is in the cache's page (valid,
+// and writable for a store) and aligned to total, so that the access
+// stays in the page, the cache's page; else the TLB's, which the cache
+// then takes (stubPageCache, which exits on a miss of the TLB).
+func (b *builder) pageCache(s int, write bool, total int64) {
+	off := int64(pageCacheOffset + 16*s)
+	flags := uint64(pageCacheValid)
+	if write {
+		flags |= pageCacheWritable
+	}
+	b.a.ldpX(t3, t1, regS, off)
+	b.a.orrImm(t2, t0, flags)
+	b.a.eorLSR(t3, t3, t2, 0)
+	b.a.andImm(t3, t3, ^uint64(0xfff)|flags|uint64(total-1))
+	b.a.cbnz(true, t3, 0)
+	hit := b.a.pos()
+	b.sites = append(b.sites, uint32(hit)<<8|uint32(b.k))
+	b.later(func(b *builder) {
+		b.a.movz(t3, uint32(s), 0)
+		b.a.adr(t1, hit-b.a.pos())
+		b.toStub(stubPageCacheOf(write, total))
+	})
+}
+
+// stubPageCacheOf is the stub that fills a page cache for an access of
+// total bytes (a power of two up to 32), a store if write.
+func stubPageCacheOf(write bool, total int64) int {
+	s := stubPageCache + 2*mathbits.TrailingZeros64(uint64(total))
+	if write {
+		s++
+	}
+	return s
 }
 
 // exclusive emits LDXR, LDAXR, STXR, STLXR and their pairs (one CPU: the

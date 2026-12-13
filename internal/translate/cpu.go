@@ -174,6 +174,7 @@ func New() (*CPU, error) {
 	}
 	c := &CPU{st: new(state), arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
 	c.st.clearTLB()
+	c.st.clearPageCaches()
 	c.st.clearJump()
 	return c, nil
 }
@@ -199,6 +200,7 @@ func (c *CPU) FlushAll() {
 		}
 	}
 	c.filled = c.filled[:0]
+	c.st.clearPageCaches()
 	c.st.newEpoch()
 	c.gen++
 	c.flushes++
@@ -216,6 +218,7 @@ func (c *CPU) FlushRange(start, end uint64) {
 		c.FlushAll()
 		return
 	}
+	c.st.clearPageCaches()
 	for vpn := first; ; vpn++ {
 		i := tlbIndex(vpn)
 		for w := range c.st.tlb[i] {
@@ -1126,6 +1129,7 @@ func (c *CPU) cache(b *block) {
 // translated code, so that stores into it take the slow path.
 func (c *CPU) protect(lin uint64) {
 	host := uint64(c.base) + lin
+	c.st.clearPageCaches() // a cache may hold the page writable
 	for i := range c.st.tlb {
 		for w := range c.st.tlb[i] {
 			e := &c.st.tlb[i][w]

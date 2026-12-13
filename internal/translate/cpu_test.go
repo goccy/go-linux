@@ -1159,3 +1159,57 @@ func TestSuperblockCharge(t *testing.T) {
 		}
 	}
 }
+
+// Loads and stores through a register with a page cache (x19) find
+// their page there once it is filled, take the TLB's for a store after
+// a load filled it (not writable) and for an address not aligned, read
+// a page mapped anew after FlushRange (not the cache's old one), and an
+// address no page holds (-1) is a fault, not a hit of an empty cache.
+func TestPageCache(t *testing.T) {
+	le := binary.LittleEndian
+	const va, data = 0x400000, 0x600000
+	m := newMachine(t)
+	code, d1, d2 := m.page(), m.page(), m.page()
+	m.put(code,
+		0xf9400261, // ldr x1, [x19]
+		0xf9000661, // str x1, [x19, #8]
+		0xf9400662, // ldr x2, [x19, #8]
+		0xf8403263, // ldur x3, [x19, #3]
+		0xd4000001, // svc #0
+		0xf9400264, // ldr x4, [x19]
+		0xd4000001, // svc #0
+	)
+	m.mapPage(va, code, pteR|pteX)
+	m.mapPage(data, d1, pteR|pteW)
+	for k := range uint64(7) {
+		m.hot(va + 4*k)
+	}
+	copy(m.mem[d1:], []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88})
+	le.PutUint64(m.mem[d2:], 0x2222)
+	reg := func(g uint64) uint64 { return le.Uint64(m.mem[testRegs+8*g:]) }
+	le.PutUint64(m.mem[testRegs+8*19:], data)
+	for round := range 2 {
+		if ev := m.run(va); ev != evSyscall {
+			t.Fatalf("round %d: event %d", round, ev)
+		}
+		x1 := uint64(0x8877665544332211)
+		if reg(1) != x1 || le.Uint64(m.mem[d1+8:]) != x1 || reg(2) != x1 || reg(3) != le.Uint64(m.mem[d1+3:]) {
+			t.Errorf("round %d: x1 %#x, [8] %#x, x2 %#x, x3 %#x", round, reg(1), le.Uint64(m.mem[d1+8:]), reg(2), reg(3))
+		}
+	}
+	if got := m.cpu.st.pcache[pageCacheSlot[19]][0]; got&^0xfff != data || got&pageCacheValid == 0 {
+		t.Errorf("x19's page cache holds %#x; want the page %#x, valid", got, uint64(data))
+	}
+	m.mapPage(data, d2, pteR|pteW)
+	m.cpu.FlushRange(data, data+pageSize)
+	if ev := m.run(va + 20); ev != evSyscall || reg(4) != 0x2222 {
+		t.Errorf("after the page was mapped anew: event %d, x4 %#x; want %d, 0x2222", ev, reg(4), evSyscall)
+	}
+	le.PutUint64(m.mem[testRegs+8*19:], ^uint64(0))
+	le.PutUint64(m.mem[testRegs+regsPC:], va+20)
+	le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+	ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 { return evFault }, func() {})
+	if ev != evFault || le.Uint64(m.mem[testRegs+regsPC:]) != va+20 {
+		t.Errorf("a load at -1: event %d at %#x; want a fault at %#x", ev, le.Uint64(m.mem[testRegs+regsPC:]), uint64(va+20))
+	}
+}
