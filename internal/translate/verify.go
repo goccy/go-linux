@@ -57,7 +57,17 @@ import (
 // The stubs (stubs_unix_arm64.go) are not code of a block: they are made once, by
 // fixed code, and tested on their own.
 func verify(pc uint64, t translation, links int) error {
+	return verifyAs(pc, t, links, t.metered)
+}
+
+// verifyAs is verify of a translation the CPU runs as metered or not:
+// Run's accounting of its exits follows the CPU's record, so the
+// translation must be what the record says.
+func verifyAs(pc uint64, t translation, links int, metered bool) error {
 	v := &verifier{pc: pc, t: t, words: t.words, links: links}
+	if t.metered != metered {
+		return v.fail(-1, "a translation that is not as metered as it runs")
+	}
 	return v.run()
 }
 
@@ -607,7 +617,9 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			// path there may have given back some already.
 			x := r.get(uint32(t1))
 			meter := stub == stubBudget && v.t.metered && v.isMeter(int(x.ver))
-			if x.k != kCode || x.ver != 0 && !meter {
+			// A metered block's budget exit names a meter (Run looks its
+			// instruction up), even word 0's.
+			if x.k != kCode || x.ver != 0 && !meter || stub == stubBudget && v.t.metered && !meter {
 				return nil, v.fail(i, "a block's exit without the block's address")
 			}
 			from, ok := v.exitFrom(i, int(x.ver))

@@ -842,3 +842,35 @@ func TestVerifyPageCaches(t *testing.T) {
 		}
 	}
 }
+
+// A metered block whose first meter is not listed (so that Run could not
+// find the instruction of a budget exit at word 0) is refused, and so is
+// a translation verified as metered or not other than it is.
+func TestVerifyMeteredMeterListAndMode(t *testing.T) {
+	const pc = 0x401000
+	insns := []uint32{0xd503201f, 0xd503201f, 0xd503201f, 0xd4000001} // nop x3; svc #0
+	base := translateMetered(pc, insns)
+	if err := verifyAs(pc, base, len(base.links), true); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	tr := base
+	tr.sites = nil
+	for _, x := range base.sites {
+		if x>>8 != 0 {
+			tr.sites = append(tr.sites, x>>8<<8|(x&0xff-1))
+		}
+	}
+	tr.n--
+	if err := verifyAs(pc, tr, len(tr.links), true); err == nil {
+		t.Error("a metered block without its first meter listed: accepted")
+	} else {
+		t.Log(err)
+	}
+	if err := verifyAs(pc, base, len(base.links), false); err == nil {
+		t.Error("a metered block verified as a block: accepted")
+	}
+	plain := translateBlock(pc, insns)
+	if err := verifyAs(pc, plain, len(plain.links), true); err == nil {
+		t.Error("a block verified as metered: accepted")
+	}
+}

@@ -921,7 +921,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	if t.n > 0 {
 		mark := len(c.links)
 		c.linkSlots(&t)
-		if err := verify(pc, t, len(c.links)/2); err != nil {
+		if err := verifyAs(pc, t, len(c.links)/2, false); err != nil {
 			// A fault of the translator: kwemu runs the instruction.
 			c.stats.Refused++
 			c.links = c.links[:mark]
@@ -1003,7 +1003,7 @@ func (c *CPU) meteredOf(b *block) *block {
 	}
 	mark := len(c.links)
 	c.linkSlots(&t)
-	if err := verify(b.pc, t, len(c.links)/2); err != nil {
+	if err := verifyAs(b.pc, t, len(c.links)/2, true); err != nil {
 		c.stats.Refused++
 		c.links = c.links[:mark]
 		return nil
