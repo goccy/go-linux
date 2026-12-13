@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/maphash"
+	mathbits "math/bits"
 	"sort"
 	"unsafe"
 )
@@ -69,6 +70,12 @@ type CPU struct {
 	// which stay until the arena is reset).
 	freeBlocks []uint32
 	nlinks     int // link slots taken (state.links)
+	// far says which slots are of links to another page than their
+	// block's (a bit a slot); farLinked are those linked now, as far as Go
+	// has taken the unlinked stub's notes (state.linked; drainLinked):
+	// unlinkPages undoes them.
+	far       [maxLinks / 64]uint64
+	farLinked []uint32
 	// metered: the metered translation of a block (meteredOf), by the
 	// block's record; it goes when the block does (forget).
 	metered map[uint32]uint32
@@ -210,6 +217,7 @@ func (c *CPU) FlushAll() {
 	}
 	c.filled = c.filled[:0]
 	c.st.clearPageCaches()
+	c.unlinkFar()
 	c.st.newEpoch()
 	c.gen++
 	c.flushes++
@@ -246,8 +254,13 @@ func (c *CPU) FlushRange(start, end uint64) {
 	// The blocks of those pages are checked again before they run, their
 	// code pages hashed again (lookup: gen 0): a page unmapped here may
 	// be freed, filled again by the kernel and mapped again without a
-	// flush.
+	// flush. The links to them from other pages are undone: a link goes
+	// only to a block of vpages (a block leaves vpages through forget,
+	// after its page's links are undone), so none goes to a page without
+	// one.
+	code := false
 	for vpn := first; ; vpn++ {
+		code = code || len(c.vpages[vpn]) != 0
 		for _, id := range c.vpages[vpn] {
 			b := &c.blocks[id]
 			b.gen = 0
@@ -261,6 +274,9 @@ func (c *CPU) FlushRange(start, end uint64) {
 		if vpn == last {
 			break
 		}
+	}
+	if code {
+		c.unlinkPages(first, last)
 	}
 	c.flushes++
 }
@@ -935,6 +951,8 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 			c.stats.Refused++
 			c.nlinks = mark
 			t = translation{}
+		} else {
+			c.noteFarLinks(pc, t, mark)
 		}
 	}
 	nb := block{pc: pc, page: uint32(lin >> 12), n: uint8(t.n), gen: c.gen}
@@ -1022,6 +1040,7 @@ func (c *CPU) meteredOf(b *block) *block {
 		c.nlinks = mark
 		return nil
 	}
+	c.noteFarLinks(b.pc, t, mark)
 	mb := block{pc: b.pc, page: b.page, n: b.n, gen: c.gen, metered: true}
 	mb.addr = uint32(addr - c.arena.base)
 	mb.sites = uint32(len(c.sites))
@@ -1033,6 +1052,82 @@ func (c *CPU) meteredOf(b *block) *block {
 	c.byAddr = append(c.byAddr, uint64(mb.addr)<<32|uint64(m))
 	c.metered[id] = m
 	return &c.blocks[m]
+}
+
+// noteFarLinks marks which links of t, the block at pc, go to another
+// page: they took slots first, first on, in order (linkSlots).
+func (c *CPU) noteFarLinks(pc uint64, t translation, first int) {
+	for k, l := range t.links {
+		s := uint32(first + k)
+		if l.pc>>12 != pc>>12 {
+			c.far[s/64] |= 1 << (s % 64)
+		} else {
+			c.far[s/64] &^= 1 << (s % 64)
+		}
+	}
+}
+
+// unlinkPages undoes the links to virtual pages first to last from
+// other pages: their slots go back to the unlinked stub, which looks their
+// pcs up again (in the jump cache, which a flush empties as well) and
+// links them again, noting them (drainLinked). A link to another page is
+// not checked again with its block, as one to the block's own page is.
+func (c *CPU) unlinkPages(first, last uint64) {
+	c.drainLinked()
+	unlinked := uint64(c.arena.stubs[stubUnlinked])
+	k := 0
+	for _, s := range c.farLinked {
+		if vpn := c.st.links[s][1] >> 12; vpn >= first && vpn <= last {
+			c.st.links[s][0] = unlinked
+		} else {
+			c.farLinked[k] = s
+			k++
+		}
+	}
+	c.farLinked = c.farLinked[:k]
+}
+
+// unlinkFar undoes, for FlushAll, every link to another page.
+func (c *CPU) unlinkFar() {
+	c.drainLinked()
+	unlinked := uint64(c.arena.stubs[stubUnlinked])
+	for _, s := range c.farLinked {
+		c.st.links[s][0] = unlinked
+	}
+	c.farLinked = c.farLinked[:0]
+}
+
+// drainLinked takes the unlinked stub's notes of the slots it linked
+// (state.linked) into farLinked, those of links to another page. Past
+// linkedRing notes, the stub noted no more: every link to another page is
+// undone then, so that none is left linked and unknown. A slot is in
+// farLinked once at most: the stub links only a slot that is unlinked,
+// and a slot leaves farLinked when it is unlinked.
+func (c *CPU) drainLinked() {
+	n := c.st.misc[miscLinked]
+	if n == 0 {
+		return
+	}
+	c.st.misc[miscLinked] = 0
+	if n >= linkedRing {
+		unlinked := uint64(c.arena.stubs[stubUnlinked])
+		for w, bits := range c.far[:(c.nlinks+63)/64] {
+			for ; bits != 0; bits &= bits - 1 {
+				if s := w*64 + mathbits.TrailingZeros64(bits); s < c.nlinks {
+					c.st.links[s][0] = unlinked
+				}
+			}
+		}
+		c.farLinked = c.farLinked[:0]
+		return
+	}
+	base := uintptr(unsafe.Pointer(&c.st.links[0]))
+	for _, a := range c.st.linked[:n] {
+		s := (uintptr(a) - base) / 16
+		if s < uintptr(c.nlinks) && c.far[s/64]&(1<<(s%64)) != 0 {
+			c.farLinked = append(c.farLinked, uint32(s))
+		}
+	}
 }
 
 // linkSlots gives each of t's links a slot, unlinked, and writes its
@@ -1154,9 +1249,14 @@ func (c *CPU) protect(lin uint64) {
 func (c *CPU) dropPage(lin uint64) {
 	c.stats.Dropped++
 	if p := c.pages[lin]; p != nil {
+		unlinked := ^uint64(0) // the virtual page last unlinked
 		for _, id := range p.ids {
 			b := &c.blocks[id]
 			if got, ok := c.byPC.get(c.blocks, b.pc); ok && got == id && uint64(b.page)<<12 == lin {
+				if vpn := b.pc >> 12; vpn != unlinked {
+					c.unlinkPages(vpn, vpn)
+					unlinked = vpn
+				}
 				c.byPC.remove(c.blocks, b.pc)
 				c.forget(id)
 			}
@@ -1167,16 +1267,20 @@ func (c *CPU) dropPage(lin uint64) {
 }
 
 // dropVPage forgets the blocks of virtual page vpn translated from linear
-// page lin. Links (translate.go, linkRef) join blocks of one virtual page
-// and one linear page and are never undone, so those blocks go together:
-// one of them alone gone, the others, checked again when vpn maps lin
-// once more, would branch to the code of a block that no longer is.
+// page lin. Links within a page (translate.go, linkRef) join blocks of one
+// virtual page and one linear page and are never undone, so those blocks
+// go together: one of them alone gone, the others, checked again when vpn
+// maps lin once more, would branch to the code of a block that no longer
+// is. Links to them from other pages are undone.
 func (c *CPU) dropVPage(vpn, lin uint64) {
 	var drop []uint32
 	for _, id := range c.vpages[vpn] {
 		if uint64(c.blocks[id].page)<<12 == lin {
 			drop = append(drop, id)
 		}
+	}
+	if len(drop) != 0 {
+		c.unlinkPages(vpn, vpn)
 	}
 	for _, id := range drop {
 		c.byPC.remove(c.blocks, c.blocks[id].pc)
@@ -1188,7 +1292,9 @@ func (c *CPU) dropVPage(vpn, lin uint64) {
 const dead = ^uint64(0)
 
 // forget marks block id dropped, which has left byPC, and takes it out
-// of vpages. Its record stays if it has code (newBlock).
+// of vpages. Its record stays if it has code (newBlock). The links to its
+// page from other pages must be undone first (unlinkPages): a link goes
+// only to a block of vpages (FlushRange).
 func (c *CPU) forget(id uint32) {
 	if m, ok := c.metered[id]; ok {
 		if m != noMetered {
@@ -1231,6 +1337,9 @@ func (c *CPU) resetArena() {
 	c.freeBlocks = c.freeBlocks[:0]
 	c.sites = c.sites[:0]
 	c.nlinks = 0
+	c.farLinked = c.farLinked[:0]
+	clear(c.far[:])
+	c.st.misc[miscLinked] = 0
 	clear(c.metered)
 	c.byPC.clear()
 	clear(c.pages)

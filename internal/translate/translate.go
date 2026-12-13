@@ -92,9 +92,9 @@ type translation struct {
 	metered bool
 }
 
-// linkRef is an exit to a pc of the block's own page, through a link
-// slot (state.links): the MOVZ and MOVK at word at take the slot's index
-// when the block is placed. Its code:
+// linkRef is an exit to a pc other than the block's own start (that is
+// loopBack), through a link slot (state.links): the MOVZ and MOVK at word
+// at take the slot's index when the block is placed. Its code:
 //
 //	MOVZ x17, #index & 0xffff; MOVK x17, #index >> 16, LSL #16
 //	LDR x16, [x25, x17, LSL #3]; BR x16
@@ -102,11 +102,13 @@ type translation struct {
 // (index: linkIndex of the slot)
 //
 // A slot holds the address of its pc's translation once linked, of the
-// unlinked stub before. A link is never undone: the blocks of one
-// virtual page translated from one linear page are checked, made valid
-// again, and dropped together (cpu.go: lookup, dropPage, dropVPage), so
-// a block that runs has live targets; an arena reset drops the slots
-// with the code.
+// unlinked stub before. A link to the block's own page is never undone:
+// the blocks of one virtual page translated from one linear page are
+// checked, made valid again, and dropped together (cpu.go: lookup,
+// dropPage, dropVPage), so a block that runs has live targets. A link to
+// another page is undone (CPU.unlinkPages) wherever that page's blocks
+// may be stale: its mapping flushed (FlushAll, FlushRange) or a block of
+// it dropped (forget). An arena reset drops the slots with the code.
 type linkRef struct {
 	at int
 	pc uint64
@@ -212,17 +214,17 @@ func (b *builder) exit(reason uint32, pc uint64) {
 }
 
 // jumpTo continues at the guest pc: the block's own start (a loop)
-// after a check of the interrupt word, a pc of the block's page through
-// a link slot (after a check of the interrupt word for a pc below the
-// block's), anything else through the jump cache.
+// after a check of the interrupt word, any other through a link slot
+// (after a check of the interrupt word for a pc below the block's or of
+// another page).
 func (b *builder) jumpTo(pc uint64) {
 	switch {
 	case pc == b.pc:
 		b.loopBack()
-	case pc>>12 == b.pc>>12:
-		if pc < b.pc {
-			// A cycle of linked blocks has a branch back: there it
-			// sees the interrupt word, as dispatch would.
+	default:
+		if pc < b.pc || pc>>12 != b.pc>>12 {
+			// A cycle of linked blocks has a branch back or to another
+			// page: there it sees the interrupt word, as dispatch would.
 			b.a.ldrImm(3, t0, regS, 8*miscIRQ)
 			b.a.ldrImm(2, t0, t0, 0)
 			b.a.cbnz(false, t0, 0)
@@ -238,9 +240,6 @@ func (b *builder) jumpTo(pc uint64) {
 		b.a.movk(t1, x>>16, 1)
 		b.a.emit(wLinkLoad)
 		b.a.br(t0)
-	default:
-		b.a.movConst(t1, pc)
-		b.toStub(stubDispatch)
 	}
 }
 

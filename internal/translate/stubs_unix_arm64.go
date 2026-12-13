@@ -141,8 +141,21 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		hit := func() {
 			a.ldrImm(3, t0, t0, jumpOffset&0xfff+8)
 			if link {
+				// Link the slot, and note it for Go, which undoes the
+				// links to another page (CPU.drainLinked); past
+				// linkedRing, miscLinked stays there and Go undoes them
+				// all.
 				a.ldrImm(3, t2, regS, 8*miscLinkSlot)
 				a.strImm(3, t0, t2, 0)
+				a.ldrImm(3, t3, regS, 8*miscLinked)
+				full := a.pos()
+				a.tbnz(t3, linkedBits, 0)
+				a.addReg(t1, regS, t3, 3)
+				a.addImm(t1, t1, linkedOffset&^0xfff)
+				a.strImm(3, t2, t1, linkedOffset&0xfff)
+				a.addImm(t3, t3, 1)
+				a.strImm(3, t3, regS, 8*miscLinked)
+				a.patch(full, a.pos())
 			}
 			a.br(t0)
 		}

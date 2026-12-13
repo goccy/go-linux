@@ -38,6 +38,8 @@ package translate
 //	linksOffset   the link slots: maxLinks of {the address a link goes to,
 //	              its pc}, a link's slot read as [x25, x17, LSL #3] with
 //	              x17 = linkIndex(slot)
+//	linkedOffset  the addresses of the slots the unlinked stub linked
+//	              since Go took its notes (miscLinked), linkedRing of them
 //
 // The guest's V registers stay in struct kw_regs, at the host address
 // miscVRegs; translated code keeps them in the host's V0-V31.
@@ -84,6 +86,7 @@ const (
 	miscEpoch           // the jump cache's epoch, in bits 48-63
 	miscVRegs           // host address of struct kw_regs's V registers
 	miscLinkSlot        // the unlinked stub's slot
+	miscLinked          // the slots the unlinked stub linked since Go took its notes (state.linked; CPU.drainLinked), linkedRing if more
 	miscHostFPCR        // the host's FPCR and FPSR while translated code runs
 	miscHostFPSR
 	miscFPState  // 1: the guest's FPCR and FPSR are in the host's (stubFPLoad)
@@ -95,14 +98,17 @@ const (
 )
 
 const (
-	tlbOffset   = 256
-	tlbBits     = 10
-	tlbSets     = 1 << tlbBits
-	jumpOffset  = tlbOffset + tlbSets*64
-	jumpBits    = 14
-	jumpEntries = 1 << jumpBits
-	linksOffset = jumpOffset + jumpEntries*16 // the link slots
-	maxLinks    = 1 << 17
+	tlbOffset    = 256
+	tlbBits      = 10
+	tlbSets      = 1 << tlbBits
+	jumpOffset   = tlbOffset + tlbSets*64
+	jumpBits     = 14
+	jumpEntries  = 1 << jumpBits
+	linksOffset  = jumpOffset + jumpEntries*16 // the link slots
+	maxLinks     = 1 << 17
+	linkedOffset = linksOffset + maxLinks*16 // the slots linked since FlushAll
+	linkedBits   = 12
+	linkedRing   = 1 << linkedBits
 )
 
 // Why translated code returned, and what miscPC holds then.
@@ -127,6 +133,9 @@ type state struct {
 	// links are the link slots (translate.go, linkRef): zero pages until
 	// slots take them, so that only the slots in use cost memory.
 	links [maxLinks][2]uint64
+	// linked are the addresses of the slots the unlinked stub linked
+	// since Go took its notes, the first linkedRing of them (miscLinked).
+	linked [linkedRing]uint64
 }
 
 const invalidTag = ^uint64(0)

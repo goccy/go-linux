@@ -1213,3 +1213,166 @@ func TestPageCache(t *testing.T) {
 		t.Errorf("a load at -1: event %d at %#x; want a fault at %#x", ev, le.Uint64(m.mem[testRegs+regsPC:]), uint64(va+20))
 	}
 }
+
+// A link to another page goes to the code that page holds after its
+// mapping changes: FlushRange and FlushAll undo it.
+func TestLinkToAnotherPageIsUndone(t *testing.T) {
+	le := binary.LittleEndian
+	const va = 0x400000
+	for _, flushAll := range []bool{false, true} {
+		m := newMachine(t)
+		p1, p2, p3 := m.page(), m.page(), m.page()
+		m.put(p1, 0x14000400)             // b .+0x1000 (to the next page)
+		m.put(p2, 0xd2800020, 0xd4000001) // movz x0, #1; svc #0
+		m.put(p3, 0xd2800040, 0xd4000001) // movz x0, #2; svc #0
+		m.mapPage(va, p1, pteR|pteX)
+		m.mapPage(va+pageSize, p2, pteR|pteX)
+		m.hot(va)
+		m.hot(va + pageSize)
+		for round := range 3 { // translated, then linked
+			if ev := m.run(va); ev != evSyscall || le.Uint64(m.mem[testRegs:]) != 1 {
+				t.Fatalf("flushAll %v, round %d: event %d, x0 %d", flushAll, round, ev, le.Uint64(m.mem[testRegs:]))
+			}
+		}
+		m.mapPage(va+pageSize, p3, pteR|pteX)
+		if flushAll {
+			m.cpu.FlushAll()
+		} else {
+			m.cpu.FlushRange(va+pageSize, va+2*pageSize)
+		}
+		m.hot(va + pageSize)
+		if ev := m.run(va); ev != evSyscall || le.Uint64(m.mem[testRegs:]) != 2 {
+			t.Errorf("flushAll %v: after the page was mapped anew: event %d, x0 %d; want %d, 2", flushAll, ev, le.Uint64(m.mem[testRegs:]), evSyscall)
+		}
+	}
+}
+
+// mapIn maps va to pa in the tables at root.
+func (m *machine) mapIn(root, va, pa, perm uint64) {
+	le := binary.LittleEndian
+	table := root
+	for level := 3; level > 0; level-- {
+		idx := va >> (12 + 9*uint(level)) & 511
+		e := le.Uint64(m.mem[table+idx*8:])
+		if e&pteV == 0 {
+			next := m.page()
+			e = next>>12<<10 | pteV
+			le.PutUint64(m.mem[table+idx*8:], e)
+		}
+		table = e >> 10 << 12
+	}
+	le.PutUint64(m.mem[table+(va>>12&511)*8:], pa>>12<<10|pteV|perm|pteU|pteA|pteD)
+}
+
+func (m *machine) x0() uint64 { return binary.LittleEndian.Uint64(m.mem[testRegs:]) }
+
+// A link to another page goes to that page's code after it is mapped
+// anew more than once, each time with its flush: the link made again
+// after the first is undone as well.
+func TestLinkToAnotherPageAfterTwoRemaps(t *testing.T) {
+	const va = 0x400000
+	for _, flushAll := range []bool{false, true} {
+		m := newMachine(t)
+		p1, p2, p3, p4 := m.page(), m.page(), m.page(), m.page()
+		m.put(p1, 0x14000400)
+		m.put(p2, 0xd2800020, 0xd4000001) // x0 = 1
+		m.put(p3, 0xd2800040, 0xd4000001) // x0 = 2
+		m.put(p4, 0xd2800060, 0xd4000001) // x0 = 3
+		m.mapPage(va, p1, pteR|pteX)
+		flush := func() {
+			if flushAll {
+				m.cpu.FlushAll()
+			} else {
+				m.cpu.FlushRange(va+pageSize, va+2*pageSize)
+			}
+		}
+		for i, p := range []uint64{p2, p3, p4} {
+			m.mapPage(va+pageSize, p, pteR|pteX)
+			flush()
+			m.hot(va)
+			m.hot(va + pageSize)
+			for round := range 3 {
+				ev := m.run(va)
+				if ev != evSyscall || m.x0() != uint64(i+1) {
+					t.Errorf("flushAll %v, mapping %d, round %d: event %d, x0 %d; want x0 %d", flushAll, i, round, ev, m.x0(), i+1)
+				}
+			}
+		}
+	}
+}
+
+// Two address spaces that share the linear page of the branch but map
+// different code at the target page: each runs its own after every
+// switch (FlushAll, as kw_set_pgd), not the other's through a link made
+// again since.
+func TestLinkToAnotherPageAcrossAddressSpaces(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		linksAcrossAddressSpaces(t, full)
+	}
+}
+
+// linksAcrossAddressSpaces is that test, with the stub's notes of the
+// slots it linked full before each switch (FlushAll then undoes all the
+// links to other pages) if full.
+func linksAcrossAddressSpaces(t *testing.T, full bool) {
+	const va = 0x400000
+	le := binary.LittleEndian
+	m := newMachine(t)
+	root2 := m.page()
+	p1, p2, p3 := m.page(), m.page(), m.page()
+	m.put(p1, 0x14000400)
+	m.put(p2, 0xd2800020, 0xd4000001) // x0 = 1: process A
+	m.put(p3, 0xd2800040, 0xd4000001) // x0 = 2: process B
+	m.mapIn(testRoot, va, p1, pteR|pteX)
+	m.mapIn(testRoot, va+pageSize, p2, pteR|pteX)
+	m.mapIn(root2, va, p1, pteR|pteX)
+	m.mapIn(root2, va+pageSize, p3, pteR|pteX)
+	sw := func(root uint64) {
+		le.PutUint64(m.mem[testCPU+cpuPGD:], root)
+		if full {
+			m.cpu.st.misc[miscLinked] = linkedRing
+		}
+		m.cpu.FlushAll() // kw_set_pgd
+	}
+	for k := range 4 {
+		for _, as := range []struct {
+			root uint64
+			want uint64
+		}{{testRoot, 1}, {root2, 2}} {
+			sw(as.root)
+			m.hot(va)
+			m.hot(va + pageSize)
+			for round := range 3 {
+				ev := m.run(va)
+				if ev != evSyscall || m.x0() != as.want {
+					t.Errorf("full %v, switch %d, root %#x, round %d: event %d, x0 %d; want %d", full, k, as.root, round, ev, m.x0(), as.want)
+				}
+			}
+		}
+	}
+}
+
+// Code changed more than once in the target page (dropPage, as a store
+// into it would): the link goes to the new code each time.
+func TestLinkToAnotherPageAfterTwoCodeChanges(t *testing.T) {
+	const va = 0x400000
+	m := newMachine(t)
+	p1, p2 := m.page(), m.page()
+	m.put(p1, 0x14000400)
+	m.mapPage(va, p1, pteR|pteX)
+	m.mapPage(va+pageSize, p2, pteR|pteX)
+	for i := uint32(1); i <= 3; i++ {
+		m.put(p2, 0xd2800000|i<<5, 0xd4000001) // x0 = i
+		if i > 1 {
+			m.cpu.dropPage(p2)
+		}
+		m.hot(va)
+		m.hot(va + pageSize)
+		for round := range 3 {
+			ev := m.run(va)
+			if ev != evSyscall || m.x0() != uint64(i) {
+				t.Errorf("content %d, round %d: event %d, x0 %d", i, round, ev, m.x0())
+			}
+		}
+	}
+}
