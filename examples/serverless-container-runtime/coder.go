@@ -5,53 +5,77 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	llama "github.com/goccy/go-llama"
 )
 
 // coder writes the program of an app with a language model that runs in
 // this process, outside every machine: go-llama, llama.cpp translated to
-// Go.
+// Go. The model is loaded only while apps are built: load brings it up,
+// and unload gives back the memory of the engine, its weights and its
+// context. go-llama keeps the loaded model as a file-backed
+// copy-on-write image, which the system may reclaim, and from which the
+// next load starts.
+//
+// Only the builder's goroutine uses a coder.
 type coder struct {
-	mu    sync.Mutex
+	path  string
 	inst  *llama.Llama
 	model *llama.Model
-	lctx  *llama.Context
+	lctx  *llama.Context // nil while the model is not loaded
 }
 
-// openCoder loads the GGUF model at path. The engine sees the model's
-// directory and nothing else of the host.
-func openCoder(path string) (*coder, error) {
-	inst, err := llama.New(llama.WithPreopenDir(filepath.Dir(path)))
-	if err != nil {
+// newCoder is a coder of the GGUF model at path, not loaded yet.
+func newCoder(path string) (*coder, error) {
+	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	model, err := inst.LoadModel(filepath.Base(path))
+	return &coder{path: path}, nil
+}
+
+func (c *coder) loaded() bool { return c.lctx != nil }
+
+// load loads the model. The engine sees the model's directory and
+// nothing else of the host.
+func (c *coder) load() error {
+	inst, err := llama.New(llama.WithPreopenDir(filepath.Dir(c.path)))
 	if err != nil {
-		return nil, errors.Join(err, inst.Close())
+		return err
+	}
+	model, err := inst.LoadModel(filepath.Base(c.path))
+	if err != nil {
+		return errors.Join(err, inst.Close())
 	}
 	lctx, err := model.NewContext(llama.ContextParams{NCtx: 16384})
 	if err != nil {
-		return nil, errors.Join(err, model.Close(), inst.Close())
+		return errors.Join(err, model.Close(), inst.Close())
 	}
-	return &coder{inst: inst, model: model, lctx: lctx}, nil
+	c.inst, c.model, c.lctx = inst, model, lctx
+	return nil
 }
 
-func (c *coder) Close() error {
-	return errors.Join(c.lctx.Close(), c.model.Close(), c.inst.Close())
+// unload releases the model, if it is loaded.
+func (c *coder) unload() error {
+	if !c.loaded() {
+		return nil
+	}
+	err := errors.Join(c.lctx.Close(), c.model.Close(), c.inst.Close())
+	c.inst, c.model, c.lctx = nil, nil, nil
+	return err
 }
 
-// write asks the model for a program: the reply to a conversation
+// write asks the loaded model for a program: the reply to a conversation
 // whose turns are the user's requests (an app to build, a program to fix
 // or to change) and the programs the model wrote. Seed varies the
 // sampling between attempts. Each piece of text is passed to onPiece as
 // the model produces it.
 func (c *coder) write(ctx context.Context, conversation []llama.Message, seed uint32, onPiece func(string)) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if !c.loaded() {
+		return "", errors.New("the model is not loaded")
+	}
 	messages := append([]llama.Message{{Role: "system", Content: systemPrompt}}, conversation...)
 	prompt, err := c.model.ApplyChatTemplate(messages, "", true)
 	if err != nil {
@@ -94,18 +118,18 @@ func (c *coder) write(ctx context.Context, conversation []llama.Message, seed ui
 	if res.Interrupted {
 		return "", ctx.Err()
 	}
-	program, ok := pythonBlock(res.Text)
+	program, ok := codeBlock(res.Text)
 	if !ok {
-		return "", fmt.Errorf("the model wrote no ```python block (it stopped: %s)", res.Reason)
+		return "", fmt.Errorf("the model wrote no code block (it stopped: %s)", res.Reason)
 	}
 	return program, nil
 }
 
-// pythonBlock is the program of the first fenced code block of a
+// codeBlock is the program of the first fenced code block of a
 // model's reply. The reply is text in Markdown's form, which the model,
 // not this program, decides; a block left open, as when the token budget
 // ran out, is no program.
-func pythonBlock(reply string) (string, bool) {
+func codeBlock(reply string) (string, bool) {
 	_, rest, ok := strings.Cut(reply, "```")
 	if !ok {
 		return "", false
@@ -125,161 +149,93 @@ func pythonBlock(reply string) (string, bool) {
 // systemPrompt tells the model what an app of this runtime is, with an
 // example to start from: a small model follows an example far more
 // reliably than a description.
-const systemPrompt = `You write small web apps. Each app is ONE Python 3.13 program that uses only the standard library.
+const systemPrompt = `You write small web apps with Next.js 16 (App Router) and React 19. Each app is ONE file, app/page.jsx, in JavaScript (not TypeScript).
 
 Rules:
-- Serve HTTP with http.server on 0.0.0.0 port 8000.
-- GET / returns the whole user interface: one HTML page with its CSS and JavaScript inline. The page talks to the program's JSON API under /api/ with fetch.
-- Keep every piece of data in the SQLite database /data/app.db (the directory exists). Create the tables with CREATE TABLE IF NOT EXISTS when the program starts.
-- GET requests must never change data. Change data only in POST, PUT, PATCH and DELETE.
-- Reply with the whole program in one ` + "```python" + ` block and nothing else.
+- app/page.jsx is a server component: it reads the data and renders the whole page. Do not write "use client", and do not use useState, useEffect or onClick.
+- Keep every piece of data in SQLite with node:sqlite (import { DatabaseSync } from "node:sqlite") in the database /data/app.db. Create the tables with CREATE TABLE IF NOT EXISTS.
+- The Page function is async. It gets its data with await, from functions that read the database, as the example does.
+- Change data only in server actions: async functions that start with "use server", given to <form action={...}>, which end with revalidatePath("/"). Pass ids in <input type="hidden">. Never call a server action yourself.
+- Use no package but next and react. Write the styles inline with style={{ ... }}.
+- Keep export const dynamic = "force-dynamic".
+- Reply with the whole file in one ` + "```jsx" + ` block and nothing else.
 
 Here is an example app, a reading list. Start from it and change it into the app the user asks for:
 
-` + "```python\n" + exampleApp + "```"
+` + "```jsx\n" + examplePage + "```"
 
-// exampleApp is the app the model is shown, and the app the tests run.
-const exampleApp = `import json
-import sqlite3
-from http.server import BaseHTTPRequestHandler, HTTPServer
+// examplePage is the page the model is shown, and the app the tests run.
+const examplePage = `import { DatabaseSync } from "node:sqlite";
+import { revalidatePath } from "next/cache";
 
-DB = sqlite3.connect("/data/app.db")
-DB.execute("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, pages INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0)")
-DB.commit()
+export const dynamic = "force-dynamic";
 
-PAGE = """<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Reading list</title>
-<style>
-body { font-family: sans-serif; max-width: 40em; margin: 2em auto; }
-li { margin: 0.3em 0; }
-.read { color: gray; text-decoration: line-through; }
-</style>
-</head>
-<body>
-<h1>Reading list</h1>
-<form id="add">
-  <input id="title" placeholder="Title" required>
-  <input id="pages" type="number" min="0" placeholder="Pages" required>
-  <button>Add</button>
-</form>
-<p id="summary"></p>
-<ul id="list"></ul>
-<script>
-async function change(id, fields) {
-  await fetch("/api/books/" + id, {
-    method: "PUT",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(fields),
-  });
-  load();
+const db = new DatabaseSync("/data/app.db");
+db.exec("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, pages INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0)");
+
+async function addBook(formData) {
+  "use server";
+  db.prepare("INSERT INTO books (title, pages) VALUES (?, ?)").run(String(formData.get("title")), Number(formData.get("pages")) || 0);
+  revalidatePath("/");
 }
-async function load() {
-  const books = await (await fetch("/api/books")).json();
-  const list = document.getElementById("list");
-  list.innerHTML = "";
-  let read = 0, pages = 0;
-  for (const book of books) {
-    if (book.read) read++;
-    pages += book.pages;
-    const li = document.createElement("li");
-    const done = document.createElement("input");
-    done.type = "checkbox";
-    done.checked = book.read;
-    done.onchange = () => change(book.id, {read: done.checked});
-    li.appendChild(done);
-    const label = document.createElement("span");
-    label.textContent = " " + book.title + " (" + book.pages + " pages) ";
-    if (book.read) label.className = "read";
-    li.appendChild(label);
-    const rename = document.createElement("button");
-    rename.textContent = "Rename";
-    rename.onclick = () => {
-      const title = prompt("Title", book.title);
-      if (title) change(book.id, {title: title});
-    };
-    li.appendChild(rename);
-    const remove = document.createElement("button");
-    remove.textContent = "Delete";
-    remove.onclick = async () => {
-      await fetch("/api/books/" + book.id, {method: "DELETE"});
-      load();
-    };
-    li.appendChild(remove);
-    list.appendChild(li);
-  }
-  document.getElementById("summary").textContent =
-    books.length + " books, " + read + " read, " + pages + " pages in all";
+
+async function toggleRead(formData) {
+  "use server";
+  db.prepare("UPDATE books SET read = 1 - read WHERE id = ?").run(Number(formData.get("id")));
+  revalidatePath("/");
 }
-document.getElementById("add").onsubmit = async (event) => {
-  event.preventDefault();
-  const title = document.getElementById("title");
-  const pages = document.getElementById("pages");
-  await fetch("/api/books", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({title: title.value, pages: Number(pages.value)}),
-  });
-  title.value = "";
-  pages.value = "";
-  load();
-};
-load();
-</script>
-</body>
-</html>"""
 
+async function renameBook(formData) {
+  "use server";
+  db.prepare("UPDATE books SET title = ? WHERE id = ?").run(String(formData.get("title")), Number(formData.get("id")));
+  revalidatePath("/");
+}
 
-class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body, content_type="application/json"):
-        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+async function deleteBook(formData) {
+  "use server";
+  db.prepare("DELETE FROM books WHERE id = ?").run(Number(formData.get("id")));
+  revalidatePath("/");
+}
 
-    def read_json(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(length) or b"{}")
+function loadBooks() {
+  return db.prepare("SELECT id, title, pages, read FROM books ORDER BY id").all();
+}
 
-    def do_GET(self):
-        if self.path == "/":
-            return self.reply(200, PAGE, "text/html; charset=utf-8")
-        if self.path == "/api/books":
-            rows = DB.execute("SELECT id, title, pages, read FROM books ORDER BY id").fetchall()
-            return self.reply(200, [{"id": r[0], "title": r[1], "pages": r[2], "read": bool(r[3])} for r in rows])
-        self.reply(404, {"error": "not found"})
-
-    def do_POST(self):
-        if self.path == "/api/books":
-            book = self.read_json()
-            cursor = DB.execute("INSERT INTO books (title, pages) VALUES (?, ?)", (book.get("title", ""), int(book.get("pages", 0))))
-            DB.commit()
-            return self.reply(201, {"id": cursor.lastrowid})
-        self.reply(404, {"error": "not found"})
-
-    def do_PUT(self):
-        if self.path.startswith("/api/books/"):
-            book_id = int(self.path.split("/")[-1])
-            changes = self.read_json()
-            # Change only the fields the request sends: the others keep their values.
-            for column in ("title", "pages", "read"):
-                if column in changes:
-                    DB.execute(f"UPDATE books SET {column} = ? WHERE id = ?", (changes[column], book_id))
-            DB.commit()
-            return self.reply(200, {})
-        self.reply(404, {"error": "not found"})
-
-    def do_DELETE(self):
-        if self.path.startswith("/api/books/"):
-            DB.execute("DELETE FROM books WHERE id = ?", (int(self.path.split("/")[-1]),))
-            DB.commit()
-            return self.reply(200, {})
-        self.reply(404, {"error": "not found"})
-
-
-HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+export default async function Page() {
+  const books = await loadBooks();
+  const read = books.filter((book) => book.read).length;
+  const pages = books.reduce((sum, book) => sum + book.pages, 0);
+  return (
+    <main style={{ fontFamily: "sans-serif", maxWidth: "40em", margin: "2em auto" }}>
+      <h1>Reading list</h1>
+      <form action={addBook}>
+        <input name="title" placeholder="Title" required />{" "}
+        <input name="pages" type="number" min="0" placeholder="Pages" required />{" "}
+        <button>Add</button>
+      </form>
+      <p>{books.length} books, {read} read, {pages} pages in all</p>
+      <ul>
+        {books.map((book) => (
+          <li key={book.id} style={{ margin: "0.4em 0" }}>
+            <span style={{ textDecoration: book.read ? "line-through" : "none" }}>
+              {book.title} ({book.pages} pages)
+            </span>{" "}
+            <form action={toggleRead} style={{ display: "inline" }}>
+              <input type="hidden" name="id" value={book.id} />
+              <button>{book.read ? "Mark unread" : "Mark read"}</button>
+            </form>{" "}
+            <form action={renameBook} style={{ display: "inline" }}>
+              <input type="hidden" name="id" value={book.id} />
+              <input name="title" defaultValue={book.title} required /> <button>Rename</button>
+            </form>{" "}
+            <form action={deleteBook} style={{ display: "inline" }}>
+              <input type="hidden" name="id" value={book.id} />
+              <button>Delete</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
 `

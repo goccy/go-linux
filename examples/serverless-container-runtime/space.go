@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	linux "github.com/goccy/go-linux"
@@ -33,10 +34,12 @@ import (
 //
 // On disk, a space is a directory:
 //
-//	space.json          what the user asked for, and the changes since
+//	space.json          what the user asked for
 //	current.json        which generation is the app's state
-//	gen-N/app.py        the program
-//	gen-N/machine.snap  the machine, every process included
+//	gen-N/program.json  the program (the source files of its app directory),
+//	                    and the changes asked for since space.json's request
+//	gen-N/machine-*.snap  the machine, every process included
+//	gen-N/static.tar    the build's static files, served from the host
 //	gen-N/data.tar      /data, the app's files, for when the snapshot
 //	                    cannot be restored (another kernel, another image)
 type space struct {
@@ -56,15 +59,25 @@ type space struct {
 	vm        *linux.Machine
 	transport *http.Transport
 	gen       uint64 // the saved generation; 0 before the first
-	program   []byte // the program of gen
-	lastUsed  time.Time
+	// current is what gen runs; nil before the first. It is stored with
+	// gen, under mu, and read with no lock by the requests for static
+	// files and by the console.
+	current  atomic.Pointer[release]
+	lastUsed time.Time
 
-	// statusMu guards what the console reads, while mu may be held for
-	// seconds (a machine started from its files): the status, and the
-	// changes the user asked for since the request, deployed.
+	// statusMu guards the status, which the console reads while mu may
+	// be held for seconds (a machine started from its files).
 	statusMu sync.Mutex
 	status   spaceStatus
-	changes  []string
+}
+
+// release is what a generation runs: its program, the changes the user
+// asked for that it has, and its build's static files. A generation
+// keeps the three, saved together: program.json and static.tar.
+type release struct {
+	Program program  `json:"files"`
+	Changes []string `json:"changes,omitempty"`
+	static  *staticFiles
 }
 
 // spaceStatus is what the console shows of a space.
@@ -117,32 +130,29 @@ func (s *space) statusNow() spaceStatus {
 	return st
 }
 
-func (s *space) changesNow() []string {
-	s.statusMu.Lock()
-	defer s.statusMu.Unlock()
-	return append([]string(nil), s.changes...)
-}
-
-// addChange records a change the user asked for, deployed.
-func (s *space) addChange(change string) error {
-	s.statusMu.Lock()
-	defer s.statusMu.Unlock()
-	s.changes = append(s.changes, change)
-	return s.writeRecordLocked()
+// changes is the changes the current generation has.
+func (s *space) changes() []string {
+	if r := s.current.Load(); r != nil {
+		return r.Changes
+	}
+	return nil
 }
 
 // The files of a space.
 const (
-	spaceFile    = "space.json"
-	currentFile  = "current.json"
-	programFile  = "app.py"
-	snapshotFile = "machine.snap"
+	spaceFile   = "space.json"
+	currentFile = "current.json"
+	programFile = "program.json"
+	// The snapshot is of a machine that had toolchainName mounted: one
+	// of another toolchain is not found, and the app is built again from
+	// its files.
+	snapshotFile = "machine-" + toolchainName + ".snap"
 	dataFile     = "data.tar"
+	staticFile   = "static.tar"
 )
 
 type spaceRecord struct {
 	Request string    `json:"request"`
-	Changes []string  `json:"changes,omitempty"`
 	Created time.Time `json:"created"`
 }
 
@@ -158,7 +168,7 @@ func (s *space) genDir(gen uint64) string {
 // program as its program, and makes it the current one. The caller
 // holds mu, and the gate alone or for a machine no request reaches yet:
 // no request is in the machine while it is saved.
-func (s *space) saveLocked(ctx context.Context, vm *linux.Machine, program []byte) error {
+func (s *space) saveLocked(ctx context.Context, vm *linux.Machine, r *release) error {
 	start := time.Now()
 	next := s.gen + 1
 	dir := s.genDir(next)
@@ -195,7 +205,12 @@ func (s *space) saveLocked(ctx context.Context, vm *linux.Machine, program []byt
 		return err
 	}
 	if _, err := writeDurably(filepath.Join(dir, programFile), func(w io.Writer) error {
-		_, err := w.Write(program)
+		return json.NewEncoder(w).Encode(r)
+	}); err != nil {
+		return err
+	}
+	if _, err := writeDurably(filepath.Join(dir, staticFile), func(w io.Writer) error {
+		_, err := w.Write(r.static.archive)
 		return err
 	}); err != nil {
 		return err
@@ -211,7 +226,8 @@ func (s *space) saveLocked(ctx context.Context, vm *linux.Machine, program []byt
 	// rename durable answers the request with an error, as a change whose
 	// outcome is not known, and the change stays.
 	old := s.gen
-	s.gen, s.program = next, program
+	s.gen = next
+	s.current.Store(r)
 	took := time.Since(start)
 	s.updateStatus(func(st *spaceStatus) {
 		st.Generation = next
@@ -260,8 +276,14 @@ func (s *space) runningLocked(ctx context.Context) (*linux.Machine, *http.Transp
 		return nil, nil, err
 	}
 	if from == fromFiles {
-		// Saved at once, so that the next wake restores a snapshot.
-		if err := s.saveLocked(ctx, vm, s.program); err != nil {
+		// Saved at once, so that the next wake restores a snapshot. The
+		// build is new: so are its static files.
+		st, err := readStatic(ctx, vm)
+		if err == nil {
+			cur := s.current.Load()
+			err = s.saveLocked(ctx, vm, &release{Program: cur.Program, Changes: cur.Changes, static: st})
+		}
+		if err != nil {
 			return nil, nil, errors.Join(err, vm.Close())
 		}
 	}
@@ -303,28 +325,64 @@ func (s *space) restore() (*linux.Machine, error) {
 }
 
 // startFromFiles boots a machine with the current generation's program
-// and data, and starts the app.
+// and data, builds the app and starts it.
 func (s *space) startFromFiles(ctx context.Context) (*linux.Machine, error) {
-	vm, err := linux.New(s.rt.config())
+	data, err := s.openDataLocked()
+	if err != nil {
+		return nil, err
+	}
+	vm, err := bootWithData(ctx, s.rt.config(), data)
 	if err != nil {
 		return nil, err
 	}
 	err = func() error {
-		if err := installProgram(ctx, vm, s.program); err != nil {
+		if err := installProgram(ctx, vm, s.current.Load().Program); err != nil {
 			return err
 		}
-		data, err := os.Open(filepath.Join(s.genDir(s.gen), dataFile))
-		if err != nil {
+		if err := buildApp(ctx, vm); err != nil {
 			return err
 		}
-		err = vm.CopyTo(ctx, "/", data)
-		if err := errors.Join(err, data.Close()); err != nil {
+		if err := startApp(ctx, vm); err != nil {
 			return err
 		}
-		return startApp(ctx, vm)
+		// The page is asked for once before the machine is saved: a
+		// snapshot of a server that has served it wakes ready to serve it
+		// again, where one that has not loads the page's code first, at
+		// every wake (seconds).
+		return smokeTest(ctx, vm)
 	}()
 	if err != nil {
 		return nil, errors.Join(err, vm.Close())
+	}
+	return vm, nil
+}
+
+// openDataLocked opens the current generation's data, nil before the
+// first generation. The caller holds mu, which keeps the file in place
+// until it is open: a later save may remove it then, and it stays
+// readable.
+func (s *space) openDataLocked() (*os.File, error) {
+	if s.gen == 0 {
+		return nil, nil
+	}
+	return os.Open(filepath.Join(s.genDir(s.gen), dataFile))
+}
+
+// bootWithData boots a machine with data, an archive of /data (none if
+// nil), and nothing running. It closes data.
+func bootWithData(ctx context.Context, config linux.Config, data *os.File) (*linux.Machine, error) {
+	vm, err := linux.New(config)
+	if data == nil {
+		return vm, err
+	}
+	if err == nil {
+		err = vm.CopyTo(ctx, "/", data)
+	}
+	if err := errors.Join(err, data.Close()); err != nil {
+		if vm != nil {
+			err = errors.Join(err, vm.Close())
+		}
+		return nil, err
 	}
 	return vm, nil
 }
@@ -398,6 +456,9 @@ const maxChangeAnswer = 16 << 20
 // sleeps, and saves the machine before the answer to a request that may
 // have changed data leaves.
 func (s *space) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if cur := s.current.Load(); cur != nil && cur.static.serve(w, r) {
+		return
+	}
 	changes := !safeMethod(r.Method)
 	if changes {
 		s.gate.Lock()
@@ -407,7 +468,9 @@ func (s *space) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.gate.RUnlock()
 	}
 	s.mu.Lock()
-	vm, transport, err := s.runningLocked(r.Context())
+	// Waking may build the app from its files, for a minute: it is not
+	// undone when the client leaves.
+	vm, transport, err := s.runningLocked(context.WithoutCancel(r.Context()))
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, "the app cannot be started: "+err.Error(), http.StatusServiceUnavailable)
@@ -451,7 +514,7 @@ func (s *space) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if s.vm != vm {
 				return errors.New("the app's machine was replaced during the request")
 			}
-			return s.saveLocked(ctx, vm, s.program)
+			return s.saveLocked(ctx, vm, s.current.Load())
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			// A change that was not saved is undone with its machine. A
@@ -473,37 +536,59 @@ func (s *space) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
-// deploy runs program as the app's new program: on a fork of the app
-// (a machine restored from the last generation, or a new one for the
-// first), which becomes the app's machine once the program has started
-// and served its page. Until then the app runs on as before, and a
-// program that fails leaves it so. The gate is held alone throughout,
-// so that no change is made to the app that the fork would not have.
-func (s *space) deploy(ctx context.Context, program []byte) error {
-	s.gate.Lock()
-	defer s.gate.Unlock()
+// deploy runs p, which has changes, as the app's new program, on a fork of the app: a
+// machine of the last generation (a new one for the first), where p is
+// built, started and asked for its page. The fork becomes the app's
+// machine only then, and only if no change has been saved since it was
+// made: the app runs on, and changes, while next build takes its
+// minute. A program that fails leaves the app as it was. When changes
+// have come in the way twice, the last attempt holds the gate
+// throughout, as a change does.
+func (s *space) deploy(ctx context.Context, p program, changes []string) error {
+	for attempt := 1; ; attempt++ {
+		exclusive := attempt >= deployAttempts
+		if exclusive {
+			s.gate.Lock()
+		}
+		done, err := s.deployOnce(ctx, p, changes, exclusive)
+		if exclusive {
+			s.gate.Unlock()
+		}
+		if done || err != nil {
+			return err
+		}
+		log.Printf("space %s: a change was saved while the new program was built; building it again", s.id)
+	}
+}
+
+// deployAttempts is how many forks deploy makes at most.
+const deployAttempts = 3
+
+// deployOnce makes a fork of the app's last generation with p and, if
+// it works, makes it the app's machine. It reports false, and no error,
+// when a change was saved meanwhile. With locked, the caller holds the
+// gate alone.
+//
+// The fork is a new machine with the generation's data: p is built
+// there, so nothing of the old program is needed, not even that it
+// still builds.
+func (s *space) deployOnce(ctx context.Context, p program, changes []string, locked bool) (bool, error) {
 	s.mu.Lock()
 	gen := s.gen
+	data, err := s.openDataLocked()
 	s.mu.Unlock()
-	var fork *linux.Machine
-	var err error
-	if gen == 0 {
-		fork, err = linux.New(s.rt.config())
-	} else {
-		s.mu.Lock()
-		fork, _, err = s.startCurrentLocked(ctx)
-		s.mu.Unlock()
-		if err == nil {
-			if err := stopApp(ctx, fork); err != nil {
-				return errors.Join(err, fork.Close())
-			}
-		}
-	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	fork, err := bootWithData(ctx, s.rt.config(), data)
+	if err != nil {
+		return false, err
 	}
 	err = func() error {
-		if err := installProgram(ctx, fork, program); err != nil {
+		if err := installProgram(ctx, fork, p); err != nil {
+			return err
+		}
+		if err := buildApp(ctx, fork); err != nil {
 			return err
 		}
 		if err := startApp(ctx, fork); err != nil {
@@ -511,17 +596,34 @@ func (s *space) deploy(ctx context.Context, program []byte) error {
 		}
 		return smokeTest(ctx, fork)
 	}()
+	var st *staticFiles
+	if err == nil {
+		st, err = readStatic(ctx, fork)
+	}
 	if err != nil {
-		return errors.Join(err, fork.Close())
+		return false, errors.Join(err, fork.Close())
+	}
+	if !locked {
+		s.gate.Lock()
+		defer s.gate.Unlock()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.saveLocked(ctx, fork, program); err != nil {
-		return errors.Join(err, fork.Close())
+	if s.gen != gen {
+		return false, fork.Close()
+	}
+	if err := s.saveLocked(ctx, fork, &release{Program: p, Changes: changes, static: st}); err != nil {
+		if s.gen != gen {
+			// The save made the fork's generation the current one before
+			// it failed: the machine of the old program is no longer
+			// the app's.
+			s.detachLocked()
+		}
+		return false, errors.Join(err, fork.Close())
 	}
 	s.detachLocked()
 	s.attachLocked(fork)
-	return nil
+	return true, nil
 }
 
 // writeDurably writes a new file with fill and syncs it to the disk,
@@ -598,16 +700,20 @@ func syncDir(dir string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// removeGeneration removes the files of a generation by their names,
-// then its directory.
+// removeGeneration removes a generation's directory: the files the
+// runtime wrote in it, then the directory.
 func removeGeneration(dir string) error {
-	for _, name := range []string{snapshotFile, dataFile, programFile} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
 			return err
 		}
 	}
-	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return os.Remove(dir)
 }

@@ -20,17 +20,19 @@ import (
 // with a machine of its own while it is in use and nothing but files
 // while it is not.
 type runtime struct {
-	dir   string
-	image linux.Image
-	cpu   linux.CPUConfig
+	dir       string
+	image     linux.Image
+	cpu       linux.CPUConfig
+	toolchain *linux.HostDir // node_modules of every app, read-only
 
 	mu     sync.Mutex
 	spaces map[string]*space
 }
 
-// openRuntime opens the spaces kept in dir.
-func openRuntime(dir string, image linux.Image, cpu linux.CPUConfig) (*runtime, error) {
-	rt := &runtime{dir: filepath.Join(dir, "spaces"), image: image, cpu: cpu, spaces: map[string]*space{}}
+// openRuntime opens the spaces kept in dir. The apps' machines mount
+// toolchain as their node_modules; the runtime does not close it.
+func openRuntime(dir string, image linux.Image, cpu linux.CPUConfig, toolchain *linux.HostDir) (*runtime, error) {
+	rt := &runtime{dir: filepath.Join(dir, "spaces"), image: image, cpu: cpu, toolchain: toolchain, spaces: map[string]*space{}}
 	if err := os.MkdirAll(rt.dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -54,11 +56,18 @@ func openRuntime(dir string, image linux.Image, cpu linux.CPUConfig) (*runtime, 
 	return rt, nil
 }
 
-// config is the Config of every app's machine: the Python image and
-// nothing of the host. An app reaches no network and no file of the
-// host; the runtime reaches the app through vm.Dial.
+// config is the Config of every app's machine: the Node.js image, and
+// of the host nothing but the toolchain, read-only. An app reaches no
+// network and no other file of the host; the runtime reaches the app
+// through vm.Dial.
 func (rt *runtime) config() linux.Config {
-	return linux.Config{Image: rt.image, CPU: rt.cpu}
+	return linux.Config{
+		Image:   rt.image,
+		CPU:     rt.cpu,
+		Limits:  linux.Limits{MemoryBytes: machineMemory},
+		Process: linux.ProcessConfig{Env: processEnv},
+		Mounts:  []linux.Mount{{Path: "/app/node_modules", FS: rt.toolchain, ReadOnly: true}},
+	}
 }
 
 func (rt *runtime) load(id string) (*space, error) {
@@ -67,7 +76,7 @@ func (rt *runtime) load(id string) (*space, error) {
 	if err := readJSON(filepath.Join(s.dir, spaceFile), &record); err != nil {
 		return nil, err
 	}
-	s.request, s.changes, s.created = record.Request, record.Changes, record.Created
+	s.request, s.created = record.Request, record.Created
 	var current currentRecord
 	err := readJSON(filepath.Join(s.dir, currentFile), &current)
 	switch {
@@ -82,11 +91,18 @@ func (rt *runtime) load(id string) (*space, error) {
 		return nil, err
 	}
 	s.gen = current.Generation
-	program, err := os.ReadFile(filepath.Join(s.genDir(s.gen), programFile))
+	var running release
+	if err := readJSON(filepath.Join(s.genDir(s.gen), programFile), &running); err != nil {
+		return nil, err
+	}
+	archive, err := os.ReadFile(filepath.Join(s.genDir(s.gen), staticFile))
 	if err != nil {
 		return nil, err
 	}
-	s.program = program
+	if running.static, err = parseStatic(archive); err != nil {
+		return nil, err
+	}
+	s.current.Store(&running)
 	// A crash after a save made its generation the current one, and
 	// before it removed the one it replaced, leaves that one behind.
 	if s.gen > 1 {
@@ -110,7 +126,7 @@ func (rt *runtime) create(request string) (*space, error) {
 	if err := os.Mkdir(s.dir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := s.writeRecordLocked(); err != nil {
+	if err := s.writeRecord(); err != nil {
 		return nil, err
 	}
 	if err := syncDir(rt.dir); err != nil {
@@ -169,10 +185,8 @@ func (rt *runtime) Close() {
 	}
 }
 
-// writeRecordLocked writes space.json. The caller holds statusMu, or
-// has the space to itself.
-func (s *space) writeRecordLocked() error {
-	return writeJSONDurably(s.dir, spaceFile, spaceRecord{Request: s.request, Changes: s.changes, Created: s.created})
+func (s *space) writeRecord() error {
+	return writeJSONDurably(s.dir, spaceFile, spaceRecord{Request: s.request, Created: s.created})
 }
 
 func readJSON(path string, v any) error {

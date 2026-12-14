@@ -86,7 +86,7 @@ func (srv *server) listSpaces(w http.ResponseWriter, r *http.Request) {
 	for _, s := range srv.rt.list() {
 		v := spaceView{
 			ID: s.id, URL: "http://" + s.id + "." + srv.domain + port + "/",
-			Request: s.request, Changes: s.changesNow(), Created: s.created, Status: s.statusNow(),
+			Request: s.request, Changes: s.changes(), Created: s.created, Status: s.statusNow(),
 		}
 		if v.Status.Running {
 			running++

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
+	"time"
 
 	llama "github.com/goccy/go-llama"
 )
@@ -19,8 +21,9 @@ const attempts = 3
 // coder the failure to fix. One model writes one program at a time, so
 // the builds are queued.
 type builder struct {
-	coder *coder
-	jobs  chan buildJob
+	coder     *coder
+	modelIdle time.Duration // how long the model stays loaded after a build
+	jobs      chan buildJob
 }
 
 // buildJob is a request to build an app, or with change, to change one.
@@ -29,8 +32,8 @@ type buildJob struct {
 	change string
 }
 
-func newBuilder(c *coder) *builder {
-	return &builder{coder: c, jobs: make(chan buildJob, 64)}
+func newBuilder(c *coder, modelIdle time.Duration) *builder {
+	return &builder{coder: c, modelIdle: modelIdle, jobs: make(chan buildJob, 64)}
 }
 
 // enqueue queues a build. It refuses one for a space already building.
@@ -55,12 +58,18 @@ func (b *builder) enqueue(s *space, change string) error {
 	}
 }
 
-// run builds the queued apps until ctx ends.
+// run builds the queued apps until ctx ends. The model is loaded by
+// the first build, and unloaded when no build has come for modelIdle.
 func (b *builder) run(ctx context.Context) {
+	defer b.unloadModel()
+	var idle <-chan time.Time // fires when the loaded model has been idle
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-idle:
+			b.unloadModel()
+			idle = nil
 		case job := <-b.jobs:
 			err := b.build(ctx, job)
 			job.space.updateStatus(func(st *spaceStatus) {
@@ -72,6 +81,9 @@ func (b *builder) run(ctx context.Context) {
 			if err != nil {
 				log.Printf("space %s: build: %v", job.space.id, err)
 			}
+			if b.coder.loaded() {
+				idle = time.After(b.modelIdle)
+			}
 		}
 	}
 }
@@ -81,15 +93,28 @@ func (b *builder) build(ctx context.Context, job buildJob) error {
 	step := func(format string, args ...any) {
 		s.updateStatus(func(st *spaceStatus) { st.BuildSteps = append(st.BuildSteps, fmt.Sprintf(format, args...)) })
 	}
-	first, err := b.conversation(ctx, job)
+	// The changes the new program has, kept with it.
+	var changes []string
+	if job.change != "" {
+		changes = append(slices.Clip(s.changes()), job.change)
+	}
+	first, err := b.conversation(ctx, job, changes)
 	if err != nil {
 		return err
+	}
+	if !b.coder.loaded() {
+		step("Loading the model")
+		start := time.Now()
+		if err := b.coder.load(); err != nil {
+			return err
+		}
+		log.Printf("the model is loaded (%.1f s)", time.Since(start).Seconds())
 	}
 	conversation := first
 	for attempt := 1; attempt <= attempts; attempt++ {
 		step("Writing the program (attempt %d of %d)", attempt, attempts)
 		s.updateStatus(func(st *spaceStatus) { st.Writing = "" })
-		program, err := b.coder.write(ctx, conversation, uint32(attempt), func(piece string) {
+		page, err := b.coder.write(ctx, conversation, uint32(attempt), func(piece string) {
 			s.updateStatus(func(st *spaceStatus) { st.Writing += piece })
 		})
 		if ctx.Err() != nil {
@@ -100,31 +125,30 @@ func (b *builder) build(ctx context.Context, job buildJob) error {
 			step("The reply had no program: %v", err)
 			continue
 		}
+		if cur := s.current.Load(); job.change != "" && cur != nil && page == cur.Program["page.jsx"] {
+			step("The reply was the app as it is: asking again")
+			continue
+		}
 		if s.statusNow().Generation == 0 {
 			step("Testing it in a new machine")
 		} else {
 			step("Testing it in a fork of the app, on a copy of its data")
 		}
-		err = s.deploy(ctx, []byte(program))
+		err = s.deploy(ctx, program{"page.jsx": page}, changes)
 		var problem *appProblem
 		if errors.As(err, &problem) {
 			step("It failed: %s", problem.text)
 			// The model is shown the last failure only: the earlier ones
 			// would fill its context.
 			conversation = append(slices.Clip(first),
-				llama.Message{Role: "assistant", Content: "```python\n" + program + "```"},
+				llama.Message{Role: "assistant", Content: "```jsx\n" + page + "```"},
 				llama.Message{Role: "user", Content: "The app failed: " + problem.text +
-					"\nFix the program. Reply with the whole corrected program in one ```python block."},
+					"\nFix app/page.jsx. Reply with the whole corrected file in one ```jsx block."},
 			)
 			continue
 		}
 		if err != nil {
 			return err
-		}
-		if job.change != "" {
-			if err := s.addChange(job.change); err != nil {
-				return err
-			}
 		}
 		step("Deployed: generation %d is live", s.statusNow().Generation)
 		return nil
@@ -132,42 +156,72 @@ func (b *builder) build(ctx context.Context, job buildJob) error {
 	return fmt.Errorf("no program worked after %d attempts", attempts)
 }
 
-// conversation is what the coder is asked first: the app to build, or
-// the app's program and the change to make to it, with what the app
-// printed lately (its errors among it).
-func (b *builder) conversation(ctx context.Context, job buildJob) ([]llama.Message, error) {
-	s := job.space
-	build := llama.Message{Role: "user", Content: "Build this app: " + s.request}
-	if job.change == "" {
-		return []llama.Message{build}, nil
+// unloadModel unloads the model, if it is loaded.
+func (b *builder) unloadModel() {
+	if !b.coder.loaded() {
+		return
 	}
-	s.mu.Lock()
-	program := string(s.program)
-	s.mu.Unlock()
-	recent, err := s.recentOutput(ctx)
+	if err := b.coder.unload(); err != nil {
+		log.Printf("unloading the model: %v", err)
+		return
+	}
+	log.Printf("the model is unloaded until the next build")
+}
+
+// conversation is what the coder is asked first: the app to build.
+// For a change, that is the app with every change asked for so far as
+// requirements, written anew from the example, on the tables the app's
+// database has: a small model writes an app from an example far better
+// than it edits one.
+func (b *builder) conversation(ctx context.Context, job buildJob, changes []string) ([]llama.Message, error) {
+	s := job.space
+	request := "Build this app: " + s.request
+	if job.change == "" {
+		return []llama.Message{{Role: "user", Content: request}}, nil
+	}
+	tables, err := s.tables(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return []llama.Message{
-		build,
-		{Role: "assistant", Content: "```python\n" + program + "```"},
-		{Role: "user", Content: "Change the app: " + job.change +
-			"\nThe app has data that must be kept. Only if the change needs a new column in an existing table, add the column with ALTER TABLE ... ADD COLUMN in a try block that ignores sqlite3.OperationalError." +
-			"\nThe end of the program's output, its errors among it:\n" + recent +
-			"\nReply with the whole changed program in one ```python block."},
-	}, nil
+	request += "\nIt must also do this:"
+	for _, change := range changes {
+		request += "\n- " + change
+	}
+	if strings.TrimSpace(tables) != "" {
+		request += "\nThe database /data/app.db has these tables already, with data that must be kept. Use them as they are:\n" + tables
+	}
+	return []llama.Message{{Role: "user", Content: request}}, nil
 }
 
-// recentOutput is the end of what the app's program printed, from its
-// machine, woken if it sleeps.
-func (s *space) recentOutput(ctx context.Context) (string, error) {
-	s.gate.RLock()
-	defer s.gate.RUnlock()
+// tablesScript prints the statements that made the tables of the app's
+// database, or nothing when it has none. It opens the database
+// read-only.
+const tablesScript = `const fs = require("node:fs");
+if (fs.existsSync("/data/app.db")) {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync("/data/app.db", { readOnly: true });
+  for (const row of db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) console.log(row.sql + ";");
+}`
+
+// tables is what tablesScript prints, in a machine booted with the last
+// generation's data: the app is not woken, nor its program built.
+func (s *space) tables(ctx context.Context) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	vm, _, err := s.runningLocked(ctx)
+	data, err := s.openDataLocked()
+	s.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	return appLog(ctx, vm), nil
+	vm, err := bootWithData(ctx, s.rt.config(), data)
+	if err != nil {
+		return "", err
+	}
+	res, err := vm.Exec(ctx, "node", "-e", tablesScript)
+	if err := errors.Join(err, vm.Close()); err != nil {
+		return "", err
+	}
+	if res.ExitCode != 0 {
+		return "", fmt.Errorf("reading the tables of the app's database: %s", res.Stderr)
+	}
+	return res.Stdout, nil
 }
