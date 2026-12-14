@@ -32,13 +32,13 @@ var codingModel = modelFile{
 }
 
 // fetchModel downloads a model into dir, unless it is there already,
-// and returns its path. The file is checked against its SHA-256 before
-// it takes its name.
+// and returns its path. A download is checked against its SHA-256
+// before it takes the model's name, so a file of that name is whole.
 func fetchModel(ctx context.Context, dir string, m modelFile) (_ string, err error) {
 	path := filepath.Join(dir, m.file)
-	if sum, err := fileSHA256(path); err == nil && sum == m.sha256 {
+	if _, err := os.Stat(path); err == nil {
 		return path, nil
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -65,26 +65,18 @@ func fetchModel(ctx context.Context, dir string, m modelFile) (_ string, err err
 	hash := sha256.New()
 	progress := &progressWriter{total: resp.ContentLength, next: time.Now()}
 	_, err = io.Copy(io.MultiWriter(f, hash, progress), resp.Body)
-	if err := errors.Join(err, f.Close()); err != nil {
+	// Synced before it takes the model's name: later runs trust a file
+	// of that name without reading it.
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return "", err
 	}
 	if sum := hex.EncodeToString(hash.Sum(nil)); sum != m.sha256 {
 		return "", fmt.Errorf("%s: the download's SHA-256 is %s, not %s", m.url, sum, m.sha256)
 	}
-	return path, os.Rename(partial, path)
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
+	if err := os.Rename(partial, path); err != nil {
 		return "", err
 	}
-	hash := sha256.New()
-	_, err = io.Copy(hash, f)
-	if err := errors.Join(err, f.Close()); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return path, syncDir(dir)
 }
 
 // progressWriter logs how much of a download has come, every few

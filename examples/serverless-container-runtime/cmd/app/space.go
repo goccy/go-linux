@@ -82,7 +82,12 @@ type release struct {
 
 // spaceStatus is what the console shows of a space.
 type spaceStatus struct {
-	Building   bool      `json:"building"`
+	Building bool `json:"building"`
+	// Asked is the change the last build was asked for ("" for the
+	// app's first build): until it is deployed it is in no release, and
+	// the console shows it in the chat, with the build's steps or its
+	// failure.
+	Asked      string    `json:"asked"`
 	BuildSteps []string  `json:"buildSteps"`
 	Writing    string    `json:"writing"`
 	Error      string    `json:"error,omitempty"`

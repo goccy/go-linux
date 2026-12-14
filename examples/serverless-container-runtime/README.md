@@ -1,10 +1,10 @@
 # A serverless container runtime, with Next.js apps a model builds
 
-Say what app you want. A coding model, running in this Go process,
-writes it as a Next.js page. The app is built and served in a Linux
-machine of its own, also in this process, and you try it at once. Ask
-for a change, and the model writes the app again with it, keeping the
-app's data.
+Say in a chat what app you want. A coding model, running in this Go
+process, writes it as a Next.js page. The app is built and served in a
+Linux machine of its own, also in this process, and it appears beside
+the chat, to try at once. Ask for a change in the chat, and the model
+writes the app again with it, keeping the app's data.
 
 All of it is one `go run`: no Docker, no daemon, no root, no Node.js on
 the host, no service to call. The model is
@@ -12,20 +12,31 @@ the host, no service to call. The model is
 Go); the machines are go-linux's.
 
 ```sh
-go run . fetch-model   # once: Qwen2.5-Coder-1.5B-Instruct from Hugging Face, 1.9 GB
-go run . serve         # then open http://localhost:8080/
+go run ./cmd/app   # then open http://localhost:8080/
 ```
 
-The first `serve` installs Next.js 16 and React 19 with npm, in a
-machine that may reach the npm registry and nothing else (about two
-minutes). Each app is at `http://ID.localhost:8080/`. Browsers and curl
-take any name under `localhost` to be this machine; elsewhere, send the
-name in the `Host` header.
+The first run downloads the coding model,
+Qwen2.5-Coder-1.5B-Instruct, from Hugging Face (1.9 GB, into
+`models/`), and meanwhile installs Next.js 16 and React 19 with npm, in
+a machine that may reach the npm registry and nothing else (into
+`data/toolchain/`, about two minutes); it also pulls the `node:24-alpine`
+image. The page is served once the log says `the console is at
+http://localhost:8080/`. Later runs find all of it and start in about a
+second.
+
+The page has your apps on the left, the chat in the middle, and the
+selected app on the right, with what its machine is doing: running or
+asleep, how fast it last woke and how long its last snapshot took. Each
+app is also at `http://ID.localhost:8080/`: browsers take any name
+under `localhost` to be this machine (with curl, or elsewhere, send the
+name in the `Host` header).
 
 On an arm64 host (Linux or macOS) the machines run with go-linux's
 `BasicBlockJIT`, which translates the guest's code to native code:
 `next build` takes about 55 s with it and 100 s without. `-jit=false`
-turns it off.
+turns it off. On Apple silicon, the command has to be an arm64 build:
+if `go env GOARCH` says `amd64`, run it as `GOARCH=arm64 go run ./cmd/app`,
+or it runs under Rosetta, without the JIT.
 
 ## What the runtime does
 
@@ -101,7 +112,7 @@ and unloaded 5 minutes (`-model-idle`) after the last build: a runtime
 that builds nothing holds none of its memory, and go-llama keeps the
 loaded model as a file-backed image, from which the next load starts.
 
-`go run . fetch-model` downloads
+The first run downloads
 [Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF)
 (Apache License 2.0), quantized to 8 bits, and checks its SHA-256. It
 runs on the host, outside every machine, at about 20 tokens a second on
@@ -120,7 +131,10 @@ A model this small follows the example closely: a ToDo list and an
 expense tracker come out right, but it brings along parts of the example
 that do not belong (a "Mark read" button), an app far from the example
 (a counter, a single value) may not work, and some changes are beyond
-it. `-model` takes any other GGUF model that go-llama can load (it has
+it. A first build is tested on its empty page only, so a program that
+fails once it has data (a form that calls an action the model forgot
+to write) is deployed; say so in the chat, and the change that fixes it
+is tested on a copy of the app's data. `-model` takes any other GGUF model that go-llama can load (it has
 to fit wasm32's 4 GiB); a larger one writes better apps, but slowly, as
 go-llama runs on one thread.
 
@@ -128,7 +142,8 @@ go-llama runs on one thread.
 
 | | |
 | --- | --- |
-| `main.go` | the `fetch-model` and `serve` commands |
+| `main.go` | the command: the model, the toolchain, then the server |
+| `model.go` | downloading the model, once |
 | `toolchain.go` | installing Next.js and React once, for every app |
 | `runtime.go` | the spaces on disk, and putting idle machines to sleep |
 | `space.go` | one app: waking, saving each change, the proxy, deploying on a fork |
@@ -136,9 +151,9 @@ go-llama runs on one thread.
 | `static.go` | a build's static files, served from the host |
 | `builder.go` | the build loop: write, try on a fork, give the failure back |
 | `coder.go` | the model, its instructions and its example page |
-| `console.go`, `console.html` | the console |
+| `console.go`, `console.html` | the page: the apps, the chat and the app |
 
-`go test -timeout 30m .` runs the runtime's tests, which need no model:
+`go test -timeout 30m ./cmd/app` runs the runtime's tests, which need no model:
 they build the example page with a JSON route in machines (in parallel,
 about six minutes) and check that every change is saved, that an app
 wakes from its snapshot and from its files, that a change that cannot

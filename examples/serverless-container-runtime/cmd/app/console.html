@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spaces on go-linux</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f8; --panel: #ffffff; --line: #e4e4e7; --text: #18181b; --muted: #71717a;
+  --accent: #2563eb; --accent-text: #ffffff; --user: #2563eb; --ok: #16a34a; --bad: #dc2626; --code: #f4f4f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f0f11; --panel: #18181b; --line: #2a2a30; --text: #f4f4f5; --muted: #a1a1aa;
+    --accent: #3b82f6; --user: #2563eb; --code: #111114;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+button { font: inherit; cursor: pointer; }
+.shell { display: grid; grid-template-columns: 240px minmax(340px, 420px) 1fr; height: 100vh; }
+
+/* The apps */
+.apps { display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); min-height: 0; }
+.brand { padding: 16px 16px 4px; font-weight: 650; font-size: 16px; }
+.brand small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.new { margin: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); text-align: left; }
+.new:hover, .item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.list { flex: 1; overflow-y: auto; padding: 0 8px; }
+.item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
+.item.selected { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.item .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.machines { padding: 12px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+/* State marks */
+.mark { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.mark.running { background: var(--ok); border-color: var(--ok); }
+.mark.failed { background: var(--bad); border-color: var(--bad); }
+.mark.building { border-color: var(--accent); border-right-color: transparent; width: 10px; height: 10px; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* The chat */
+.chat { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
+.messages { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
+.msg { max-width: 100%; }
+.msg.user { align-self: flex-end; max-width: 85%; background: var(--user); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.assistant { align-self: stretch; }
+.msg.assistant .text { white-space: pre-wrap; }
+.msg.assistant .error { color: var(--bad); white-space: pre-wrap; font-size: 13px; max-height: 14em; overflow: auto; }
+.steps { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; color: var(--muted); }
+.steps li { display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
+.steps li::before { content: "✓"; color: var(--ok); flex: none; width: 10px; }
+.steps li.now { color: var(--text); }
+.steps li.now::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--accent); border-right-color: transparent; animation: spin 0.8s linear infinite; align-self: center; }
+.steps li.bad::before { content: "✕"; color: var(--bad); }
+pre.code { margin: 8px 0 0; max-height: 18em; overflow: auto; background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+details { margin-top: 6px; font-size: 13px; }
+details summary { color: var(--muted); cursor: pointer; }
+.retry { margin-top: 8px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.welcome { margin: auto 0; color: var(--muted); }
+.welcome h2 { color: var(--text); font-size: 20px; margin: 0 0 6px; }
+.welcome p { margin: 0 0 14px; }
+.suggestion { display: block; width: 100%; margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); text-align: left; }
+.suggestion:hover { border-color: var(--accent); }
+.composer { padding: 12px; border-top: 1px solid var(--line); }
+.composer .box { display: flex; gap: 8px; align-items: flex-end; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+.composer .box:focus-within { border-color: var(--accent); }
+.composer textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; max-height: 10em; }
+.composer button { border: 0; border-radius: 8px; padding: 6px 14px; background: var(--accent); color: var(--accent-text); }
+.composer button:disabled { opacity: 0.4; cursor: default; }
+.notice { color: var(--bad); font-size: 12px; margin: 0 4px 6px; }
+.notice:empty { display: none; }
+
+/* The app */
+.preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 41px; }
+.bar a { color: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar a:hover { text-decoration: underline; }
+.bar .state { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.bar .spacer { flex: 1; }
+.bar button { border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); padding: 2px 10px; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; background: var(--panel); }
+.facts:empty { display: none; }
+.stage { flex: 1; position: relative; background: var(--bg); }
+.stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; color: var(--muted); text-align: center; }
+.placeholder h3 { color: var(--text); margin: 0; font-size: 16px; }
+.placeholder ul { text-align: left; max-width: 34em; margin: 8px 0 0; padding-left: 1.2em; }
+.placeholder li { margin: 4px 0; }
+.placeholder .mark.building { width: 22px; height: 22px; border-width: 2px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="apps">
+    <div class="brand">Spaces <small>on go-linux, in one Go process</small></div>
+    <button class="new" id="new">+ New app</button>
+    <nav class="list" id="list"></nav>
+    <div class="machines" id="machines"></div>
+  </aside>
+
+  <section class="chat">
+    <div class="messages" id="messages"></div>
+    <form class="composer" id="composer">
+      <div class="notice" id="notice"></div>
+      <div class="box">
+        <textarea id="input" rows="2"></textarea>
+        <button id="send">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="preview">
+    <div class="bar" id="bar" hidden>
+      <span class="mark" id="appMark"></span>
+      <a id="url" target="_blank" rel="noopener"></a>
+      <span class="state" id="appState"></span>
+      <span class="spacer"></span>
+      <button id="reload" title="Load the app again">Reload</button>
+    </div>
+    <div class="facts" id="facts"></div>
+    <div class="stage">
+      <iframe id="frame" title="The app" hidden></iframe>
+      <div class="placeholder" id="placeholder"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const suggestions = [
+  "A ToDo app: add tasks, mark them done with a checkbox, and delete them.",
+  "An expense tracker: add an expense with a description and an amount, list them, and show the total.",
+  "A guestbook: visitors leave their name and a message, and the newest messages come first.",
+];
+
+let spaces = [];
+let running = 0;
+let selected = location.hash.slice(1) || null;
+let frameKey = null;      // the app and program the frame shows
+const openDetails = new Set();
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function current() {
+  return spaces.find((s) => s.id === selected) || null;
+}
+
+function select(id) {
+  selected = id;
+  history.replaceState(null, "", id ? "#" + id : location.pathname);
+  $("notice").textContent = "";
+  render();
+  $("input").focus();
+}
+
+// ---- talking to the server
+
+async function post(url, body) {
+  $("notice").textContent = "";
+  try {
+    const resp = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const reply = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      $("notice").textContent = reply.error || resp.statusText;
+      return null;
+    }
+    return reply;
+  } catch (err) {
+    $("notice").textContent = "The server cannot be reached: " + err;
+    return null;
+  } finally {
+    refresh();
+  }
+}
+
+async function refresh() {
+  try {
+    const data = await (await fetch("/api/spaces")).json();
+    spaces = data.spaces;
+    running = data.running;
+  } catch {
+    $("machines").textContent = "The server cannot be reached.";
+    return;
+  }
+  render();
+}
+
+// send asks for a new app, or for a change to the selected one. It
+// reports whether the server took it.
+async function send(text) {
+  text = text.trim();
+  if (!text) return true;
+  const space = current();
+  if (!space) {
+    const reply = await post("/api/spaces", {request: text});
+    if (reply) select(reply.id);
+    return reply !== null;
+  }
+  return await post("/api/spaces/" + space.id + "/changes", {change: text}) !== null;
+}
+
+// ---- the apps
+
+function markOf(space) {
+  const st = space.status;
+  if (st.building) return "building";
+  if (st.error && st.generation === 0) return "failed";
+  return st.running ? "running" : "";
+}
+
+// The list's items are kept and changed in place, not drawn anew at
+// each poll: a click between an item's mousedown and mouseup would be
+// lost, and its spinner would start over.
+const items = new Map();
+
+function renderList() {
+  const list = $("list");
+  spaces.forEach((space, i) => {
+    let item = items.get(space.id);
+    if (!item) {
+      item = el("button", "item");
+      item.append(el("span", "mark"), el("span", "name", space.request));
+      item.title = space.request;
+      item.onclick = () => select(space.id);
+      items.set(space.id, item);
+    }
+    item.classList.toggle("selected", space.id === selected);
+    const mark = "mark " + markOf(space);
+    if (item.firstChild.className !== mark) item.firstChild.className = mark;
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
+  });
+  $("machines").textContent = spaces.length + (spaces.length === 1 ? " app, " : " apps, ") +
+    running + (running === 1 ? " machine" : " machines") + " running now";
+}
+
+// ---- the chat
+
+// messagesOf is the chat of an app: what was asked of it, and what came
+// of each. A message is redrawn only when what it shows changes.
+function messagesOf(space) {
+  const st = space.status;
+  const built = st.generation > 0;
+  const changes = space.changes || [];
+  const steps = st.buildSteps || [];
+  const messages = [{key: "request", role: "user", text: space.request}];
+  if (built) {
+    messages.push({key: "built", role: "assistant",
+      text: "Here it is, on the right. It runs in a Linux machine of its own, which sleeps when nobody uses it."});
+    changes.forEach((change, i) => {
+      messages.push({key: "change" + i, role: "user", text: change});
+      messages.push({key: "changed" + i, role: "assistant", text: "Done: the app has it, and its data is kept."});
+    });
+    // The last build's work, under the reply it led to.
+    if (!st.building && !st.error && steps.length > 0) {
+      const last = messages[messages.length - 1];
+      last.steps = steps;
+      last.code = st.writing;
+    }
+  }
+  if (st.building || st.error) {
+    if (st.asked) messages.push({key: "asked:" + st.asked, role: "user", text: st.asked});
+    messages.push({key: "work", role: "assistant", live: st.building, steps,
+      code: st.writing, error: st.error, retry: !built && !st.building});
+  }
+  return messages;
+}
+
+function drawMessage(m) {
+  const box = el("div", "msg " + m.role);
+  if (m.role === "user") {
+    box.textContent = m.text;
+    return box;
+  }
+  if (m.live || m.error) return drawWork(m);
+  if (m.text) box.append(el("div", "text", m.text));
+  if (m.steps) {
+    box.append(details(m.key + ":steps", "How it was built", () => {
+      const steps = el("ul", "steps");
+      for (const step of m.steps) steps.append(el("li", "", step));
+      return steps;
+    }));
+    if (m.code) box.append(details(m.key + ":code", "The page the model wrote", () => el("pre", "code", m.code)));
+  }
+  return box;
+}
+
+// drawWork draws a build at work, or failed. Its node is changed in
+// place as the build goes on (update), so that its spinner turns on and
+// the code it streams can be scrolled and read while it comes.
+function drawWork(m) {
+  const box = el("div", "msg assistant");
+  const steps = el("ul", "steps");
+  const code = el("pre", "code");
+  const error = el("div", "error");
+  const retry = el("button", "retry", "Build again");
+  retry.onclick = () => post("/api/spaces/" + selected + "/build", {});
+  box.append(steps, code, error, retry);
+  box.update = (m) => {
+    m.steps.forEach((step, i) => {
+      const li = steps.children[i] || steps.appendChild(el("li"));
+      if (li.textContent !== step) li.textContent = step;
+      const last = i === m.steps.length - 1;
+      const state = last && m.live ? "now" : last && m.error ? "bad" : "";
+      if (li.className !== state) li.className = state;
+    });
+    while (steps.children.length > m.steps.length) steps.lastChild.remove();
+    code.hidden = !(m.live && m.code);
+    if (code.textContent !== m.code) {
+      // It follows the code as it comes, unless it was scrolled up.
+      const following = code.scrollHeight - code.scrollTop - code.clientHeight < 24;
+      code.textContent = m.code;
+      if (following) code.scrollTop = code.scrollHeight;
+    }
+    error.hidden = !m.error;
+    error.textContent = m.error || "";
+    retry.hidden = !m.retry;
+  };
+  box.update(m);
+  return box;
+}
+
+function details(key, summary, body) {
+  const d = el("details");
+  d.open = openDetails.has(key);
+  d.append(el("summary", "", summary), body());
+  d.ontoggle = () => d.open ? openDetails.add(key) : openDetails.delete(key);
+  return d;
+}
+
+function drawWelcome() {
+  const welcome = el("div", "welcome");
+  welcome.append(el("h2", "", "What app do you want?"),
+    el("p", "", "Say it in a sentence. A coding model in this process writes it with Next.js, " +
+      "and it is built and served in a Linux machine of its own: you try it on the right, then ask for changes."));
+  for (const text of suggestions) {
+    const b = el("button", "suggestion", text);
+    b.type = "button";
+    b.onclick = () => send(text);
+    welcome.append(b);
+  }
+  return welcome;
+}
+
+let drawn = {space: undefined, keys: [], signatures: []};
+
+function renderChat() {
+  const box = $("messages");
+  const space = current();
+  if (!space) {
+    if (drawn.space !== null) box.replaceChildren(drawWelcome());
+    drawn = {space: null, keys: [], signatures: []};
+    return;
+  }
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (drawn.space !== space.id) {
+    box.replaceChildren();
+    drawn = {space: space.id, keys: [], signatures: []};
+  }
+  const messages = messagesOf(space);
+  const signatures = messages.map((m) => JSON.stringify(m));
+  messages.forEach((m, i) => {
+    if (drawn.keys[i] === m.key && drawn.signatures[i] === signatures[i]) return;
+    if (drawn.keys[i] === m.key && box.children[i].update) {
+      box.children[i].update(m);
+      return;
+    }
+    const node = drawMessage(m);
+    if (box.children[i]) box.replaceChild(node, box.children[i]);
+    else box.append(node);
+  });
+  while (box.children.length > messages.length) box.lastChild.remove();
+  drawn.keys = messages.map((m) => m.key);
+  drawn.signatures = signatures;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function renderComposer() {
+  const space = current();
+  const input = $("input");
+  let placeholder = "Describe an app to build…";
+  let enabled = true;
+  if (space) {
+    const st = space.status;
+    if (st.building) {
+      placeholder = "The model is at work…";
+      enabled = false;
+    } else if (st.generation === 0) {
+      placeholder = "Build it again above, or start a new app";
+      enabled = false;
+    } else {
+      placeholder = "Ask for a change…";
+    }
+  }
+  input.placeholder = placeholder;
+  input.disabled = !enabled;
+  $("send").disabled = !enabled;
+}
+
+// ---- the app
+
+function ms(n) {
+  return n < 10 ? n.toFixed(1) + " ms" : Math.round(n) + " ms";
+}
+
+function renderPreview() {
+  const space = current();
+  const frame = $("frame");
+  const placeholder = $("placeholder");
+  const built = space && space.status.generation > 0;
+  $("bar").hidden = !built;
+  if (!built) {
+    frame.hidden = true;
+    frame.removeAttribute("src");
+    frameKey = null;
+    $("facts").replaceChildren();
+    placeholder.hidden = false;
+    // Drawn anew only when it says something else: its spinner would
+    // start over at each poll.
+    const state = !space ? "none" : space.status.building ? "building" : "failed";
+    if (placeholder.dataset.state !== state) {
+      placeholder.dataset.state = state;
+      placeholder.replaceChildren(...placeholderOf(space));
+    }
+    return;
+  }
+  const st = space.status;
+  placeholder.hidden = true;
+  frame.hidden = false;
+  // The frame loads again when another app is selected or a build gives
+  // this one a new program, not when the app's own data changes.
+  const key = space.id + ":" + (space.changes || []).length;
+  if (key !== frameKey) {
+    frameKey = key;
+    frame.src = space.url;
+  }
+  $("url").textContent = space.url;
+  $("url").href = space.url;
+  $("appMark").className = "mark " + (st.running ? "running" : "");
+  $("appState").textContent = st.running ? "running" : "asleep: the next request wakes it";
+  const facts = [];
+  if (st.lastWake) {
+    facts.push("woke " + st.wakes + (st.wakes === 1 ? " time" : " times") + ", last " +
+      (st.lastWake.from === "snapshot" ? "from its snapshot" : "built from its files") + " in " + ms(st.lastWake.ms));
+  }
+  if (st.lastSave) {
+    facts.push("saved " + st.saves + (st.saves === 1 ? " snapshot" : " snapshots") + ", last in " + ms(st.lastSave.ms) +
+      " (" + (st.lastSave.bytes / 1048576).toFixed(0) + " MiB, the machine paused " + ms(st.lastSave.pausedMs) + ")");
+  }
+  facts.push("slept " + st.sleeps + (st.sleeps === 1 ? " time" : " times"));
+  facts.push("generation " + st.generation);
+  $("facts").replaceChildren(...facts.map((f) => el("span", "", f)));
+}
+
+function placeholderOf(space) {
+  if (!space) {
+    const points = el("ul");
+    for (const point of [
+      "Each app is a Next.js server in a Linux machine of its own, in this Go process: no Docker, no daemon.",
+      "A machine runs only while its app is used. A request wakes it from a snapshot; a few seconds after the last one it is closed.",
+      "Every request that changes data is saved, as a snapshot of the whole machine, before its answer leaves.",
+    ]) points.append(el("li", "", point));
+    return [el("h3", "", "Your app will be here"), points];
+  }
+  if (space.status.building) {
+    return [el("span", "mark building"), el("h3", "", "Building your app"),
+      el("div", "", "The model writes it, then it is built and started in a new machine.")];
+  }
+  return [el("h3", "", "The app was not built"), el("div", "", "See the chat for what went wrong.")];
+}
+
+function render() {
+  renderList();
+  renderChat();
+  renderComposer();
+  renderPreview();
+}
+
+// ---- events
+
+$("new").onclick = () => select(null);
+$("reload").onclick = () => { $("frame").src = current().url; };
+$("composer").onsubmit = (event) => {
+  event.preventDefault();
+  const input = $("input");
+  const text = input.value;
+  input.value = "";
+  send(text).then((taken) => { if (!taken && !input.value) input.value = text; });
+};
+$("input").onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $("composer").requestSubmit();
+  }
+};
+window.onhashchange = () => select(location.hash.slice(1) || null);
+
+refresh();
+setInterval(refresh, 500);
+$("input").focus();
+</script>
+</body>
+</html>

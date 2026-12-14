@@ -42,7 +42,7 @@ func (b *builder) enqueue(s *space, change string) error {
 	s.updateStatus(func(st *spaceStatus) {
 		building = st.Building
 		if !building {
-			st.Building, st.Error, st.Writing = true, "", ""
+			st.Building, st.Asked, st.Error, st.Writing = true, change, "", ""
 			st.BuildSteps = []string{"Waiting for the coder"}
 		}
 	})

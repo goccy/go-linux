@@ -154,6 +154,7 @@ const systemPrompt = `You write small web apps with Next.js 16 (App Router) and 
 Rules:
 - app/page.jsx is a server component: it reads the data and renders the whole page. Do not write "use client", and do not use useState, useEffect or onClick.
 - Keep every piece of data in SQLite with node:sqlite (import { DatabaseSync } from "node:sqlite") in the database /data/app.db. Create the tables with CREATE TABLE IF NOT EXISTS.
+- In SQL, SUM, AVG, MIN and MAX give NULL when there are no rows: write COALESCE(SUM(amount), 0), so that an empty table gives 0.
 - The Page function is async. It gets its data with await, from functions that read the database, as the example does.
 - Change data only in server actions: async functions that start with "use server", given to <form action={...}>, which end with revalidatePath("/"). Pass ids in <input type="hidden">. Never call a server action yourself.
 - Use no package but next and react. Write the styles inline with style={{ ... }}.
