@@ -45,10 +45,17 @@ type Config struct {
 	// is given the function that queues an Ethernet frame for the
 	// guest. Nil leaves the guest without a network device.
 	Network func(deliver func(frame []byte)) Network
-	// JIT lets the guest CPU compile its hot code to native code (see
-	// jit.go). It takes effect only where package jit runs: arm64 on
-	// Linux and macOS, in a process that may map memory executable.
+	// JIT lets the guest CPU compile regions of its hot code to native
+	// code (see jit.go). It takes effect only where package jit runs:
+	// arm64 on Linux and macOS, in a process that may map memory
+	// executable.
 	JIT bool
+	// BasicBlockJIT runs the guest's code translated, a basic block at
+	// a time, to host code (package translate, kwrun.go) in place of
+	// kwemu's interpreter; kwemu's own JIT then sees no hot code. It
+	// takes effect only where package translate runs: arm64 on Linux
+	// and macOS.
+	BasicBlockJIT bool
 }
 
 // ExitKind says how a kernel run ended.
@@ -117,6 +124,9 @@ type Kernel struct {
 
 	inputMu sync.Mutex
 	input   []byte
+
+	// cpu is the host's side of the guest CPU (kwrun.go).
+	cpu *guestCPU
 }
 
 // New instantiates the kernel without running it.
@@ -172,7 +182,11 @@ func New(cfg Config) (*Kernel, error) {
 		return nil, err
 	}
 	mod.MaxMem = size
+	if k.cpu, err = takeGuestCPU(k, mod); err != nil {
+		return nil, err
+	}
 	if grow := (size - linuxwasm2go.InitialMemoryBytes) / pageSize; linuxwasm2go.GrowMemory(mod, int32(grow)) < 0 {
+		k.cpu.release()
 		return nil, fmt.Errorf("kernel: cannot give the guest %d bytes of memory", size)
 	}
 	k.mod = mod
@@ -240,6 +254,7 @@ func (k *Kernel) Close() error {
 		// than when the garbage collector gets to the instance.
 		linuxwasm2go.ReleaseMemory(k.mod)
 		k.jit.release()
+		k.cpu.release()
 		// Elsewhere the memory is the Go heap's, which the collector
 		// frees once the instance is unreachable: a closed kernel that
 		// is kept holds it no longer.
