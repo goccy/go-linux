@@ -4,7 +4,13 @@ Say in a chat what app you want. A coding model, running in this Go
 process, writes it as a Next.js page. The app is built and served in a
 Linux machine of its own, also in this process, and it appears beside
 the chat, to try at once. Ask for a change in the chat, and the model
-writes the app again with it, keeping the app's data.
+changes the app's page, keeping the app's data.
+
+![A todo list is asked for in the chat, written, built and used beside it; a second message adds a due date to each task, and the tasks already there are kept](demo.gif)
+
+The recording shows one frame per step, so it runs faster than the
+real thing: on an Apple M5, the app took about two minutes to write and
+build, and the change about two more.
 
 All of it is one `go run`: no Docker, no daemon, no root, no Node.js on
 the host, no service to call. The model is
@@ -121,28 +127,40 @@ minutes to write and build.
 
 The model writes one file, `app/page.jsx`: a server component that
 reads its data from SQLite (`node:sqlite`, `/data/app.db`) and changes
-it in server actions. It is shown one example page, a reading list,
-which it changes into the app asked for (`coder.go`). A change is asked
-as the app with every change so far as requirements, written anew from
-the example on the tables the app's database has: a model this small
-writes from an example far better than it edits a program.
+it in server actions. To build an app, the model is shown one example
+page, a reading list, which it changes into the app asked for. To change
+an app, it is shown the app's own file instead, with the change and the
+tables of the app's database, and it replies with the whole file
+changed: every change made before is in that file, and the model is
+asked to keep the rest as it is (`coder.go`, `builder.go`). Each table
+is made with a small function, `table(name, columns)`, which adds the
+columns that a table does not have yet, so a change that adds a field
+keeps the rows the app has. A reply that is the app as it was, or a
+program that fails on a fork of the app, goes back to the model with
+what was wrong, up to three attempts in all.
 
-A model this small follows the example closely: a ToDo list and an
-expense tracker come out right, but it brings along parts of the example
-that do not belong (a "Mark read" button), an app far from the example
-(a counter, a single value) may not work, and some changes are beyond
-it. A first build is tested on its empty page only, so a program that
-fails once it has data (a form that calls an action the model forgot
-to write) is deployed; say so in the chat, and the change that fixes it
-is tested on a copy of the app's data. `-model` takes any other GGUF model that go-llama can load (it has
-to fit wasm32's 4 GiB); a larger one writes better apps, but slowly, as
-go-llama runs on one thread.
+A model this small follows the file it is shown closely: a ToDo list
+and an expense tracker come out right, but it brings along parts of the
+example that do not belong (a "Mark read" button), an app far from the
+example (a counter, a single value) may not work, and it can misread a
+change (asked to show the open tasks first, it put the done ones
+first), drop something it was not asked to, or write a change in a
+way that does not work: a program is tested by loading its page only,
+so a button that does nothing, or a form that calls an action the model
+forgot to write, is deployed. Say so in the chat, and the change that
+fixes it is tested on a copy of the app's data. `-model` takes any other
+GGUF model that go-llama can load (it has to fit wasm32's 4 GiB); a
+larger one writes better apps, but slowly, as go-llama runs on one
+thread.
 
 ## Files
 
+The command is `cmd/app`; the rest is in `internal/spaces`.
+
 | | |
 | --- | --- |
-| `main.go` | the command: the model, the toolchain, then the server |
+| `cmd/app/main.go` | the command: its flags |
+| `serve.go` | the start: the model, the toolchain, then the server |
 | `model.go` | downloading the model, once |
 | `toolchain.go` | installing Next.js and React once, for every app |
 | `runtime.go` | the spaces on disk, and putting idle machines to sleep |
@@ -153,12 +171,13 @@ go-llama runs on one thread.
 | `coder.go` | the model, its instructions and its example page |
 | `console.go`, `console.html` | the page: the apps, the chat and the app |
 
-`go test -timeout 30m ./cmd/app` runs the runtime's tests, which need no model:
+`go test -timeout 30m ./...` runs the runtime's tests, which need no model:
 they build the example page with a JSON route in machines (in parallel,
 about six minutes) and check that every change is saved, that an app
 wakes from its snapshot and from its files, that a change that cannot
 be saved is undone, that a program that fails leaves the app as it was,
-that a change saved while a program builds is kept, that static files
+that a program that adds a column keeps the rows, that a change saved
+while a program builds is kept, that static files
 are served without waking the app, and that the apps outlive the
 process. The first run installs the toolchain into the
 user's cache directory.

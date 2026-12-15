@@ -1,4 +1,4 @@
-package main
+package spaces
 
 import (
 	"context"
@@ -98,7 +98,7 @@ func (b *builder) build(ctx context.Context, job buildJob) error {
 	if job.change != "" {
 		changes = append(slices.Clip(s.changes()), job.change)
 	}
-	first, err := b.conversation(ctx, job, changes)
+	first, err := conversation(ctx, job)
 	if err != nil {
 		return err
 	}
@@ -127,6 +127,11 @@ func (b *builder) build(ctx context.Context, job buildJob) error {
 		}
 		if cur := s.current.Load(); job.change != "" && cur != nil && page == cur.Program["page.jsx"] {
 			step("The reply was the app as it is: asking again")
+			conversation = append(slices.Clip(first),
+				llama.Message{Role: "assistant", Content: "```jsx\n" + page + "```"},
+				llama.Message{Role: "user", Content: "That is the app as it was: it does not do this yet: " + job.change +
+					"\nChange app/page.jsx so that it does. Reply with the whole changed file in one ```jsx block."},
+			)
 			continue
 		}
 		if s.statusNow().Generation == 0 {
@@ -168,29 +173,46 @@ func (b *builder) unloadModel() {
 	log.Printf("the model is unloaded until the next build")
 }
 
-// conversation is what the coder is asked first: the app to build.
-// For a change, that is the app with every change asked for so far as
-// requirements, written anew from the example, on the tables the app's
-// database has: a small model writes an app from an example far better
-// than it edits one.
-func (b *builder) conversation(ctx context.Context, job buildJob, changes []string) ([]llama.Message, error) {
+// conversation is what the coder is asked first: the app to build, or
+// for a change, the change to make to the app's program as it is, which
+// has every change made so far.
+func conversation(ctx context.Context, job buildJob) ([]llama.Message, error) {
 	s := job.space
-	request := "Build this app: " + s.request
 	if job.change == "" {
-		return []llama.Message{{Role: "user", Content: request}}, nil
+		return buildConversation(s.request), nil
+	}
+	cur := s.current.Load()
+	if cur == nil {
+		return nil, errors.New("the app has not been built yet")
 	}
 	tables, err := s.tables(ctx)
 	if err != nil {
 		return nil, err
 	}
-	request += "\nIt must also do this:"
-	for _, change := range changes {
-		request += "\n- " + change
+	return changeConversation(cur.Program["page.jsx"], job.change, tables), nil
+}
+
+// buildConversation asks the coder for an app.
+func buildConversation(request string) []llama.Message {
+	return []llama.Message{
+		{Role: "system", Content: buildPrompt()},
+		{Role: "user", Content: "Build this app: " + request},
 	}
+}
+
+// changeConversation asks the coder to change the app whose page is
+// page, and whose database has the tables that tables creates ("" for
+// none).
+func changeConversation(page, change, tables string) []llama.Message {
+	ask := "Change the app: " + change +
+		"\nKeep everything else the app does. Reply with the whole changed app/page.jsx in one ```jsx block."
 	if strings.TrimSpace(tables) != "" {
-		request += "\nThe database /data/app.db has these tables already, with data that must be kept. Use them as they are:\n" + tables
+		ask += "\nThe database /data/app.db has these tables, with data that must be kept:\n" + tables
 	}
-	return []llama.Message{{Role: "user", Content: request}}, nil
+	return []llama.Message{
+		{Role: "system", Content: changePrompt(page)},
+		{Role: "user", Content: ask},
+	}
 }
 
 // tablesScript prints the statements that made the tables of the app's

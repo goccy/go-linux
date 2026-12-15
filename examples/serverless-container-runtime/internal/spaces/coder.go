@@ -1,4 +1,4 @@
-package main
+package spaces
 
 import (
 	"context"
@@ -68,16 +68,16 @@ func (c *coder) unload() error {
 }
 
 // write asks the loaded model for a program: the reply to a conversation
-// whose turns are the user's requests (an app to build, a program to fix
-// or to change) and the programs the model wrote. Seed varies the
+// that starts with the instructions (buildPrompt or changePrompt), whose
+// turns are the user's requests (an app to build, a change to make, a
+// program to fix) and the programs the model wrote. Seed varies the
 // sampling between attempts. Each piece of text is passed to onPiece as
 // the model produces it.
 func (c *coder) write(ctx context.Context, conversation []llama.Message, seed uint32, onPiece func(string)) (string, error) {
 	if !c.loaded() {
 		return "", errors.New("the model is not loaded")
 	}
-	messages := append([]llama.Message{{Role: "system", Content: systemPrompt}}, conversation...)
-	prompt, err := c.model.ApplyChatTemplate(messages, "", true)
+	prompt, err := c.model.ApplyChatTemplate(conversation, "", true)
 	if err != nil {
 		return "", err
 	}
@@ -146,24 +146,52 @@ func codeBlock(reply string) (string, bool) {
 	return strings.TrimSpace(program) + "\n", true
 }
 
-// systemPrompt tells the model what an app of this runtime is, with an
-// example to start from: a small model follows an example far more
+// rules tells the model what an app of this runtime is. The prompts
+// add a file to start from: a small model follows a file far more
 // reliably than a description.
-const systemPrompt = `You write small web apps with Next.js 16 (App Router) and React 19. Each app is ONE file, app/page.jsx, in JavaScript (not TypeScript).
+const rules = `You write small web apps with Next.js 16 (App Router) and React 19. Each app is ONE file, app/page.jsx, in JavaScript (not TypeScript).
 
 Rules:
 - app/page.jsx is a server component: it reads the data and renders the whole page. Do not write "use client", and do not use useState, useEffect or onClick.
-- Keep every piece of data in SQLite with node:sqlite (import { DatabaseSync } from "node:sqlite") in the database /data/app.db. Create the tables with CREATE TABLE IF NOT EXISTS.
+- Keep every piece of data in SQLite with node:sqlite (import { DatabaseSync } from "node:sqlite") in the database /data/app.db.
+- Make each table with this function, table(name, columns); if the file below does not have it yet, add it after the line that opens the database:
+` + tableFunction + `- To add a column, add it to the columns of table(...): table adds it to the table that exists, whose rows keep their data. A column that a table with rows gets this way needs a constant DEFAULT, such as '' or 0, and cannot be UNIQUE.
 - In SQL, SUM, AVG, MIN and MAX give NULL when there are no rows: write COALESCE(SUM(amount), 0), so that an empty table gives 0.
-- The Page function is async. It gets its data with await, from functions that read the database, as the example does.
+- The Page function is async. It gets its data with await, from functions that read the database, as the file below does.
 - Change data only in server actions: async functions that start with "use server", given to <form action={...}>, which end with revalidatePath("/"). Pass ids in <input type="hidden">. Never call a server action yourself.
 - Use no package but next and react. Write the styles inline with style={{ ... }}.
 - Keep export const dynamic = "force-dynamic".
-- Reply with the whole file in one ` + "```jsx" + ` block and nothing else.
+- Reply with the whole file in one ` + "```jsx" + ` block and nothing else.`
 
-Here is an example app, a reading list. Start from it and change it into the app the user asks for:
+// buildPrompt is the instructions to build an app: the rules, and an
+// example app to change into the one asked for.
+func buildPrompt() string {
+	return rules + "\n\nHere is an example app, a reading list. Start from it and change it into the app the user asks for:\n\n```jsx\n" + examplePage + "```"
+}
 
-` + "```jsx\n" + examplePage + "```"
+// changePrompt is the instructions to change the app whose file is
+// page: the rules, and that file. The example is not shown: a small
+// model shown two files mixes them up, or writes the example back.
+func changePrompt(page string) string {
+	return rules + "\n\nHere is the app's file, app/page.jsx. Change it as the user asks, and keep everything else it does as it is:\n\n```jsx\n" + page + "```"
+}
+
+// tableFunction is the function that the pages make their tables with:
+// it makes a table that is not there with every column, and adds to one
+// that is the columns that it does not have yet, so that a change that
+// adds a column keeps the rows the app has. It is in the rules, for a
+// page that does not have it yet, and in the example page.
+const tableFunction = `// table makes the table name with columns, or adds to the table that
+// exists the columns that it does not have yet.
+function table(name, columns) {
+  const definitions = Object.entries(columns).map(([column, type]) => column + " " + type);
+  db.exec("CREATE TABLE IF NOT EXISTS " + name + " (id INTEGER PRIMARY KEY AUTOINCREMENT, " + definitions.join(", ") + ")");
+  const have = db.prepare("PRAGMA table_info(" + name + ")").all().map((column) => column.name);
+  for (const [column, type] of Object.entries(columns)) {
+    if (!have.includes(column)) db.exec("ALTER TABLE " + name + " ADD COLUMN " + column + " " + type);
+  }
+}
+`
 
 // examplePage is the page the model is shown, and the app the tests run.
 const examplePage = `import { DatabaseSync } from "node:sqlite";
@@ -172,7 +200,9 @@ import { revalidatePath } from "next/cache";
 export const dynamic = "force-dynamic";
 
 const db = new DatabaseSync("/data/app.db");
-db.exec("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, pages INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0)");
+
+` + tableFunction + `
+table("books", { title: "TEXT NOT NULL DEFAULT ''", pages: "INTEGER NOT NULL DEFAULT 0", read: "INTEGER NOT NULL DEFAULT 0" });
 
 async function addBook(formData) {
   "use server";

@@ -1,4 +1,4 @@
-package main
+package spaces
 
 import (
 	"context"
@@ -38,7 +38,7 @@ var testEnv = sync.OnceValues(func() (*testShared, error) {
 		}
 		root = filepath.Join(cache, "go-linux-serverless-container-runtime-test")
 	}
-	modules, err := prepareToolchain(ctx, root, image, cpuConfig(defaultJIT))
+	modules, err := prepareToolchain(ctx, root, image, cpuConfig(DefaultJIT))
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func newTestRuntime(t *testing.T, dir string) (*runtime, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := openRuntime(dir, env.image, cpuConfig(defaultJIT), env.toolchain)
+	rt, err := openRuntime(dir, env.image, cpuConfig(DefaultJIT), env.toolchain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +332,35 @@ func TestDeployKeepsTheData(t *testing.T) {
 	}
 	if got := books(t, srv, s); titles(got) != "before" {
 		t.Fatalf("after the deployment: %q, want before", titles(got))
+	}
+}
+
+// A new program that adds a column to a table with rows gets it, from
+// the example's table function, and the rows are kept.
+func TestDeployAddsAColumn(t *testing.T) {
+	t.Parallel()
+	rt, srv := newTestRuntime(t, t.TempDir())
+	s := deployed(t, rt)
+	addBook(t, srv, s, "kept")
+	edits := []string{
+		`read: "INTEGER NOT NULL DEFAULT 0" });`, `read: "INTEGER NOT NULL DEFAULT 0", author: "TEXT NOT NULL DEFAULT 'nobody'" });`,
+		`"SELECT id, title, pages, read FROM books ORDER BY id"`, `"SELECT id, title, pages, read, author FROM books ORDER BY id"`,
+		`{book.title} ({book.pages} pages)`, `{book.title} by {book.author} ({book.pages} pages)`,
+	}
+	for i := 0; i < len(edits); i += 2 {
+		if !strings.Contains(examplePage, edits[i]) {
+			t.Fatalf("the example page has no %s", edits[i])
+		}
+	}
+	withAuthor := strings.NewReplacer(edits...).Replace(examplePage)
+	if err := s.deploy(context.Background(), testApp(withAuthor), []string{"show the author"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, page := call(t, srv, s, http.MethodGet, "/", ""); !strings.Contains(page, "nobody") {
+		t.Fatal("the page does not show the column the new program added")
+	}
+	if got := books(t, srv, s); titles(got) != "kept" {
+		t.Fatalf("after the deployment: %q, want kept", titles(got))
 	}
 }
 
