@@ -153,6 +153,10 @@ go-llama runs on one thread.
 | `coder.go` | the model, its instructions and its example page |
 | `console.go`, `console.html` | the page: the apps, the chat and the app |
 
+They are in `cmd/app`. The example's `go.work` keeps it in a workspace
+of its own: a `go.work` above it that lists only the library would
+leave this module out, and `go run ./cmd/app` would not build.
+
 `go test -timeout 30m ./cmd/app` runs the runtime's tests, which need no model:
 they build the example page with a JSON route in machines (in parallel,
 about six minutes) and check that every change is saved, that an app

@@ -1,0 +1,9 @@
+// This example is a module of its own, so that the library does not
+// depend on what the example uses. A go.work above it (one that lists
+// the library) would leave this module out of the workspace and make
+// "go run ./cmd/app" fail: this file is found first, and keeps the
+// example in a workspace of its own.
+
+go 1.25.12
+
+use .
