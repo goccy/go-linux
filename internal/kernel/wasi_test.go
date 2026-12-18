@@ -263,7 +263,7 @@ func (s *scratch) subscriptions(subs ...subscription) uint32 {
 }
 
 // poll_oneoff reports the subscriptions that are ready without waiting:
-// a clock past its absolute deadline, console input queued, the
+// a clock that has reached its absolute deadline, console input queued, the
 // console's descriptors for writing, an open file for reading with what
 // is left of it; a descriptor that is not open is an event with EBADF.
 func TestPollReportsWhatIsReady(t *testing.T) {
@@ -275,8 +275,16 @@ func TestPollReportsWhatIsReady(t *testing.T) {
 	}
 	file := int32(s.u32(opened))
 	k.Input([]byte("abc"))
+	// The deadline is a time the clock has read: on a host whose
+	// monotonic clock moves only at its timer ticks (Windows), the
+	// kernel's clock can still read 0, its start, at the first poll.
+	now := s.alloc(8)
+	if errno := w.Clock_time_get(k.mod, 1, 0, int32(now)); errno != errnoSuccess {
+		t.Fatalf("monotonic clock: errno %d", errno)
+	}
+	reached := binary.LittleEndian.Uint64(s.mem[now:])
 	in := s.subscriptions(
-		subscription{userdata: 1, tag: eventClock, clock: 1, deadline: 1},
+		subscription{userdata: 1, tag: eventClock, clock: 1, deadline: reached},
 		subscription{userdata: 2, tag: eventFdRead, fd: fdStdin},
 		subscription{userdata: 3, tag: eventFdWrite, fd: fdStdout},
 		subscription{userdata: 4, tag: eventFdRead, fd: file},
