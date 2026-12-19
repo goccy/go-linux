@@ -9,7 +9,9 @@ package main
 // one as illegal, which would end the program. No instruction writes
 // sp, x28 (the table), x29 or x30, and the branches skip one instruction
 // forward. Then groups of random scalar floating-point instructions
-// (randomFPInc), each instruction's FPSR and NZCV recorded.
+// (randomFPInc), each instruction's FPSR and NZCV recorded, and of
+// random AdvSIMD integer instructions (randomAdvInc), each one's FPSR
+// (QC) recorded.
 
 import (
 	"fmt"
@@ -39,6 +41,7 @@ func randomInc() string {
 		fmt.Fprintf(&b, "\t.quad\t%#x\n3:\n", uint64(rng.IntN(16))<<28)
 	}
 	b.WriteString(randomFPInc())
+	b.WriteString(randomAdvInc())
 	return b.String()
 }
 
@@ -451,5 +454,217 @@ func randomInsn(rng *rand.Rand) uint32 {
 			return 0xd53b4200 | dst(rng, false)
 		}
 		return 0xd51b4200 | uint32(rng.IntN(28))
+	}
+}
+
+const advGroups = 64
+
+// randomAdvInc: groups of random AdvSIMD integer instructions (three
+// same, vector and scalar; DUP, INS, UMOV, SMOV; across lanes) of v0-v15
+// (elements at the edges: zero, ones, the signed bounds) and x0-x8, into
+// v16-v31 and x20-x27. After each, x10 on gets FPSR, which is cleared.
+func randomAdvInc() string {
+	rng := rand.New(rand.NewPCG(0xad, 0x51))
+	var b strings.Builder
+	// Saturation at 32 and 64 bits, both ways, vector and scalar.
+	const (
+		i64max, i64min = 1<<63 - 1, 1 << 63
+		i32max, i32min = 1<<31 - 1, 1 << 31
+	)
+	ts := func(q, u, size, opcode, d, n, m uint32) uint32 {
+		return q<<30 | u<<29 | 0x0e200400 | size<<22 | m<<16 | opcode<<11 | n<<5 | d
+	}
+	tss := func(u, size, opcode, d, n, m uint32) uint32 {
+		return u<<29 | 0x5e200400 | size<<22 | m<<16 | opcode<<11 | n<<5 | d
+	}
+	advGroup(&b, "AdvSIMD saturation edges", [16][2]uint64{
+		{i64max, i64min}, {1, ^uint64(0)}, {i64min, i64max}, {^uint64(0), 0},
+		{i32min<<32 | i32max, i32min<<32 | i32max}, {0xffffffff<<32 | 1, 1<<32 | 0xffffffff},
+		{0xffffffff, 0}, {1, 1 << 32},
+	}, [9]uint64{}, []uint32{
+		ts(1, 0, 3, 1, 16, 0, 1), // sqadd v16.2d, v0.2d, v1.2d
+		ts(1, 0, 3, 5, 17, 2, 1), // sqsub v17.2d, v2.2d, v1.2d
+		ts(1, 1, 3, 1, 18, 3, 1), // uqadd v18.2d, v3.2d, v1.2d
+		ts(1, 1, 3, 5, 19, 1, 3), // uqsub v19.2d, v1.2d, v3.2d
+		ts(1, 0, 2, 1, 20, 4, 5), // sqadd v20.4s, v4.4s, v5.4s
+		ts(1, 0, 2, 5, 21, 4, 5), // sqsub v21.4s, v4.4s, v5.4s
+		ts(1, 1, 2, 1, 22, 6, 7), // uqadd v22.4s, v6.4s, v7.4s
+		ts(1, 1, 2, 5, 23, 7, 6), // uqsub v23.4s, v7.4s, v6.4s
+		tss(0, 3, 1, 24, 0, 1),   // sqadd d24, d0, d1
+		tss(0, 2, 5, 25, 4, 5),   // sqsub s25, s4, s5
+	})
+	for g := range advGroups {
+		var v [16][2]uint64
+		var ints [9]uint64
+		for r := range v {
+			v[r][0], v[r][1] = randomVec(rng)
+		}
+		for r := range ints {
+			ints[r] = randomValue(rng)
+		}
+		insns := make([]uint32, 10)
+		for k := range insns {
+			insns[k] = randomAdvInsn(rng)
+		}
+		advGroup(&b, fmt.Sprintf("AdvSIMD group %d", g), v, ints, insns)
+	}
+	return b.String()
+}
+
+// advGroup writes a group: v0-v15 and x0-x8 loaded, FPSR cleared, then
+// each instruction (at most 10) followed by its FPSR into x10 on, and a
+// record.
+func advGroup(b *strings.Builder, name string, v [16][2]uint64, ints [9]uint64, insns []uint32) {
+	fmt.Fprintf(b, "\t// %s\n\tadr\tx28, 2f\n", name)
+	for r := range 16 {
+		fmt.Fprintf(b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
+	}
+	for r := 0; r < 8; r += 2 {
+		fmt.Fprintf(b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 256+8*r)
+	}
+	b.WriteString("\tldr\tx8, [x28, #320]\n\tmsr\tfpsr, xzr\n")
+	for k, w := range insns {
+		fmt.Fprintf(b, "\t.inst\t%#08x\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", w, 10+k)
+	}
+	b.WriteString("\tDUMP\n\tb\t3f\n\t.balign 16\n2:\n")
+	for _, x := range v {
+		fmt.Fprintf(b, "\t.quad\t%#x, %#x\n", x[0], x[1])
+	}
+	for _, x := range ints {
+		fmt.Fprintf(b, "\t.quad\t%#x\n", x)
+	}
+	b.WriteString("3:\n")
+}
+
+// randomVec is 128 bits of elements of one size, each random or at an
+// edge.
+func randomVec(rng *rand.Rand) (uint64, uint64) {
+	if rng.IntN(4) == 0 {
+		return rng.Uint64(), rng.Uint64()
+	}
+	w := uint(8) << rng.IntN(4)
+	var half [2]uint64
+	for h := range half {
+		for at := uint(0); at < 64; at += w {
+			var e uint64
+			switch rng.IntN(8) {
+			case 0:
+				e = 0
+			case 1:
+				e = ^uint64(0)
+			case 2:
+				e = 1 << (w - 1) // the signed minimum
+			case 3:
+				e = 1<<(w-1) - 1 // the signed maximum
+			case 4:
+				e = uint64(rng.IntN(8))
+			case 5:
+				e = uint64(-int64(rng.IntN(8)))
+			default:
+				e = rng.Uint64()
+			}
+			if w < 64 {
+				e &= 1<<w - 1
+			}
+			half[h] |= e << at
+		}
+	}
+	return half[0], half[1]
+}
+
+// advThreeSame is the integer three same class (opcode, U) with the
+// sizes (bit i: size i) of its vector and scalar forms.
+var advThreeSame = []struct {
+	opcode, u   uint32
+	vec, scalar uint32
+}{
+	{0, 0, 7, 0}, {0, 1, 7, 0}, {1, 0, 15, 15}, {1, 1, 15, 15}, {2, 0, 7, 0}, {2, 1, 7, 0},
+	{4, 0, 7, 0}, {4, 1, 7, 0}, {5, 0, 15, 15}, {5, 1, 15, 15}, {6, 0, 15, 8}, {6, 1, 15, 8},
+	{7, 0, 15, 8}, {7, 1, 15, 8}, {8, 0, 15, 8}, {8, 1, 15, 8}, {9, 0, 15, 15}, {9, 1, 15, 15},
+	{10, 0, 15, 8}, {10, 1, 15, 8}, {11, 0, 15, 15}, {11, 1, 15, 15}, {12, 0, 7, 0}, {12, 1, 7, 0},
+	{13, 0, 7, 0}, {13, 1, 7, 0}, {14, 0, 7, 0}, {14, 1, 7, 0}, {15, 0, 7, 0}, {15, 1, 7, 0},
+	{16, 0, 15, 8}, {16, 1, 15, 8}, {17, 0, 15, 8}, {17, 1, 15, 8}, {18, 0, 7, 0}, {18, 1, 7, 0},
+	{19, 0, 7, 0}, {19, 1, 1, 0}, {20, 0, 7, 0}, {20, 1, 7, 0}, {21, 0, 7, 0}, {21, 1, 7, 0},
+	{22, 0, 6, 6}, {22, 1, 6, 6}, {23, 0, 15, 0},
+}
+
+// pickSize is a random size of the set, -1 for none.
+func pickSize(rng *rand.Rand, set uint32) int {
+	var sizes []int
+	for z := range 4 {
+		if set>>z&1 == 1 {
+			sizes = append(sizes, z)
+		}
+	}
+	if len(sizes) == 0 {
+		return -1
+	}
+	return sizes[rng.IntN(len(sizes))]
+}
+
+// randomAdvInsn is an AdvSIMD integer instruction kwemu runs.
+func randomAdvInsn(rng *rand.Rand) uint32 {
+	n, m := uint32(rng.IntN(16)), uint32(rng.IntN(16))
+	d := uint32(16 + rng.IntN(16))
+	q := uint32(rng.IntN(2))
+	for {
+		switch rng.IntN(10) {
+		case 0, 1, 2, 3, 4: // three same, vector
+			t := advThreeSame[rng.IntN(len(advThreeSame))]
+			z := pickSize(rng, t.vec)
+			if z == 3 {
+				q = 1
+			}
+			return q<<30 | t.u<<29 | 0x0e200400 | uint32(z)<<22 | m<<16 | t.opcode<<11 | n<<5 | d
+		case 5: // three same, scalar
+			t := advThreeSame[rng.IntN(len(advThreeSame))]
+			z := pickSize(rng, t.scalar)
+			if z < 0 {
+				continue
+			}
+			return t.u<<29 | 0x5e200400 | uint32(z)<<22 | m<<16 | t.opcode<<11 | n<<5 | d
+		case 6: // across lanes: SADDLV/UADDLV, ADDV, [SU]MAXV, [SU]MINV
+			op := []uint32{0b00011, 0b11011, 0b01010, 0b11010}[rng.IntN(4)]
+			u := uint32(rng.IntN(2))
+			if op == 0b11011 {
+				u = 0
+			}
+			z := uint32(rng.IntN(3))
+			if z == 2 {
+				q = 1
+			}
+			return q<<30 | u<<29 | 0x0e300800 | z<<22 | op<<12 | n<<5 | d
+		default: // copy
+			z := uint32(rng.IntN(4))
+			imm5 := uint32(rng.IntN(16>>z))<<(z+1) | 1<<z
+			switch rng.IntN(6) {
+			case 0: // DUP (element)
+				if z == 3 {
+					q = 1
+				}
+				return q<<30 | 0x0e000400 | imm5<<16 | n<<5 | d
+			case 1: // INS (element)
+				imm4 := uint32(rng.IntN(16>>z)) << z
+				return 0x6e000400 | imm5<<16 | imm4<<11 | n<<5 | d
+			case 2: // INS (general)
+				return 0x4e001c00 | imm5<<16 | uint32(rng.IntN(9))<<5 | d
+			case 3: // SMOV
+				if z == 3 {
+					continue
+				}
+				if z == 2 {
+					q = 1
+				}
+				return q<<30 | 0x0e002c00 | imm5<<16 | n<<5 | uint32(20+rng.IntN(8))
+			case 4: // UMOV
+				q = 0
+				if z == 3 {
+					q = 1
+				}
+				return q<<30 | 0x0e003c00 | imm5<<16 | n<<5 | uint32(20+rng.IntN(8))
+			default: // DUP (element), scalar
+				return 0x5e000400 | imm5<<16 | n<<5 | d
+			}
+		}
 	}
 }

@@ -14,6 +14,7 @@ func init() {
 	// instructions that need them are translated with (x86fp.go).
 	_, _, ecx, _ := cpuid(1, 0)
 	x86SSE41 = ecx&(1<<19) != 0
+	x86SSSE3 = ecx&(1<<9) != 0
 	const osxsave, fma = 1 << 27, 1 << 12
 	x86FMA = ecx&osxsave != 0 && ecx&fma != 0 && xgetbv0()&6 == 6
 }

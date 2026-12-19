@@ -454,6 +454,66 @@ func TestX86VerifyRefusesMissingFeatures(t *testing.T) {
 	}
 }
 
+// The AdvSIMD forms: 16-byte moves of XMM registers to and from the
+// guest's V registers only, of written registers only; integer SSE needs
+// no MXCSR of the guest's.
+func TestX86VerifyRefusesAdvSIMD(t *testing.T) {
+	block := func(body func(b *rb)) translation {
+		var b rb
+		b.prologue(1)
+		b.a.load(true, r9, memOf(xS, 8*miscVRegs))
+		body(&b)
+		b.end()
+		return b.tr(1)
+	}
+	ok := block(func(b *rb) {
+		b.a.movdquLoad(0, vlo(1))
+		b.a.movdquLoad(1, vlo(2))
+		b.a.p(pADDB, 0, 1)
+		b.a.pmovmskb(rax, 0)
+		b.a.store(true, gmem(3), rax)
+		b.a.movdquStore(vlo(3), 0)
+	})
+	if err := x86Verify(0x401000, ok, 0, false); err != nil {
+		t.Fatalf("the well-formed block: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		tr   translation
+	}{
+		{"a load of the state into an XMM register", block(func(b *rb) {
+			b.a.movdquLoad(0, memOf(xS, 8*miscVRegs))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"a store of an XMM register into the state", block(func(b *rb) {
+			b.a.movdquLoad(0, vlo(1))
+			b.a.movdquStore(memOf(xS, 8*miscVRegs), 0)
+		})},
+		{"a store of an XMM register to unchecked memory", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.movdquLoad(0, vlo(1))
+			b.a.movdquStore(memOf(rax, 0), 0)
+		})},
+		{"a load past the V registers", block(func(b *rb) {
+			b.a.movdquLoad(0, memOf(r9, 512))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"a store of an XMM register not written", block(func(b *rb) {
+			b.a.movdquStore(vlo(3), 5)
+		})},
+		{"a copy of an XMM register not written", block(func(b *rb) {
+			b.a.movdqa(0, 6)
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"PMOVMSKB into a register blocks do not write", block(func(b *rb) {
+			b.a.movdquLoad(0, vlo(1))
+			b.a.pmovmskb(rbx, 0)
+		})},
+	} {
+		expectRefusedHole(t, c.name, c.tr, false)
+	}
+}
+
 // I: a displacement near 2^31, whose end wrapped negative in 32-bit
 // arithmetic: an access far past the checked page, or the V registers.
 func TestHoleDisplacementWrap(t *testing.T) {
@@ -466,11 +526,25 @@ func TestHoleDisplacementWrap(t *testing.T) {
 	b.end()
 	expectRefusedHole(t, "a store at [page + offset + 0x7ffffffc] after an 8-byte check", b.tr(1), false)
 
-	var c rb
-	c.prologue(1)
-	c.a.load(true, r9, memOf(xS, 8*miscVRegs))
-	c.a.load(true, rax, gmem(1))
-	c.a.store(true, memOf(r9, 0x7ffffffc), rax)
-	c.end()
-	expectRefusedHole(t, "an 8-byte store at [V registers + 0x7ffffffc]", c.tr(1), false)
+	for _, store := range []bool{false, true} {
+		var b rb
+		b.prologue(1)
+		b.a.load(true, r9, memOf(xS, 8*miscVRegs))
+		b.a.movdquLoad(0, vlo(1))
+		if store {
+			b.a.movdquStore(memOf(r9, 0x7ffffff8), 0)
+		} else {
+			b.a.movdquLoad(1, memOf(r9, 0x7ffffff8))
+			b.a.movdquStore(vlo(2), 1)
+		}
+		b.end()
+		expectRefusedHole(t, "a 16-byte access at [V registers + 0x7ffffff8]", b.tr(1), false)
+		var c rb
+		c.prologue(1)
+		c.a.load(true, r9, memOf(xS, 8*miscVRegs))
+		c.a.load(true, rax, gmem(1))
+		c.a.store(true, memOf(r9, 0x7ffffffc), rax)
+		c.end()
+		expectRefusedHole(t, "an 8-byte store at [V registers + 0x7ffffffc]", c.tr(1), false)
+	}
 }

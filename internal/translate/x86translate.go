@@ -32,6 +32,10 @@ const (
 // them are kwemu's elsewhere.
 var x86SSE41, x86FMA bool
 
+// x86SSSE3: the host has PSHUFB (host_amd64.go), which the AdvSIMD
+// pairwise operations need (x86adv.go).
+var x86SSSE3 bool
+
 // x86Ref is a JMP or Jcc to a stub: the rel32 at at.
 type x86Ref struct {
 	at   int
@@ -76,6 +80,11 @@ func x86Translatable(i insn) bool {
 		}
 		if !ok {
 			_, ok = decodeFPSem(i.word)
+		}
+		if !ok {
+			var s advSem
+			s, ok = decodeAdv(i.word)
+			ok = ok && x86AdvOK(s)
 		}
 		return ok
 	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
@@ -506,9 +515,11 @@ func (b *xbuilder) insn(i insn) bool {
 			b.semInsn(s)
 		} else if v, ok := decodeVec(i.word); ok {
 			b.vecInsn(v)
-		} else {
-			f, _ := decodeFPSem(i.word)
+		} else if f, ok := decodeFPSem(i.word); ok {
 			b.fpInsn(f)
+		} else {
+			s, _ := decodeAdv(i.word)
+			b.advInsn(s)
 		}
 	case opNOP:
 	case opADR:

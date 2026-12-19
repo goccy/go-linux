@@ -46,6 +46,8 @@ const (
 	xSSEFromGen // an XMM register written from general register rm
 	xSSEToGen   // general register reg written from an XMM register
 	xSSEFlags   // UCOMIS, COMIS: ZF, PF, CF of a compare, the rest cleared
+	xSSELoad    // MOVDQU xmm, [m]: 16 bytes
+	xSSEStore   // MOVDQU [m], xmm
 )
 
 // xinsn is a decoded instruction.
@@ -65,8 +67,10 @@ type xinsn struct {
 	// xLoadExt: how it extends.
 	signed bool
 	rel    int // xJcc, xJmp, xLea with rip: target position
-	// SSE: the XMM registers (bits) it reads and writes.
+	// SSE: the XMM registers (bits) it reads and writes, and whether it
+	// depends on MXCSR (floating point: its rounding, its flags).
 	xread, xwrite uint8
+	mxcsr         bool
 }
 
 // decodeX86 decodes the instruction at code[p:].
@@ -342,6 +346,29 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 	return i, true
 }
 
+// sseInt are the SSE2 integer operations (66 0F op, XMM registers) the
+// AdvSIMD translation (x86adv.go) makes, sse38 those of 66 0F 38 op with
+// the feature each needs (SSSE3 0, SSE4.1 1).
+var sseInt = map[byte]bool{
+	0xd4: true, 0xfc: true, 0xfd: true, 0xfe: true, // PADDQ, B, W, D
+	0xf8: true, 0xf9: true, 0xfa: true, 0xfb: true, // PSUBB, W, D, Q
+	0xdc: true, 0xdd: true, 0xd8: true, 0xd9: true, // PADDUS, PSUBUS
+	0xec: true, 0xed: true, 0xe8: true, 0xe9: true, // PADDS, PSUBS
+	0x74: true, 0x75: true, 0x76: true, // PCMPEQ
+	0x64: true, 0x65: true, 0x66: true, // PCMPGT
+	0xdb: true, 0xdf: true, 0xeb: true, 0xef: true, // PAND, PANDN, POR, PXOR
+	0xde: true, 0xda: true, 0xee: true, 0xea: true, // PMAXUB, PMINUB, PMAXSW, PMINSW
+	0xd5: true, 0xe0: true, 0xe3: true, // PMULLW, PAVGB, PAVGW
+	0x6c: true, 0x6d: true, 0x62: true, // PUNPCKLQDQ, PUNPCKHQDQ, PUNPCKLDQ
+}
+
+var sse38 = map[byte]uint8{
+	0x00: 0,                            // PSHUFB
+	0x3c: 1, 0x3e: 1, 0x3d: 1, 0x3f: 1, // PMAXSB, UW, SD, UD
+	0x38: 1, 0x3a: 1, 0x39: 1, 0x3b: 1, // PMINSB, UW, SD, UD
+	0x40: 1, // PMULLD
+}
+
 // decodeSSE decodes the SSE and FMA instructions x86asm.go makes for
 // x86fp.go, where code[p:] starts with one (sse): with a mandatory
 // prefix, REX, 0F and an opcode, or VEX (C4). Each names XMM0-7 only
@@ -369,7 +396,7 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 			return i, false, true
 		}
 		d, s2 := mr>>3&7, mr&7
-		i.op, i.len = xSSE, 5
+		i.op, i.len, i.mxcsr = xSSE, 5, true
 		i.xread, i.xwrite = 1<<d|1<<vvvv|1<<s2, 1<<d
 		return i, true, true
 	}
@@ -389,6 +416,42 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	}
 	op := code[q+1]
 	q += 2
+	// MOVDQU of V registers: [base + disp], REX.B for the base.
+	if prefix == 0xf3 && (op == 0x6f || op == 0x7f) {
+		if !at(1) || rex&^1 != 0x40 && rex != 0 {
+			return xinsn{}, false, true
+		}
+		mr := code[q]
+		q++
+		mod, reg, rm := mr>>6, xreg(mr>>3&7), xreg(mr&7)
+		if mod == 3 || rm == 4 || mod == 0 && rm == 5 {
+			return xinsn{}, false, true
+		}
+		i.isMem = true
+		i.m = mem{base: rm | xreg(rex&1)<<3, index: rsp, scale: 1}
+		switch mod {
+		case 0:
+		case 1:
+			if !at(1) {
+				return xinsn{}, false, true
+			}
+			i.m.disp = int32(int8(code[q]))
+			q++
+		default:
+			if !at(4) {
+				return xinsn{}, false, true
+			}
+			i.m.disp = int32(binary.LittleEndian.Uint32(code[q:]))
+			q += 4
+		}
+		if op == 0x6f {
+			i.op, i.xwrite = xSSELoad, 1<<reg
+		} else {
+			i.op, i.xread = xSSEStore, 1<<reg
+		}
+		i.len = q - p
+		return i, true, true
+	}
 	modrm := func() (reg, rm xreg, ok bool) {
 		if !at(1) || code[q]>>6 != 3 {
 			return 0, 0, false
@@ -405,7 +468,25 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 		genRM
 	)
 	gen := none
+	shiftImm := false
 	switch {
+	case prefix == 0x66 && (sseInt[op] || op == 0x6f): // 6F: MOVDQA xmm, xmm
+		i.op = xSSE
+	case prefix == 0x66 && op == 0x38:
+		if !at(1) {
+			return xinsn{}, false, true
+		}
+		need, ok := sse38[code[q]]
+		if !ok || need == 0 && !x86SSSE3 || need == 1 && !x86SSE41 {
+			return xinsn{}, false, true
+		}
+		q++
+		i.op = xSSE
+	case prefix == 0x66 && (op == 0x71 || op == 0x72 || op == 0x73):
+		// PSRL, PSRA, PSLL by imm8 (/2, /4, /6), PSRLDQ, PSLLDQ (/3, /7).
+		i.op, shiftImm = xSSE, true
+	case prefix == 0x66 && op == 0xd7: // PMOVMSKB r32, xmm
+		i.op, gen = xSSEToGen, genReg
 	case prefix == 0x66 && op == 0x6e:
 		i.op, gen = xSSEFromGen, genRM
 	case prefix == 0x66 && op == 0x7e:
@@ -432,6 +513,17 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	reg, rm, ok := modrm()
 	if !ok {
 		return xinsn{}, false, true
+	}
+	if shiftImm {
+		ext := byte(reg)
+		valid := op == 0x71 && (ext == 2 || ext == 4 || ext == 6) || op == 0x72 && (ext == 2 || ext == 4 || ext == 6) || op == 0x73 && (ext == 2 || ext == 3 || ext == 6 || ext == 7)
+		if !valid || rex != 0 || !at(1) {
+			return xinsn{}, false, true
+		}
+		q++
+		i.xread, i.xwrite = 1<<rm, 1<<rm
+		i.len = q - p
+		return i, true, true
 	}
 	// REX: W and the general register's extension only.
 	switch {
@@ -461,6 +553,8 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 		i.xread = 1 << rm
 	case i.op == xSSEFlags:
 		i.xread = 1<<reg | 1<<rm
+	case prefix == 0x66 && op == 0x6f:
+		i.xread, i.xwrite = 1<<rm, 1<<reg
 	default:
 		i.xread, i.xwrite = 1<<reg|1<<rm, 1<<reg
 	}
@@ -473,6 +567,8 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 		}
 		q++
 	}
+	// Floating point: arithmetic, conversions, compares, ROUNDS.
+	i.mxcsr = prefix == 0xf2 || prefix == 0xf3 || op == 0x2e || op == 0x2f || op == 0x3a
 	i.len = q - p
 	return i, true, true
 }

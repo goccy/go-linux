@@ -874,9 +874,12 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		return all(r)
 	case xLfence:
 		return all(r)
-	case xSSE, xSSEFromGen, xSSEToGen, xSSEFlags:
-		if !r.fp {
-			return nil, v.fail(k, "SSE where the guest's MXCSR may not be loaded")
+	case xSSE, xSSEFromGen, xSSEToGen, xSSEFlags, xSSELoad, xSSEStore:
+		if i.mxcsr && !r.fp {
+			return nil, v.fail(k, "floating point where the guest's MXCSR may not be loaded")
+		}
+		if (i.op == xSSELoad || i.op == xSSEStore) && !vregsAccess(&r, i.m, 16) {
+			return nil, v.fail(k, "an XMM register's access to other than the guest's V registers")
 		}
 		if i.xread&^r.xmm != 0 {
 			return nil, v.fail(k, "a read of an XMM register the block has not written")
