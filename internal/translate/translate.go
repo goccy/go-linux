@@ -44,9 +44,16 @@ const (
 	stubBudget          // x17 = the block's host address: exitBudget
 	stubLoopIRQ         // x17 = the block's host address: exitLoopIRQ
 	stubMiss            // x17 = an access's host address: exitMiss
-	stubFPLoad          // x17 = return address: the guest's FPCR and FPSR into the host's
+	stubFPLoad          // x17 (amd64: rdx) = return address: the guest's FPCR and FPSR into the host's
 	stubStep            // x17 = a site of an instruction for Go to run: exitStep
 	stubUnlinked        // x17 = a link slot: dispatch to its pc and link it
+	// amd64 only (x86stubs.go), rdx = return address: MXCSR kept in the
+	// state with its flags cleared; rounding toward zero; back to the
+	// kept one with eax's flags added; and eax = its flags.
+	stubFPSave
+	stubFPRoundZero
+	stubFPDone
+	stubFPFlags
 	// stubPageCache: the first of 12 (stubPageCacheOf), x16 = an access's
 	// address, x17 = its site, where it goes on with x17 its page, x27
 	// = its page cache: the TLB check, and the cache filled.

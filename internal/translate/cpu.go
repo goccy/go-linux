@@ -211,6 +211,7 @@ func New(codeMemory int64) (*CPU, error) {
 	c.st.clearTLB()
 	c.st.clearPageCaches()
 	c.st.clearJump()
+	c.st.misc[miscMXCSRSave] = mxcsrMasked
 	return c, nil
 }
 
@@ -1760,3 +1761,7 @@ func (c *CPU) storeRange(w uint32) (lo, hi uint64, ok bool) {
 	}
 	return 0, 0, false
 }
+
+// mxcsrMasked is an MXCSR with every exception masked, rounding to
+// nearest (Go's), the first value of the state's miscMXCSRSave.
+const mxcsrMasked = 0x1f80

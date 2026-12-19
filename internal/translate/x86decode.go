@@ -40,6 +40,12 @@ const (
 	xLea          // reg = address of m (8d), m may be RIP-relative
 	xCmc          // f5
 	xRet          // c3
+	xLfence       // 0f ae e8
+	// SSE and FMA (x86sse below), on XMM0-7 and registers only:
+	xSSE        // XMM registers written from XMM registers
+	xSSEFromGen // an XMM register written from general register rm
+	xSSEToGen   // general register reg written from an XMM register
+	xSSEFlags   // UCOMIS, COMIS: ZF, PF, CF of a compare, the rest cleared
 )
 
 // xinsn is a decoded instruction.
@@ -59,10 +65,15 @@ type xinsn struct {
 	// xLoadExt: how it extends.
 	signed bool
 	rel    int // xJcc, xJmp, xLea with rip: target position
+	// SSE: the XMM registers (bits) it reads and writes.
+	xread, xwrite uint8
 }
 
 // decodeX86 decodes the instruction at code[p:].
 func decodeX86(code []byte, p int) (xinsn, bool) {
+	if i, ok, sse := decodeSSE(code, p); sse {
+		return i, ok
+	}
 	var i xinsn
 	q := p
 	at := func(n int) bool { return q+n <= len(code) }
@@ -298,6 +309,10 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 		case b1 >= 0x80 && b1 <= 0x8f:
 			ok = rex == 0 && imm32()
 			i.op, i.cc = xJcc, xcond(b1-0x80)
+		case b1 == 0xae:
+			ok = rex == 0 && at(1) && code[q] == 0xe8
+			q++
+			i.op = xLfence
 		}
 	}
 	if !ok {
@@ -325,4 +340,139 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 		return xinsn{}, false
 	}
 	return i, true
+}
+
+// decodeSSE decodes the SSE and FMA instructions x86asm.go makes for
+// x86fp.go, where code[p:] starts with one (sse): with a mandatory
+// prefix, REX, 0F and an opcode, or VEX (C4). Each names XMM0-7 only
+// (no REX bit extends an XMM register) and no memory; FMA and ROUNDS
+// only where the host has them (x86FMA, x86SSE41): elsewhere they fault.
+func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
+	q := p
+	at := func(n int) bool { return q+n <= len(code) }
+	if !at(1) {
+		return i, false, false
+	}
+	if code[q] == 0xc4 {
+		// VEX: C4 [R X B 00010] [W vvvv L 01] op ModRM (VFM*231SD/SS).
+		if !at(5) {
+			return i, false, true
+		}
+		b1, b2, op, mr := code[q+1], code[q+2], code[q+3], code[q+4]
+		vvvv := ^b2 >> 3 & 15
+		if !x86FMA || b1 != 0xe2 || b2&7 != 1 || vvvv >= 8 || mr>>6 != 3 {
+			return i, false, true
+		}
+		switch op {
+		case fmaAdd, fmaSub, fmaNAdd, fmaNSub:
+		default:
+			return i, false, true
+		}
+		d, s2 := mr>>3&7, mr&7
+		i.op, i.len = xSSE, 5
+		i.xread, i.xwrite = 1<<d|1<<vvvv|1<<s2, 1<<d
+		return i, true, true
+	}
+	var prefix byte
+	switch code[q] {
+	case 0x66, 0xf2, 0xf3:
+		prefix = code[q]
+		q++
+	}
+	var rex byte
+	if at(1) && code[q]&0xf0 == 0x40 {
+		rex = code[q]
+		q++
+	}
+	if !at(2) || code[q] != 0x0f {
+		return i, false, prefix == 0xf2 || prefix == 0xf3
+	}
+	op := code[q+1]
+	q += 2
+	modrm := func() (reg, rm xreg, ok bool) {
+		if !at(1) || code[q]>>6 != 3 {
+			return 0, 0, false
+		}
+		mr := code[q]
+		q++
+		return xreg(mr >> 3 & 7), xreg(mr & 7), true
+	}
+	// gen: which ModRM field is a general register (REX.R or REX.B may
+	// extend it, and REX.W size it); 0 for none.
+	const (
+		none = iota
+		genReg
+		genRM
+	)
+	gen := none
+	switch {
+	case prefix == 0x66 && op == 0x6e:
+		i.op, gen = xSSEFromGen, genRM
+	case prefix == 0x66 && op == 0x7e:
+		i.op, gen = xSSEToGen, genRM
+	case (prefix == 0xf2 || prefix == 0xf3) && op == 0x2a:
+		i.op, gen = xSSEFromGen, genRM
+	case (prefix == 0xf2 || prefix == 0xf3) && op == 0x2c:
+		i.op, gen = xSSEToGen, genReg
+	case (prefix == 0xf2 || prefix == 0xf3) && (op == sseSqrt || op == sseAdd || op == sseMul || op == sseCvt || op == sseSub || op == sseDiv):
+		i.op = xSSE
+	case (prefix == 0 || prefix == 0x66) && (op == 0x2e || op == 0x2f):
+		i.op = xSSEFlags
+	case prefix == 0x66 && op == 0x3a:
+		if !x86SSE41 || !at(1) || (code[q] != 0x0a && code[q] != 0x0b) {
+			return i, false, true
+		}
+		q++
+		i.op = xSSE
+	case prefix == 0:
+		return i, false, false // another two-byte opcode: decodeX86's
+	default:
+		return i, false, true
+	}
+	reg, rm, ok := modrm()
+	if !ok {
+		return xinsn{}, false, true
+	}
+	// REX: W and the general register's extension only.
+	switch {
+	case rex&0x02 != 0, // X
+		rex&0x04 != 0 && gen != genReg,
+		rex&0x01 != 0 && gen != genRM,
+		rex&0x08 != 0 && gen == none:
+		return xinsn{}, false, true
+	}
+	i.w = rex&8 != 0
+	switch gen {
+	case genReg:
+		i.reg = reg | xreg(rex>>2&1)<<3
+	case genRM:
+		i.rm = rm | xreg(rex&1)<<3
+	}
+	// The XMM registers: reg's and rm's that are no general register.
+	// A write of part of one (all but MOVD/MOVQ to one) reads it too.
+	switch {
+	case i.op == xSSEFromGen && op == 0x6e:
+		i.xwrite = 1 << reg
+	case i.op == xSSEFromGen:
+		i.xread, i.xwrite = 1<<reg, 1<<reg
+	case i.op == xSSEToGen && gen == genRM:
+		i.xread = 1 << reg
+	case i.op == xSSEToGen:
+		i.xread = 1 << rm
+	case i.op == xSSEFlags:
+		i.xread = 1<<reg | 1<<rm
+	default:
+		i.xread, i.xwrite = 1<<reg|1<<rm, 1<<reg
+	}
+	if i.op == xSSEToGen && gen == genRM {
+		i.reg = i.rm // the general register written
+	}
+	if op == 0x3a {
+		if !at(1) || code[q] > 15 {
+			return xinsn{}, false, true
+		}
+		q++
+	}
+	i.len = q - p
+	return i, true, true
 }

@@ -348,6 +348,8 @@ const (
 	ccA  xcond = 0x7
 	ccS  xcond = 0x8 // SF
 	ccNS xcond = 0x9
+	ccP  xcond = 0xa // PF
+	ccNP xcond = 0xb
 	ccL  xcond = 0xc // SF != OF
 	ccGE xcond = 0xd
 	ccLE xcond = 0xe // ZF | SF != OF
@@ -420,3 +422,127 @@ func (a *xasm) leaRIP(d xreg, target int) int {
 }
 
 func (a *xasm) ret() { a.byte1(0xc3) }
+
+// lfence: no later instruction runs, even speculatively, before every
+// earlier one is done.
+func (a *xasm) lfence() { a.byte1(0x0f, 0xae, 0xe8) }
+
+// ---- SSE ----------------------------------------------------------------
+
+// xmmOp emits a legacy SSE instruction: an optional mandatory prefix (0
+// for none), REX (w: 64-bit general operand), 0F, the opcode bytes, and
+// a register-direct ModRM of reg and rm.
+func (a *xasm) xmmOp(prefix byte, w bool, opcode []byte, reg, rm xreg) {
+	if prefix != 0 {
+		a.byte1(prefix)
+	}
+	a.rex(w, reg, 0, rm, false)
+	a.byte1(0x0f)
+	a.byte1(opcode...)
+	a.modrmReg(reg, rm)
+}
+
+// xmmMem is xmmOp with a memory operand (LDMXCSR, STMXCSR: stubs only).
+func (a *xasm) xmmMem(prefix byte, w bool, opcode []byte, reg xreg, m mem) {
+	if prefix != 0 {
+		a.byte1(prefix)
+	}
+	a.rex(w, reg, m.index, m.base, false)
+	a.byte1(0x0f)
+	a.byte1(opcode...)
+	a.modrmMem(reg, m)
+}
+
+// fpPrefix is the mandatory prefix of a scalar single (F3) or double
+// (F2) operation.
+func fpPrefix(double bool) byte {
+	if double {
+		return 0xf2
+	}
+	return 0xf3
+}
+
+// movqToX: x = r (MOVQ, or MOVD for 32 bits), the rest of x cleared.
+func (a *xasm) movqToX(w bool, x, r xreg) { a.xmmOp(0x66, w, []byte{0x6e}, x, r) }
+
+// movqFromX: r = the low 64 (or 32, zero-extended) bits of x.
+func (a *xasm) movqFromX(w bool, r, x xreg) { a.xmmOp(0x66, w, []byte{0x7e}, x, r) }
+
+// Scalar arithmetic, by opcode.
+const (
+	sseSqrt = 0x51
+	sseAdd  = 0x58
+	sseMul  = 0x59
+	sseCvt  = 0x5a // CVTSD2SS (F2), CVTSS2SD (F3)
+	sseSub  = 0x5c
+	sseDiv  = 0x5e
+)
+
+// arithS: d = d op s, a scalar single or double.
+func (a *xasm) arithS(double bool, op byte, d, s xreg) {
+	a.xmmOp(fpPrefix(double), false, []byte{op}, d, s)
+}
+
+// ucomis / comis: the flags of d and s compared (COMIS raises invalid
+// on any NaN, UCOMIS on a signalling one): unordered ZF PF CF, less CF,
+// equal ZF.
+func (a *xasm) ucomis(double, signalling bool, d, s xreg) {
+	var prefix byte
+	if double {
+		prefix = 0x66
+	}
+	op := byte(0x2e)
+	if signalling {
+		op = 0x2f
+	}
+	a.xmmOp(prefix, false, []byte{op}, d, s)
+}
+
+// cvtsi2s: x = the signed integer in r (64-bit if w), rounded by MXCSR.
+func (a *xasm) cvtsi2s(double, w bool, x, r xreg) { a.xmmOp(fpPrefix(double), w, []byte{0x2a}, x, r) }
+
+// cvtts2si: r = x truncated to a signed integer (64-bit if w); the
+// least integer, and invalid, where it does not fit.
+func (a *xasm) cvtts2si(double, w bool, r, x xreg) { a.xmmOp(fpPrefix(double), w, []byte{0x2c}, r, x) }
+
+// rounds: d = s rounded to an integral value by mode (ROUNDSD/ROUNDSS,
+// SSE4.1): 0 nearest even, 1 down, 2 up, 3 toward zero, 4 MXCSR's;
+// with 8, no inexact.
+func (a *xasm) rounds(double bool, d, s xreg, mode uint8) {
+	op := byte(0x0a)
+	if double {
+		op = 0x0b
+	}
+	a.xmmOp(0x66, false, []byte{0x3a, op}, d, s)
+	a.byte1(mode)
+}
+
+// ldmxcsr / stmxcsr: MXCSR from or to the 32 bits at m.
+func (a *xasm) ldmxcsr(m mem) { a.xmmMem(0, false, []byte{0xae}, 2, m) }
+func (a *xasm) stmxcsr(m mem) { a.xmmMem(0, false, []byte{0xae}, 3, m) }
+
+// FMA forms (VFMADD231 and kin): d = ±(s1 * s2) ± d.
+const (
+	fmaAdd  = 0xb9 // d + s1*s2
+	fmaSub  = 0xbb // s1*s2 - d
+	fmaNAdd = 0xbd // d - s1*s2
+	fmaNSub = 0xbf // -(s1*s2) - d
+)
+
+// fma231 emits VFxxx231SD or SS d, s1, s2 (VEX.LIG.66.0F38, W1 for
+// double).
+func (a *xasm) fma231(double bool, op byte, d, s1, s2 xreg) {
+	r, b := byte(1), byte(1) // VEX stores R and B inverted
+	if d >= 8 {
+		r = 0
+	}
+	if s2 >= 8 {
+		b = 0
+	}
+	w := byte(0)
+	if double {
+		w = 1
+	}
+	a.byte1(0xc4, r<<7|1<<6|b<<5|0x02, w<<7|(^byte(s1)&15)<<3|0x01, op)
+	a.modrmReg(d, s2)
+}

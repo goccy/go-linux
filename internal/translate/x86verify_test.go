@@ -208,22 +208,43 @@ func TestX86PatchLink(t *testing.T) {
 	}
 }
 
-// The stubs are of the decoder's instructions, and each stub's offset
+// The stubs are of the decoder's instructions, but for their LDMXCSR and
+// STMXCSR of the state (which blocks never have), and each stub's offset
 // starts one of them.
 func TestX86StubsDecode(t *testing.T) {
 	code, entry, offs := x86StubCode()
 	starts := map[int]bool{}
 	for p := 0; p < len(code); {
-		i, ok := decodeX86(code, p)
-		if !ok {
+		n := 0
+		if i, ok := decodeX86(code, p); ok {
+			n = i.len
+		} else if m, ok := mxcsrAccess(code, p); ok {
+			n = m
+		} else {
 			t.Fatalf("undecodable stub code at %d", p)
 		}
 		starts[p] = true
-		p += i.len
+		p += n
 	}
-	for _, s := range []int{stubExit, stubDispatch, stubBudget, stubLoopIRQ, stubMiss, stubStep, stubUnlinked} {
+	for _, s := range []int{stubExit, stubDispatch, stubBudget, stubLoopIRQ, stubMiss, stubStep, stubUnlinked, stubFPLoad, stubFPSave, stubFPRoundZero, stubFPDone, stubFPFlags} {
 		if !starts[offs[s]] || offs[s] == entry {
 			t.Errorf("stub %d at %d starts no instruction of its own", s, offs[s])
 		}
 	}
+}
+
+// mxcsrAccess gives the length of LDMXCSR or STMXCSR [r15 + disp] at
+// code[p:], the stubs' (x86asm.go).
+func mxcsrAccess(code []byte, p int) (int, bool) {
+	c := code[p:]
+	if len(c) < 5 || c[0] != 0x41 || c[1] != 0x0f || c[2] != 0xae {
+		return 0, false
+	}
+	switch c[3] {
+	case 0x57, 0x5f: // mod 01 (disp8), reg 2 or 3, rm 7 (r15)
+		return 5, true
+	case 0x97, 0x9f: // mod 10 (disp32)
+		return 8, len(c) >= 8
+	}
+	return 0, false
 }

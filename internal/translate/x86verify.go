@@ -91,6 +91,7 @@ const (
 	xkChecked       // a TLB entry's page whose tag matched (org, woff, last)
 	xkCode          // the address of block position cval
 	xkVRegs         // the address of the guest's V registers (miscVRegs)
+	xkFPState       // miscFPState: whether the guest's MXCSR is loaded, to test only
 )
 
 // Annotations of a guest value derived from an access's address (org:
@@ -129,6 +130,8 @@ const (
 	fBudget  // the charge of the budget
 	fTest    // TEST reg, reg (reg, ver, w)
 	fCmpM1   // CMP reg, -1 (reg, ver, w)
+	fStub    // a floating-point stub's own (x86stubs.go)
+	fFPState // TEST of miscFPState
 )
 
 type xflags struct {
@@ -149,6 +152,14 @@ type xregs struct {
 	r        [9]xval
 	f        xflags
 	refunded int
+	// xmm: the XMM registers (bits; 0-7) that hold guest values on
+	// every path: written in the block before (at its start they hold
+	// the host's).
+	xmm uint8
+	// fp: the guest's MXCSR is loaded on every path (stubFPLoad ran, or
+	// miscFPState tested nonzero), which SSE needs: the host's may be
+	// any.
+	fp bool
 }
 
 // xScratch are the scratch registers, in the order of xregs.r.
@@ -202,6 +213,14 @@ func (a *xregs) join(b *xregs) bool {
 	}
 	if a.f != b.f && a.f.k != fUnknown {
 		a.f = xflags{}
+		changed = true
+	}
+	if x := a.xmm & b.xmm; x != a.xmm {
+		a.xmm = x
+		changed = true
+	}
+	if a.fp && !b.fp {
+		a.fp = false
 		changed = true
 	}
 	return changed
@@ -360,6 +379,15 @@ func (v *x86verifier) targets(k int) (tgts, error) {
 	}
 	switch i.op {
 	case xJmp:
+		if fpStub(v.stub[k]) {
+			// A call: it returns to where rdx points, the LEA right
+			// before it.
+			if k == 0 || v.ins[k-1].op != xLea || !v.ins[k-1].rip || v.ins[k-1].reg != rdx {
+				return tgts{}, v.fail(k, "a call of a floating-point stub without its return address right before it")
+			}
+			t, err := at(v.ins[k-1].rel)
+			return tgts{n: 1, t: [2]int32{t}}, err
+		}
 		if v.stub[k] >= 0 {
 			return tgts{}, nil
 		}
@@ -516,7 +544,9 @@ func tlbPlace(m mem, plus int32) (int32, bool) {
 
 // hostFlags says whether the flags are of the runtime's own operations
 // (the budget, a TLB tag), which must not reach a guest value.
-func hostFlags(f xflags) bool { return f.k == fBudget || f.k == fTag }
+func hostFlags(f xflags) bool {
+	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState
+}
 
 // halfX86 is the TLB half (tlbOffset: read, tlbOffset+16: write) of a
 // place in a set.
@@ -666,6 +696,10 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		return v.wrote(k, &r, i.rm, fresh(), all)
 	case xTest, xTestImm:
 		g := i.rm
+		if get(g).k == xkFPState && i.op == xTest && i.reg == g {
+			r.f = xflags{k: fFPState, reg: g}
+			return all(r)
+		}
 		if err := guestIn(g); err != nil {
 			// The interrupt word's test.
 			if get(g).k == xkIRQ && i.op == xTest && i.reg == g {
@@ -802,8 +836,59 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 	case xJcc:
 		return v.jcc(k, r)
 	case xJmp:
+		if s := v.stub[k]; fpStub(s) {
+			// It returns where rdx points: to the LEA's target (targets),
+			// an LFENCE, which a misprediction of the stub's JMP rdx
+			// reaches too (every return is to one): nothing runs there
+			// on what another place's registers held.
+			ret := v.ins[k-1].rel
+			if x := get(rdx); x.k != xkCode || x.cval != uint64(ret) {
+				return nil, v.fail(k, "a call of a floating-point stub with rdx not its return address")
+			}
+			if t := int(v.tg[k].t[0]); v.ins[t].op != xLfence {
+				return nil, v.fail(k, "a floating-point stub's return to other than an LFENCE")
+			}
+			if s == stubFPDone && !isGuestVal(get(rax)) {
+				return nil, v.fail(k, "flags for stubFPDone that are no guest value")
+			}
+			if s == stubFPLoad {
+				r.fp = true
+			}
+			// rax (fpFlags: MXCSR's flags, a guest value), rcx, rdx
+			// and the flags are the stub's.
+			unknown := xval{k: xkUnknown, ver: -1}
+			r.set(rax, unknown)
+			if s == stubFPFlags {
+				r.set(rax, fresh())
+			}
+			r.set(rcx, unknown)
+			r.set(rdx, unknown)
+			r.f = xflags{k: fStub}
+			return all(r)
+		}
 		if s := v.stub[k]; s >= 0 {
 			return nil, v.toStub(k, r, s)
+		}
+		return all(r)
+	case xLfence:
+		return all(r)
+	case xSSE, xSSEFromGen, xSSEToGen, xSSEFlags:
+		if !r.fp {
+			return nil, v.fail(k, "SSE where the guest's MXCSR may not be loaded")
+		}
+		if i.xread&^r.xmm != 0 {
+			return nil, v.fail(k, "a read of an XMM register the block has not written")
+		}
+		r.xmm |= i.xwrite
+		switch i.op {
+		case xSSEFromGen:
+			if err := guestIn(i.rm); err != nil {
+				return nil, err
+			}
+		case xSSEToGen:
+			return v.wrote(k, &r, i.reg, fresh(), all)
+		case xSSEFlags:
+			clobber()
 		}
 		return all(r)
 	case xJmpMem:
@@ -858,6 +943,10 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 		return v.wrote(k, r, i.reg, xval{k: xkVRegs, ver: -1}, all)
 	case vregsAccess(r, m, int32(i.size)):
 		return v.wrote(k, r, i.reg, guest, all)
+	case i.op == xLoad && i.w && stateField(m, miscFPState):
+		// Whether the guest's MXCSR is loaded (stubFPLoad): the runtime's,
+		// for a test and a branch only.
+		return v.wrote(k, r, i.reg, xval{k: xkFPState, ver: -1}, all)
 	case i.op == xLoad && i.w && stateField(m, miscIRQ):
 		return v.wrote(k, r, i.reg, xval{k: xkIRQPtr, ver: -1}, all)
 	case i.op == xLoad && !i.w && m.index == rsp && m.disp == 0 && r.get(m.base).k == xkIRQPtr:
@@ -971,6 +1060,14 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 				neEdge.set(r.f.reg, x)
 			}
 		}
+	case fFPState:
+		// Loaded on the JNE's branch, the JE's fall-through.
+		switch i.cc {
+		case ccNE:
+			taken.fp = true
+		case ccE:
+			fall.fp = true
+		}
 	case fBudget:
 		// The budget's test: JS to its exit, the charge's site.
 		if i.cc != ccS {
@@ -1012,4 +1109,14 @@ func (v *x86verifier) toStub(k int, r xregs, s int) error {
 		return v.fail(k, "a branch to stub %d", s)
 	}
 	return nil
+}
+
+// fpStub says whether stub s is one of the floating-point stubs a block
+// calls (x86stubs.go): they return.
+func fpStub(s int) bool {
+	switch s {
+	case stubFPLoad, stubFPSave, stubFPRoundZero, stubFPDone, stubFPFlags:
+		return true
+	}
+	return false
 }

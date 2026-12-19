@@ -233,3 +233,223 @@ func expectRefusedHole(t *testing.T, name string, tr translation, metered bool) 
 		t.Logf("%s: %v", name, err)
 	}
 }
+
+// The floating-point instructions' rules: XMM registers hold guest
+// values only once written in the block, and from guest values only;
+// the floating-point stubs are called with their return address, give
+// back no host value, and leave flags no guest value may take; MXCSR is
+// the stubs' alone.
+func TestX86VerifyRefusesFP(t *testing.T) {
+	callFP := func(b *rb, s int) {
+		p := b.a.leaRIP(rdx, 0)
+		b.stub(s)
+		b.a.patch32(p, b.a.pos())
+		b.a.lfence()
+	}
+	// block: the guest's MXCSR loaded, then body.
+	block := func(body func(b *rb)) translation {
+		var b rb
+		b.prologue(1)
+		callFP(&b, stubFPLoad)
+		body(&b)
+		b.end()
+		return b.tr(1)
+	}
+	bare := func(body func(b *rb)) translation {
+		var b rb
+		b.prologue(1)
+		body(&b)
+		b.end()
+		return b.tr(1)
+	}
+	ok := block(func(b *rb) {
+		b.a.load(true, rax, gmem(1))
+		b.a.movqToX(true, 0, rax)
+		b.a.movqToX(true, 1, rax)
+		b.a.arithS(true, sseAdd, 0, 1)
+		callFP(b, stubFPFlags)
+		b.a.store(true, gmem(4), rax)
+		b.a.movqFromX(true, rax, 0)
+		b.a.store(true, gmem(3), rax)
+	})
+	if err := x86Verify(0x401000, ok, 0, false); err != nil {
+		t.Fatalf("the well-formed block: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		tr   translation
+	}{
+		{"a read of an XMM register not written in the block", block(func(b *rb) {
+			b.a.movqFromX(true, rax, 3)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"a write of part of an XMM register not written (its rest the host's)", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.cvtsi2s(true, true, 2, rax)
+			b.a.movqFromX(true, rax, 2)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"an XMM register written on one path only", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.testRR(true, rax, rax)
+			p := b.a.jcc(ccE)
+			b.a.movqToX(true, 0, rax)
+			b.a.patch32(p, b.a.pos())
+			b.a.movqFromX(true, rax, 0)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"a code address into an XMM register", block(func(b *rb) {
+			b.a.leaRIP(rcx, 0)
+			b.a.movqToX(true, 0, rcx)
+			b.a.movqFromX(true, rax, 0)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"the state pointer converted to floating point", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.movqToX(true, 0, rax)
+			b.a.cvtsi2s(true, true, 0, xS)
+			b.a.movqFromX(true, rax, 0)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"a conversion into a register blocks do not write", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.movqToX(true, 0, rax)
+			b.a.cvtts2si(true, true, rbx, 0)
+		})},
+		{"a floating-point stub without its return address", block(func(b *rb) {
+			b.stub(stubFPSave)
+		})},
+		{"a floating-point stub returning through another register", block(func(b *rb) {
+			p := b.a.leaRIP(rcx, 0)
+			b.stub(stubFPSave)
+			b.a.patch32(p, b.a.pos())
+		})},
+		{"a floating-point stub returning out of the block", block(func(b *rb) {
+			b.a.leaRIP(rdx, 1<<20)
+			b.stub(stubFPLoad)
+		})},
+		{"the stub's own rax into a guest register", block(func(b *rb) {
+			callFP(b, stubFPSave)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"the stub's flags into a guest value", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			callFP(b, stubFPDone)
+			b.a.movImmKeepFlags(rax, 0)
+			b.a.setcc(ccE, rax)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"LDMXCSR in a block", block(func(b *rb) {
+			b.a.ldmxcsr(memOf(xS, 8*miscMXCSRTmp))
+		})},
+		{"STMXCSR in a block", block(func(b *rb) {
+			b.a.stmxcsr(memOf(xS, 8*miscMXCSRTmp))
+		})},
+		{"a write of the kept MXCSR", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.store(true, memOf(xS, 8*miscMXCSRSave), rax)
+		})},
+		{"an XMM register past XMM7", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.movqToX(true, 9, rax)
+		})},
+		{"SSE before the guest's MXCSR is loaded", bare(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.movqToX(true, 0, rax)
+			b.a.arithS(true, sseDiv, 0, 0)
+		})},
+		{"SSE where only one path loaded the guest's MXCSR", bare(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.a.testRR(true, rax, rax)
+			p := b.a.jcc(ccE)
+			callFP(b, stubFPLoad)
+			b.a.patch32(p, b.a.pos())
+			b.a.movqToX(true, 0, rax)
+		})},
+		{"a branch to a stub's JMP past its LEA (rdx a guest value)", block(func(b *rb) {
+			b.a.load(true, rdx, gmem(1))
+			j := b.a.jmp()
+			p := b.a.leaRIP(rdx, 0)
+			b.a.patch32(j, b.a.pos())
+			b.stub(stubFPFlags)
+			b.a.patch32(p, b.a.pos())
+			b.a.lfence()
+		})},
+		{"a branch to a stub's JMP past its LEA (a loop without a charge)", block(func(b *rb) {
+			l := b.a.pos()
+			b.a.leaRIP(rdx, l)
+			j := b.a.jmp()
+			p := b.a.leaRIP(rdx, 0)
+			b.a.patch32(j, b.a.pos())
+			b.stub(stubFPSave)
+			b.a.patch32(p, b.a.pos())
+			b.a.lfence()
+		})},
+		{"a stub's return to other than an LFENCE", block(func(b *rb) {
+			p := b.a.leaRIP(rdx, 0)
+			b.stub(stubFPSave)
+			b.a.patch32(p, b.a.pos())
+			b.a.load(true, rax, gmem(1))
+		})},
+		{"a host value's bits as the flags of stubFPDone", block(func(b *rb) {
+			callFP(b, stubFPSave)
+			b.a.load(true, rax, memOf(xS, 8*miscVRegs))
+			callFP(b, stubFPDone)
+			callFP(b, stubFPFlags)
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"whether the guest's MXCSR is loaded into a guest register", block(func(b *rb) {
+			b.a.load(true, rax, memOf(xS, 8*miscFPState))
+			b.a.store(true, gmem(3), rax)
+		})},
+		{"whether the guest's MXCSR is loaded as a SETcc", block(func(b *rb) {
+			b.a.load(true, rax, memOf(xS, 8*miscFPState))
+			b.a.testRR(true, rax, rax)
+			b.a.movImmKeepFlags(rcx, 0)
+			b.a.setcc(ccE, rcx)
+			b.a.store(true, gmem(3), rcx)
+		})},
+	} {
+		expectRefusedHole(t, c.name, c.tr, false)
+	}
+}
+
+// Blocks with FMA (where the host has none, as under emulation) are
+// made and verified too.
+func TestX86FMAVerifies(t *testing.T) {
+	defer func(fma, sse41 bool) { x86FMA, x86SSE41 = fma, sse41 }(x86FMA, x86SSE41)
+	x86FMA, x86SSE41 = true, true
+	const pc = 0x401000
+	for _, w := range []uint32{0x1f420820, 0x1f428820, 0x1f620820, 0x1f628820, 0x1f020820, 0x1f228820} {
+		tr := x86TranslateUpTo(pc, []uint32{w}, nil)
+		if tr.n != 1 {
+			t.Fatalf("%#08x: not translated", w)
+		}
+		if err := x86Verify(pc, tr, len(tr.links), false); err != nil {
+			t.Errorf("%#08x: %v", w, err)
+		}
+	}
+}
+
+// FMA and ROUNDSD fault on hosts without them: refused there.
+func TestX86VerifyRefusesMissingFeatures(t *testing.T) {
+	defer func(fma, sse41 bool) { x86FMA, x86SSE41 = fma, sse41 }(x86FMA, x86SSE41)
+	for _, c := range []struct {
+		name string
+		emit func(a *xasm)
+	}{
+		{"VFMADD231SD without FMA", func(a *xasm) { a.fma231(true, fmaAdd, 0, 1, 2) }},
+		{"ROUNDSD without SSE4.1", func(a *xasm) { a.rounds(true, 0, 1, 3) }},
+	} {
+		var a xasm
+		c.emit(&a)
+		x86FMA, x86SSE41 = true, true
+		if _, ok := decodeX86(a.b, 0); !ok {
+			t.Fatalf("%s: undecodable with the feature", c.name)
+		}
+		x86FMA, x86SSE41 = false, false
+		if _, ok := decodeX86(a.b, 0); ok {
+			t.Errorf("%s: decoded", c.name)
+		}
+	}
+}

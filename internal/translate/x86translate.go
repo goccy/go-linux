@@ -27,6 +27,11 @@ const (
 	xBudget = r14
 )
 
+// x86SSE41, x86FMA: the host has ROUNDSD/ROUNDSS, and the FMA
+// instructions (host_amd64.go); the floating-point instructions that need
+// them are kwemu's elsewhere.
+var x86SSE41, x86FMA bool
+
 // x86Ref is a JMP or Jcc to a stub: the rel32 at at.
 type x86Ref struct {
 	at   int
@@ -68,6 +73,9 @@ func x86Translatable(i insn) bool {
 		_, ok := decodeSem(i.word)
 		if !ok {
 			_, ok = decodeVec(i.word)
+		}
+		if !ok {
+			_, ok = decodeFPSem(i.word)
 		}
 		return ok
 	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
@@ -122,6 +130,12 @@ func x86Translate(pc uint64, insns []uint32, metered bool, start func(pc uint64)
 		}
 	}
 	b.prologue()
+	for _, i := range ds {
+		if fpEnvWord(i.word) {
+			b.fpLoad()
+			break
+		}
+	}
 	ended := false
 	b.starts = make([]int, len(ds))
 	for k, i := range ds {
@@ -490,9 +504,11 @@ func (b *xbuilder) insn(i insn) bool {
 	case opCopy:
 		if s, ok := decodeSem(i.word); ok {
 			b.semInsn(s)
-		} else {
-			v, _ := decodeVec(i.word)
+		} else if v, ok := decodeVec(i.word); ok {
 			b.vecInsn(v)
+		} else {
+			f, _ := decodeFPSem(i.word)
+			b.fpInsn(f)
 		}
 	case opNOP:
 	case opADR:
@@ -513,9 +529,16 @@ func (b *xbuilder) insn(i insn) bool {
 				a.load(true, rax, memOf(xS, 8*miscNZCV))
 			case sysConst:
 				a.movImm(rax, i.constVal)
-			case sysFPCR, sysFPSR:
+			case sysFPCR:
 				a.load(true, r9, memOf(xS, 8*miscVRegs))
 				a.load(false, rax, fpField(i.sys))
+			case sysFPSR:
+				// struct kw_regs's, and the flags MXCSR gathered since.
+				b.callFP(stubFPFlags)
+				x86FPSRFlags(a, rax, rcx)
+				a.load(true, r9, memOf(xS, 8*miscVRegs))
+				a.load(false, rcx, fpField(i.sys))
+				a.aluRR(false, aluOr, rax, rcx)
 			}
 			b.set(i.rt, false, true, rax)
 		}
@@ -527,15 +550,25 @@ func (b *xbuilder) insn(i insn) bool {
 		case sysNZCV:
 			a.aluRI(false, aluAnd, rax, -1<<28) // bits 28-31 (a 32-bit AND clears the rest)
 			a.store(true, memOf(xS, 8*miscNZCV), rax)
-		case sysFPCR, sysFPSR:
-			// The bits kwemu keeps (fpcrBits, fpsrBits).
-			bits := int32(fpcrBits)
-			if i.sys == sysFPSR {
-				bits = fpsrBits
-			}
-			a.aluRI(false, aluAnd, rax, bits)
+		case sysFPCR:
+			// The flags MXCSR gathered into FPSR, FPCR's bits kwemu keeps
+			// (fpcrBits) written, and MXCSR loaded again of it.
+			b.callFP(stubFPFlags)
+			x86FPSRFlags(a, rax, rcx)
+			a.load(true, r9, memOf(xS, 8*miscVRegs))
+			a.load(false, rcx, fpField(sysFPSR))
+			a.aluRR(false, aluOr, rcx, rax)
+			a.store(false, fpField(sysFPSR), rcx)
+			b.get(rax, i.rt, false)
+			a.aluRI(false, aluAnd, rax, fpcrBits)
+			a.store(false, fpField(sysFPCR), rax)
+			b.callFP(stubFPLoad)
+		case sysFPSR:
+			// The bits kwemu keeps (fpsrBits), and MXCSR's flags cleared.
+			a.aluRI(false, aluAnd, rax, fpsrBits)
 			a.load(true, r9, memOf(xS, 8*miscVRegs))
 			a.store(false, fpField(i.sys), rax)
+			b.callFP(stubFPSave)
 		}
 	case opLoadStore:
 		b.loadStore(i)

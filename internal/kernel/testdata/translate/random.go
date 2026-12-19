@@ -8,10 +8,12 @@ package main
 // encoding of its form, built field by field: kwemu raises a reserved
 // one as illegal, which would end the program. No instruction writes
 // sp, x28 (the table), x29 or x30, and the branches skip one instruction
-// forward.
+// forward. Then groups of random scalar floating-point instructions
+// (randomFPInc), each instruction's FPSR and NZCV recorded.
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strings"
 )
@@ -36,7 +38,295 @@ func randomInc() string {
 		}
 		fmt.Fprintf(&b, "\t.quad\t%#x\n3:\n", uint64(rng.IntN(16))<<28)
 	}
+	b.WriteString(randomFPInc())
 	return b.String()
+}
+
+const fpGroups = 48
+
+// randomFPInc: groups of random scalar floating-point instructions under
+// a random FPCR (rounding, FZ, DN), of d0-d15 (values of the edges that
+// matter: zeros, infinities, NaNs, denormals, the smallest normal, ties)
+// and x0-x8, into d16-d31 and x20-x27. After each, x10-x19 get FPSR and
+// NZCV, and FPSR is cleared.
+func randomFPInc() string {
+	rng := rand.New(rand.NewPCG(0xf9, 0x0e))
+	var b strings.Builder
+	for _, e := range fpEdges() {
+		for _, fpcr := range e.fpcrs {
+			var fp [16]uint64
+			var ints [9]uint64
+			copy(fp[:], e.fp)
+			copy(ints[:], e.ints)
+			fpGroup(&b, "floating-point edges: "+e.name, fp, ints, 0, fpcr, e.insns)
+		}
+	}
+	for g := range fpGroups {
+		var fp [16]uint64
+		var ints [9]uint64
+		for k := range fp {
+			fp[k] = randomFP(rng)
+		}
+		for k := range ints {
+			ints[k] = randomValue(rng)
+		}
+		nzcv := uint64(rng.IntN(16)) << 28
+		fpcr := uint64(rng.IntN(4)) << 22
+		if rng.IntN(4) == 0 {
+			fpcr |= 1 << 24 // FZ
+		}
+		if rng.IntN(4) == 0 {
+			fpcr |= 1 << 25 // DN
+		}
+		insns := make([]uint32, 10)
+		for k := range insns {
+			insns[k] = randomFPInsn(rng)
+		}
+		fpGroup(&b, fmt.Sprintf("floating-point group %d", g), fp, ints, nzcv, fpcr, insns)
+	}
+	return b.String()
+}
+
+// fpGroup writes a group: d0-d15 and x0-x8 loaded, NZCV and FPCR set,
+// FPSR cleared, then each instruction (at most 10) followed by its FPSR
+// and NZCV into x10 on, and a record.
+func fpGroup(b *strings.Builder, name string, fp [16]uint64, ints [9]uint64, nzcv, fpcr uint64, insns []uint32) {
+	fmt.Fprintf(b, "\t// %s\n\tadr\tx28, 2f\n", name)
+	for r := 0; r < 16; r += 2 {
+		fmt.Fprintf(b, "\tldp\td%d, d%d, [x28, #%d]\n", r, r+1, 8*r)
+	}
+	for r := 0; r < 8; r += 2 {
+		fmt.Fprintf(b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 128+8*r)
+	}
+	b.WriteString("\tldr\tx8, [x28, #192]\n\tldr\tx9, [x28, #200]\n\tmsr\tnzcv, x9\n")
+	b.WriteString("\tldr\tx9, [x28, #208]\n\tmsr\tfpcr, x9\n\tmsr\tfpsr, xzr\n")
+	for k, w := range insns {
+		fmt.Fprintf(b, "\t.inst\t%#08x\n", w)
+		fmt.Fprintf(b, "\tmrs\tx%d, fpsr\n\tmrs\tx9, nzcv\n\torr\tx%d, x%d, x9\n\tmsr\tfpsr, xzr\n", 10+k, 10+k, 10+k)
+	}
+	b.WriteString("\tDUMP\n\tmsr\tfpcr, xzr\n\tb\t3f\n\t.balign 8\n2:\n")
+	for _, v := range fp {
+		fmt.Fprintf(b, "\t.quad\t%#x\n", v)
+	}
+	for _, v := range ints {
+		fmt.Fprintf(b, "\t.quad\t%#x\n", v)
+	}
+	fmt.Fprintf(b, "\t.quad\t%#x\n\t.quad\t%#x\n3:\n", nzcv, fpcr)
+}
+
+// Instruction words of the edges.
+func fdp2(ftype, op, d, n, m uint32) uint32 {
+	return 0x1e200800 | ftype<<22 | m<<16 | op<<12 | n<<5 | d
+}
+func fdp1(ftype, opcode, d, n uint32) uint32 { return 0x1e204000 | ftype<<22 | opcode<<15 | n<<5 | d }
+func fdp3(ftype, o1, o0, d, n, m, a uint32) uint32 {
+	return 0x1f000000 | ftype<<22 | o1<<21 | m<<16 | o0<<15 | a<<10 | n<<5 | d
+}
+func ftoInt(sf, ftype, rmode, opcode, d, n uint32) uint32 {
+	return sf<<31 | 0x1e200000 | ftype<<22 | rmode<<19 | opcode<<16 | n<<5 | d
+}
+
+func f64(v float64) uint64 { return math.Float64bits(v) }
+func f32(v float32) uint64 { return uint64(math.Float32bits(v)) }
+
+type fpEdge struct {
+	name  string
+	fp    []uint64
+	ints  []uint64
+	insns []uint32
+	fpcrs []uint64
+}
+
+// Rounding modes and FZ, DN of FPCR.
+const (
+	rp = 1 << 22
+	rm = 2 << 22
+	rz = 3 << 22
+	fz = 1 << 24
+	dn = 1 << 25
+)
+
+// fpEdges are cases random values seldom meet: which NaN results, results
+// rounded to the smallest normal from below it, FZ's flushes, ties, the
+// sticky bit of a large unsigned conversion, the integer ranges' edges.
+func fpEdges() []fpEdge {
+	const d, s = 1, 0
+	const (
+		mul, div, add, sub, fmax, fmin, fmaxnm, fminnm = 0, 1, 2, 3, 4, 5, 6, 7
+	)
+	return []fpEdge{{
+		name: "which NaN",
+		fp: []uint64{0x7ff8000000000042, 0x7ff0000000000007, f64(1), 0xfff0000000000009, f64(math.Inf(1)), 0,
+			0x7fc00042, 0x7f800007, f32(1)},
+		insns: []uint32{
+			fdp2(d, add, 16, 0, 1), fdp2(d, mul, 17, 1, 0), fdp2(d, sub, 18, 3, 1), fdp2(d, fmax, 19, 0, 1),
+			fdp2(d, fminnm, 20, 0, 2), fdp2(d, fmaxnm, 21, 0, 1),
+			fdp3(d, 0, 0, 22, 4, 5, 0), // fmadd d22, d4, d5, d0: Inf*0 + a quiet NaN
+			fdp3(d, 0, 1, 23, 0, 2, 1), // fmsub d23, d0, d2, d1: the signalling addend first
+			fdp3(d, 1, 0, 24, 2, 2, 0), // fnmadd d24, d2, d2, d0: the addend negated
+			fdp2(s, add, 25, 6, 7),
+		},
+		fpcrs: []uint64{0, dn},
+	}, {
+		name: "NaNs of one source and of two",
+		fp:   []uint64{0x7ff8000000000042, 0x7ff0000000000007, f64(1), 0xfff8000000000009, 0x7fc00042, 0x7f912345, 0x7ff0000000000000, f64(-1), 0xfff4abcdef012345},
+		insns: []uint32{
+			fdp1(d, 3, 16, 1), fdp1(d, 3, 17, 7), // fsqrt of a signalling NaN, of -1
+			fdp1(d, 4, 18, 8), fdp1(s, 5, 19, 5), // fcvt of signalling NaNs with payloads
+			fdp1(d, 12, 20, 0), fdp1(d, 8, 21, 1), // frinta, frintn
+			fdp2(d, fmin, 22, 3, 0), fdp2(d, fminnm, 23, 3, 1), fdp2(d, sub, 24, 6, 6), // Inf - Inf
+			fdp3(d, 1, 1, 25, 0, 1, 3),
+		},
+		fpcrs: []uint64{0, dn},
+	}, {
+		name: "the smallest normal, from below",
+		fp: []uint64{0x0010000000000001, 0x3fefffffffffffff, 0x001fffffffffffff, f64(2), 0x00800001, 0x3f7ffffe, 0x00ffffff,
+			0x0010000000000000, f64(1.5), f64(1), f64(0x1p-600), 0x40000000, 0x0018000000000000, 0, f64(math.Ldexp(1-0x1p-30, -126))},
+		insns: []uint32{
+			fdp2(d, mul, 16, 0, 1), fdp2(d, div, 17, 2, 3), fdp2(s, mul, 18, 4, 5), fdp2(s, div, 19, 6, 11),
+			fdp2(d, mul, 20, 7, 9), fdp2(d, sub, 21, 12, 7), fdp2(d, mul, 22, 10, 10),
+			fdp3(d, 0, 0, 23, 0, 1, 13), fdp1(d, 4, 24, 14), fdp2(d, fnmulOp, 25, 0, 1),
+		},
+		fpcrs: []uint64{0, rp, rm, rz, fz, fz | rp, fz | rz},
+	}, {
+		name: "ties",
+		fp:   []uint64{f64(0.5), f64(-0.5), f64(2.5), f64(-2.5), f64(1.5), f32(2.5), f64(0x1p31 - 0.5), f64(-0x1p31 - 0.5), f64(0x1p31), f64(-0x1p31 - 1)},
+		insns: []uint32{
+			fdp1(d, 12, 16, 0), fdp1(d, 12, 17, 1), fdp1(d, 12, 18, 3), fdp1(s, 12, 19, 5),
+			ftoInt(1, d, 0, 4, 20, 2), // fcvtas x20, d2
+			ftoInt(1, d, 0, 5, 21, 1), // fcvtau x21, d1
+			ftoInt(0, d, 0, 0, 22, 3), // fcvtns w22, d3
+			ftoInt(0, d, 3, 0, 23, 6), // fcvtzs w23, d6
+			ftoInt(0, d, 3, 0, 24, 7), // fcvtzs w24, d7
+			ftoInt(1, d, 1, 0, 25, 1), // fcvtps x25, d1
+		},
+		fpcrs: []uint64{0, rm},
+	}, {
+		name: "large unsigned integers",
+		ints: []uint64{1<<63 | 1<<10 | 1, 1<<63 | 1<<39 | 1, ^uint64(0), 1 << 63, 1<<63 | 1<<10, 0xffffffff},
+		insns: []uint32{
+			ftoInt(1, d, 0, 3, 16, 0), ftoInt(1, s, 0, 3, 17, 1), ftoInt(1, d, 0, 3, 18, 2), ftoInt(1, s, 0, 3, 19, 2),
+			ftoInt(1, d, 0, 2, 20, 3), ftoInt(1, d, 0, 3, 21, 4), ftoInt(0, s, 0, 3, 22, 5), ftoInt(0, s, 0, 2, 23, 5),
+		},
+		fpcrs: []uint64{0, rp, rm, rz},
+	}, {
+		name: "the integer ranges",
+		fp:   []uint64{f64(0x1p63), f64(-0x1p63), f64(-0x1p63 - 2048), f64(0x1p64), 0x43efffffffffffff, 0x7ff8000000000000, f64(math.Inf(-1)), f64(-1), f64(0x1p31), f64(-0x1p31)},
+		insns: []uint32{
+			ftoInt(1, d, 3, 0, 20, 0), ftoInt(1, d, 3, 0, 21, 1), ftoInt(1, d, 3, 0, 22, 2), ftoInt(1, d, 3, 1, 23, 3),
+			ftoInt(1, d, 3, 1, 24, 4), ftoInt(1, d, 3, 0, 25, 5), ftoInt(1, d, 3, 1, 26, 6), ftoInt(0, d, 3, 1, 27, 7),
+		},
+		fpcrs: []uint64{0},
+	}, {
+		name:  "the 32-bit range",
+		fp:    []uint64{f64(0x1p31), f64(-0x1p31), f64(0x1p32), f64(-0x1p31 - 1), f64(0x1p32 - 0.5), f64(-0.75)},
+		insns: []uint32{ftoInt(0, d, 3, 0, 20, 0), ftoInt(0, d, 0, 0, 21, 1), ftoInt(0, d, 3, 1, 22, 2), ftoInt(0, d, 3, 0, 23, 3), ftoInt(0, d, 0, 1, 24, 4), ftoInt(0, d, 3, 1, 25, 5), ftoInt(0, d, 0, 1, 26, 5)},
+		fpcrs: []uint64{0},
+	}}
+}
+
+const fnmulOp = 8
+
+// randomFP is a double, or a single in the low half, of the values where
+// Arm's and other floating point differ.
+func randomFP(rng *rand.Rand) uint64 {
+	if rng.IntN(2) == 0 {
+		return randomFloat(rng, 11, 52)
+	}
+	return rng.Uint64()<<32 | randomFloat(rng, 8, 23)
+}
+
+// randomFloat is a value of a format of eb exponent and mb fraction bits.
+func randomFloat(rng *rand.Rand, eb, mb uint) uint64 {
+	emax := uint64(1)<<eb - 1
+	bias := emax >> 1
+	frac := rng.Uint64() & (1<<mb - 1)
+	if rng.IntN(2) == 0 {
+		frac &^= 1<<(mb/2) - 1 // short: exact products more often
+	}
+	sign := uint64(rng.IntN(2)) << (eb + mb)
+	var e uint64
+	switch rng.IntN(14) {
+	case 0: // zero, a denormal
+		e = 0
+		if rng.IntN(2) == 0 {
+			frac = []uint64{0, 1, 1<<mb - 1, 1 << (mb - 1)}[rng.IntN(4)]
+		}
+	case 1: // infinity, a NaN (quiet or signalling)
+		e = emax
+		frac = []uint64{0, 0, 1, 1 << (mb - 1), 1<<(mb-1) | 0x42, 1<<(mb-1) - 1}[rng.IntN(6)]
+	case 2: // the smallest normal and its neighbours
+		e = 1
+		frac = []uint64{0, 0, 1, 1<<mb - 1}[rng.IntN(4)]
+	case 3: // near 1: one ulp off
+		e = bias - uint64(rng.IntN(2))
+		frac = []uint64{0, 1, 1<<mb - 1, 1<<mb - 2}[rng.IntN(4)]
+	case 4: // small integers and halves: rounding ties
+		v := float64(rng.IntN(16)) / 2
+		if v == 0 {
+			v = 0.5
+		}
+		return sign | floatBits(v, eb, mb)
+	case 5: // the edges of the integer ranges
+		v := []float64{0x1p31, 0x1p31 - 1, 0x1p31 - 0.5, 0x1p31 + 1, 0x1p32, 0x1p32 - 1, 0x1p52, 0x1p53 + 2, 0x1p63, 0x1p64, 0x1p63 - 1024}[rng.IntN(11)]
+		return sign | floatBits(v, eb, mb)
+	case 6: // the largest
+		e, frac = emax-1, 1<<mb-1
+	case 7, 8: // tiny, near the smallest normal's exponent
+		e = uint64(rng.IntN(4))
+	case 9, 10: // around 1
+		e = bias - 8 + uint64(rng.IntN(16))
+	case 11: // half the exponents: products near the smallest normal
+		e = bias/2 + uint64(rng.IntN(5)) - 2
+	default:
+		e = uint64(rng.IntN(int(emax + 1)))
+	}
+	return sign | e<<mb | frac
+}
+
+// floatBits is v (finite, positive) in a format: rounded toward zero
+// where it is not exact.
+func floatBits(v float64, eb, mb uint) uint64 {
+	b := math.Float64bits(v)
+	if eb == 11 {
+		return b
+	}
+	return uint64(math.Float32bits(float32(v)))
+}
+
+// randomFPInsn is a scalar floating-point instruction of ARMv8.0, single
+// or double: of d0-d15 (and x0-x8), into d16-d31 (or x20-x27).
+func randomFPInsn(rng *rand.Rand) uint32 {
+	ftype := uint32(rng.IntN(2))
+	n, m, a := uint32(rng.IntN(16)), uint32(rng.IntN(16)), uint32(rng.IntN(16))
+	d := uint32(16 + rng.IntN(16))
+	switch rng.IntN(9) {
+	case 0, 1: // two sources: FMUL ... FNMUL
+		return 0x1e200800 | ftype<<22 | m<<16 | uint32(rng.IntN(9))<<12 | n<<5 | d
+	case 2: // FMADD, FMSUB, FNMADD, FNMSUB
+		return 0x1f000000 | ftype<<22 | uint32(rng.IntN(2))<<21 | m<<16 | uint32(rng.IntN(2))<<15 | a<<10 | n<<5 | d
+	case 3: // one source: FSQRT, FCVT, FRINT*
+		opcode := []uint32{3, 5 - ftype, 8, 9, 10, 11, 12, 14, 15}[rng.IntN(9)]
+		return 0x1e204000 | ftype<<22 | opcode<<15 | n<<5 | d
+	case 4: // FCMP, FCMPE, with a register or #0.0
+		opc := uint32(rng.IntN(4)) << 3
+		if opc&8 != 0 {
+			m = 0
+		}
+		return 0x1e202000 | ftype<<22 | m<<16 | n<<5 | opc
+	case 5: // FCCMP, FCCMPE
+		return 0x1e200400 | ftype<<22 | m<<16 | uint32(rng.IntN(16))<<12 | n<<5 | uint32(rng.IntN(2))<<4 | uint32(rng.IntN(16))
+	case 6, 7: // FCVT{N,P,M,Z,A}{S,U} to a general register
+		sf := uint32(rng.IntN(2))
+		rd := uint32(20 + rng.IntN(8))
+		if rng.IntN(5) == 0 { // FCVTA
+			return sf<<31 | 0x1e200000 | ftype<<22 | uint32(4+rng.IntN(2))<<16 | n<<5 | rd
+		}
+		return sf<<31 | 0x1e200000 | ftype<<22 | uint32(rng.IntN(4))<<19 | uint32(rng.IntN(2))<<16 | n<<5 | rd
+	default: // SCVTF, UCVTF of a general register
+		sf := uint32(rng.IntN(2))
+		return sf<<31 | 0x1e200000 | ftype<<22 | uint32(2+rng.IntN(2))<<16 | uint32(rng.IntN(9))<<5 | d
+	}
 }
 
 // randomValue favours the values where flags and widths matter.

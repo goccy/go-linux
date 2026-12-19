@@ -87,14 +87,19 @@ const (
 	miscVRegs           // host address of struct kw_regs's V registers
 	miscLinkSlot        // the unlinked stub's slot
 	miscLinked          // the slots the unlinked stub linked since Go took its notes (state.linked; CPU.drainLinked), linkedRing if more
-	miscHostFPCR        // the host's FPCR and FPSR while translated code runs
+	miscHostFPCR        // the host's FPCR and FPSR (amd64: its MXCSR) while translated code runs
 	miscHostFPSR
 	miscFPState  // 1: the guest's FPCR and FPSR are in the host's (stubFPLoad)
 	miscResvAddr // the exclusive monitor (opExclusive): its address, ^0 when closed
 	miscResvSize // and its bytes
 	miscPCReturn // stubPageCache: where to go on (x17 as it was called)
 	miscPCSlot   // and the page cache it fills
-	miscCount    = 32
+	// The amd64 translator's MXCSR (x86stubs.go): stubFPSave's copy,
+	// which blocks never write, and where MXCSR is stored to be read or
+	// put to be loaded.
+	miscMXCSRSave
+	miscMXCSRTmp
+	miscCount = 32
 )
 
 const (

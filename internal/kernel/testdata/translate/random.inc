@@ -2974,3 +2974,6839 @@
 	.quad	0x4457704585ffc1de
 	.quad	0x10000000
 3:
+	// floating-point edges: which NaN
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e612810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e600831
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e613872
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e614813
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e627814
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e616815
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f450096
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f428417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f620058
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2728d9
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff8000000000042
+	.quad	0x7ff0000000000007
+	.quad	0x3ff0000000000000
+	.quad	0xfff0000000000009
+	.quad	0x7ff0000000000000
+	.quad	0x0
+	.quad	0x7fc00042
+	.quad	0x7f800007
+	.quad	0x3f800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: which NaN
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e612810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e600831
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e613872
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e614813
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e627814
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e616815
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f450096
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f428417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f620058
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2728d9
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff8000000000042
+	.quad	0x7ff0000000000007
+	.quad	0x3ff0000000000000
+	.quad	0xfff0000000000009
+	.quad	0x7ff0000000000000
+	.quad	0x0
+	.quad	0x7fc00042
+	.quad	0x7f800007
+	.quad	0x3f800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x2000000
+3:
+	// floating-point edges: NaNs of one source and of two
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e61c030
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e61c0f1
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e624112
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e22c0b3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e664014
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e644035
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e605876
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e617877
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6638d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1f618c19
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff8000000000042
+	.quad	0x7ff0000000000007
+	.quad	0x3ff0000000000000
+	.quad	0xfff8000000000009
+	.quad	0x7fc00042
+	.quad	0x7f912345
+	.quad	0x7ff0000000000000
+	.quad	0xbff0000000000000
+	.quad	0xfff4abcdef012345
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: NaNs of one source and of two
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e61c030
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e61c0f1
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e624112
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e22c0b3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e664014
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e644035
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e605876
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e617877
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6638d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1f618c19
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff8000000000042
+	.quad	0x7ff0000000000007
+	.quad	0x3ff0000000000000
+	.quad	0xfff8000000000009
+	.quad	0x7fc00042
+	.quad	0x7f912345
+	.quad	0x7ff0000000000000
+	.quad	0xbff0000000000000
+	.quad	0xfff4abcdef012345
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x2000000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x400000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x800000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0xc00000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x1000000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x1400000
+3:
+	// floating-point edges: the smallest normal, from below
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e610810
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e631851
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e250892
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b18d3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6908f4
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e673995
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a0956
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f413417
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241d8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e618819
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x10000000000001
+	.quad	0x3fefffffffffffff
+	.quad	0x1fffffffffffff
+	.quad	0x4000000000000000
+	.quad	0x800001
+	.quad	0x3f7ffffe
+	.quad	0xffffff
+	.quad	0x10000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x3ff0000000000000
+	.quad	0x1a70000000000000
+	.quad	0x40000000
+	.quad	0x18000000000000
+	.quad	0x0
+	.quad	0x380fffffff800000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x1c00000
+3:
+	// floating-point edges: ties
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e664010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e664031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e664072
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2640b3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e640054
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e650035
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e600076
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e7800d7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e7800f8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e680039
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3fe0000000000000
+	.quad	0xbfe0000000000000
+	.quad	0x4004000000000000
+	.quad	0xc004000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x40200000
+	.quad	0x41dfffffffe00000
+	.quad	0xc1e0000000100000
+	.quad	0x41e0000000000000
+	.quad	0xc1e0000000200000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: ties
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e664010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e664031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e664072
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2640b3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e640054
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e650035
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e600076
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e7800d7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e7800f8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e680039
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3fe0000000000000
+	.quad	0xbfe0000000000000
+	.quad	0x4004000000000000
+	.quad	0xc004000000000000
+	.quad	0x3ff8000000000000
+	.quad	0x40200000
+	.quad	0x41dfffffffe00000
+	.quad	0xc1e0000000100000
+	.quad	0x41e0000000000000
+	.quad	0xc1e0000000200000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x800000
+3:
+	// floating-point edges: large unsigned integers
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e630010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e230031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e630052
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e230053
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e620074
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e630095
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300b6
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200b7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x8000000000000401
+	.quad	0x8000008000000001
+	.quad	0xffffffffffffffff
+	.quad	0x8000000000000000
+	.quad	0x8000000000000400
+	.quad	0xffffffff
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: large unsigned integers
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e630010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e230031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e630052
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e230053
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e620074
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e630095
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300b6
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200b7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x8000000000000401
+	.quad	0x8000008000000001
+	.quad	0xffffffffffffffff
+	.quad	0x8000000000000000
+	.quad	0x8000000000000400
+	.quad	0xffffffff
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x400000
+3:
+	// floating-point edges: large unsigned integers
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e630010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e230031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e630052
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e230053
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e620074
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e630095
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300b6
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200b7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x8000000000000401
+	.quad	0x8000008000000001
+	.quad	0xffffffffffffffff
+	.quad	0x8000000000000000
+	.quad	0x8000000000000400
+	.quad	0xffffffff
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x800000
+3:
+	// floating-point edges: large unsigned integers
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e630010
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e230031
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e630052
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e230053
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e620074
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e630095
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300b6
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200b7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x8000000000000401
+	.quad	0x8000008000000001
+	.quad	0xffffffffffffffff
+	.quad	0x8000000000000000
+	.quad	0x8000000000000400
+	.quad	0xffffffff
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0xc00000
+3:
+	// floating-point edges: the integer ranges
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e780014
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e780035
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e780056
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e790077
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e790098
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e7800b9
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e7900da
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e7900fb
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x43e0000000000000
+	.quad	0xc3e0000000000000
+	.quad	0xc3e0000000000001
+	.quad	0x43f0000000000000
+	.quad	0x43efffffffffffff
+	.quad	0x7ff8000000000000
+	.quad	0xfff0000000000000
+	.quad	0xbff0000000000000
+	.quad	0x41e0000000000000
+	.quad	0xc1e0000000000000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point edges: the 32-bit range
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e780014
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e600035
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e790056
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e780077
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e610098
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e7900b9
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6100ba
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x41e0000000000000
+	.quad	0xc1e0000000000000
+	.quad	0x41f0000000000000
+	.quad	0xc1e0000000200000
+	.quad	0x41effffffff00000
+	.quad	0xbfe8000000000000
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point group 0
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2e5426
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6309d9
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e380136
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e690195
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1f6eb474
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e64415a
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e2001b9
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e2300d0
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e27c0d7
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b5915
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x2b946c63d6986800
+	.quad	0x8f96d67a9af34299
+	.quad	0xa81e91eac14c1000
+	.quad	0x5a2c8bf3c2044f85
+	.quad	0x135b78c1709dd388
+	.quad	0x7da7e17359dc9370
+	.quad	0x871be001dd478f
+	.quad	0xca87055c3d359080
+	.quad	0x2aa8a02c00b23800
+	.quad	0x65cc4582c0e00000
+	.quad	0x43e0000000000000
+	.quad	0xeb69dac1bf7fffff
+	.quad	0x7789d95d7f7fffff
+	.quad	0x2f1644e981ce2800
+	.quad	0x3fa61d8a1fb1b000
+	.quad	0xb23b9bbb800636ac
+	.quad	0xffffffffffffffff
+	.quad	0xbeab115c7b5876bc
+	.quad	0x80000000ffffffff
+	.quad	0x1bba4e935fc9ea32
+	.quad	0x6893cde1c7794b18
+	.quad	0x98d13658a6ab27d7
+	.quad	0xf59112ff14a793e9
+	.quad	0x8e06f95719a2818
+	.quad	0x14
+	.quad	0x40000000
+	.quad	0x1400000
+3:
+	// floating-point group 1
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e630039
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e202178
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e610198
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e20d422
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2658df
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6441f8
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e23011b
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f402d39
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e6500f9
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e67f47c
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x157c075424e3ce
+	.quad	0x62e532954f000000
+	.quad	0x8018640b87807752
+	.quad	0x7f788ff881f23800
+	.quad	0x5ce6bf4b01f6ffad
+	.quad	0x9f54c5cd3c036000
+	.quad	0xc0443962549ea5cd
+	.quad	0x4014000000000000
+	.quad	0x13d0d008b6e18ee1
+	.quad	0xe3ac2a453ea7dafb
+	.quad	0xa23832065f800000
+	.quad	0x170a920980400000
+	.quad	0x552781c780800000
+	.quad	0x417df9021fc9098d
+	.quad	0xbfb48c5eac000000
+	.quad	0xaedbddd8cf800000
+	.quad	0x29
+	.quad	0x6a74d1266a2714c0
+	.quad	0x28
+	.quad	0xbac5a6bded2861a7
+	.quad	0x80000000ffffffff
+	.quad	0x5214515665ab5084
+	.quad	0x8
+	.quad	0x15
+	.quad	0x0
+	.quad	0x10000000
+	.quad	0x400000
+3:
+	// floating-point group 2
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2035f7
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e29b40d
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e243516
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f6705f9
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e250119
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d3959
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e310116
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e630059
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d2959
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e202198
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xbfe0000000000000
+	.quad	0x6aaffcd0b0e66000
+	.quad	0xdabdf955be52a7d2
+	.quad	0x5d79a26c007fffff
+	.quad	0x2de110595f000000
+	.quad	0xc2ac0bbc3dadb462
+	.quad	0xeb8a304fff7fffff
+	.quad	0x485551a418000000
+	.quad	0x42a14b2b80ffffff
+	.quad	0xc014000000000000
+	.quad	0xce64f35101dfe000
+	.quad	0x800fffffffffffff
+	.quad	0xbfffffffffffffff
+	.quad	0x3f91a334bbf43567
+	.quad	0xa705d504c24e4800
+	.quad	0x9833afb35a0d97bd
+	.quad	0xe
+	.quad	0x7fffffff
+	.quad	0x0
+	.quad	0x5f4434a5feb73e
+	.quad	0x17
+	.quad	0x6ed2138b041e4fff
+	.quad	0xffffffffffffffe4
+	.quad	0x71b1e58898a1cf54
+	.quad	0x80000000ffffffff
+	.quad	0x50000000
+	.quad	0x3800000
+3:
+	// floating-point group 3
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2641b8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e25a4b6
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e790035
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6020e8
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e6800f6
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2869bb
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e38001b
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f2f81f9
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e690135
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e2200d3
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xa01fbdc896d2459b
+	.quad	0x740d52a8cf800000
+	.quad	0xe107cc86d8000000
+	.quad	0xa0089961ac000000
+	.quad	0x2720f120000000
+	.quad	0x2f511c28ffc00042
+	.quad	0xc810944eff7fffff
+	.quad	0x7ca1714d5f800000
+	.quad	0xd3673cad80000000
+	.quad	0x47d01a1c40600000
+	.quad	0x1ec265db3846056b
+	.quad	0x3fdfe42380547a98
+	.quad	0x54c9dd207fc00000
+	.quad	0x1a6ec7ce7f7fffff
+	.quad	0x3fe2062ef6aeca83
+	.quad	0xfae2257559800000
+	.quad	0x2
+	.quad	0xe9e87509c9a96203
+	.quad	0x21
+	.quad	0xffffffffffffffff
+	.quad	0x5
+	.quad	0x61b038635b8eef94
+	.quad	0xfffffffffffffffe
+	.quad	0xe263cb85987ddca5
+	.quad	0x80000000
+	.quad	0x70000000
+	.quad	0x800000
+3:
+	// floating-point group 4
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e624053
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6949b2
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6200f8
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e67846f
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6df445
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6300bd
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e620018
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2741bf
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2020a8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e602018
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x21493ac85f000000
+	.quad	0xcf5d9908019bcb52
+	.quad	0x8008000000000000
+	.quad	0x98e7f9e8c1797000
+	.quad	0x65de8b6b42b1f6a5
+	.quad	0xbb6080a53f800000
+	.quad	0x3ca57846bf7ffffe
+	.quad	0xa0116bfc20000000
+	.quad	0x10000000000000
+	.quad	0xb1188e4c0f48f800
+	.quad	0x4008000000000000
+	.quad	0xe55de56e7fc00042
+	.quad	0xbfab9f719c000000
+	.quad	0x4339da6ac1ac0800
+	.quad	0xc00b5a15a27f5052
+	.quad	0xe754917c42493f68
+	.quad	0x2a
+	.quad	0x1ace83eaa1391df5
+	.quad	0xda4b1bf4b687638d
+	.quad	0x0
+	.quad	0x5f9f9a78d5be4fb1
+	.quad	0x334e9575c693dc2
+	.quad	0xbc1dd07cb1b8ca2b
+	.quad	0xe388b7cbc3b1a251
+	.quad	0x1
+	.quad	0x10000000
+	.quad	0x2400000
+3:
+	// floating-point group 5
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e21c1d8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6401bb
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e664893
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e64c0fa
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2e2110
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2e3930
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2e84ac
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e2200fc
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f0d9db4
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e23003e
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x29aef48742a65800
+	.quad	0x3dc38904372fd000
+	.quad	0x1ea26b9a80000000
+	.quad	0xbffffffffffffffe
+	.quad	0x3fa238a0d94f9751
+	.quad	0x3f8705fa152ff8ad
+	.quad	0x832c3d63c14dc8c5
+	.quad	0xdbb341f9b3c44000
+	.quad	0xc0123a9798000000
+	.quad	0x333ece63c0000000
+	.quad	0x90038d965c000000
+	.quad	0x3ff43a1cad415cb4
+	.quad	0x9fd6c6a744000000
+	.quad	0x8ba224facf000000
+	.quad	0x204ef9a4000000
+	.quad	0x759b53d3ec000000
+	.quad	0x3fdffdf9435ca624
+	.quad	0xa5abe673ba2ddb3b
+	.quad	0x297a907b6120e9c2
+	.quad	0x5
+	.quad	0x846d080b59bfe461
+	.quad	0xd0ce75d4d9996953
+	.quad	0xbb8dcd78fc7b20a6
+	.quad	0xe86486c5467080da
+	.quad	0x13
+	.quad	0xd0000000
+	.quad	0x400000
+3:
+	// floating-point group 6
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e280056
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1f6fb99a
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6279d7
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e22c0dd
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e67287c
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e28001b
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e664079
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f0f395c
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e230837
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2021c8
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3272924d7f800000
+	.quad	0x7882cd3d5f800000
+	.quad	0xea0559ab20d35800
+	.quad	0x1a80137edb4ed000
+	.quad	0x8010000000000000
+	.quad	0xe927c5fb00000001
+	.quad	0xe88060b196b0fd36
+	.quad	0x85382b0f014de255
+	.quad	0x4de11c2425918800
+	.quad	0x57436238f57be7c1
+	.quad	0x3d66972dbf1eabef
+	.quad	0x7ff0000000000001
+	.quad	0xb2dfa5d05f000000
+	.quad	0x323cf74ae9f382
+	.quad	0xa31ef2a080b76800
+	.quad	0x77cd9775c0ed7195
+	.quad	0xffffffffffffffed
+	.quad	0xfffffffffffffff4
+	.quad	0xb9578a3e91a0c716
+	.quad	0x7a8080524d23dfbb
+	.quad	0xfdf7ee446e0ecacb
+	.quad	0x49a8b9acc62ceff8
+	.quad	0xffffffffffffffee
+	.quad	0x7fffffff
+	.quad	0x7664180255d07122
+	.quad	0xa0000000
+	.quad	0x800000
+3:
+	// floating-point group 7
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e643839
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e630112
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e680156
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2c158c
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e637933
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e602128
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2c0991
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e680135
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6e49f8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e602078
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x8010000000000001
+	.quad	0x3d7a3a7fbd502285
+	.quad	0x509d750e80ffffff
+	.quad	0x801fffffffffffff
+	.quad	0x4016000000000000
+	.quad	0xe019d57900cff861
+	.quad	0x801fffffffffffff
+	.quad	0xc1dfffffffe00000
+	.quad	0x217c12780800000
+	.quad	0x80054b50dd3ff23f
+	.quad	0xb412489380800001
+	.quad	0xc1e0000000000000
+	.quad	0x4ecdadfcbf64cec8
+	.quad	0x7ff7ffffffffffff
+	.quad	0xffba310781617000
+	.quad	0x84555ed1ffc00000
+	.quad	0xbd8754120e7bc319
+	.quad	0x16
+	.quad	0x3bcd0d793d2c6bdd
+	.quad	0xa87ffdedb6993df4
+	.quad	0x9ca6c34b046c7efe
+	.quad	0x8000000000000000
+	.quad	0x8000000000000000
+	.quad	0x7962525ec64f75ac
+	.quad	0x5
+	.quad	0xd0000000
+	.quad	0x1c00000
+3:
+	// floating-point group 8
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e202108
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2d7837
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2179fe
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e69017b
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e696465
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e202118
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2020c8
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e390134
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6835f4
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e390057
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3051ef9eff7fffff
+	.quad	0xedf6f45b80800001
+	.quad	0xeca8cd670942b800
+	.quad	0x853afc34bffffffe
+	.quad	0x7d27f20d4f800000
+	.quad	0xcbb0c734fedf046d
+	.quad	0x801fffffffffffff
+	.quad	0x800c37c42eb2d0c0
+	.quad	0x9fd7f62914000000
+	.quad	0x74d6262000355800
+	.quad	0xdc29e7cf3f800000
+	.quad	0xe6f51486dca78800
+	.quad	0xbd6dac64f000000
+	.quad	0x24b4a997ffc00000
+	.quad	0xef4529b1bf000001
+	.quad	0x22bb038b2498a1
+	.quad	0x23
+	.quad	0x2
+	.quad	0xffffffffffffffff
+	.quad	0x1e
+	.quad	0xb77c00de5394f604
+	.quad	0xc
+	.quad	0x2ce84684ddbd049f
+	.quad	0xa03d951c4b82b44e
+	.quad	0x22
+	.quad	0xf0000000
+	.quad	0x0
+3:
+	// floating-point group 9
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e220079
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e230052
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e24499d
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e210058
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1f271037
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e620071
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b6930
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e242911
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e67699e
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e230075
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3f73d742e0000000
+	.quad	0xd28466128cc3f90a
+	.quad	0xadd79d5b98000000
+	.quad	0x3588b1af81705000
+	.quad	0x23d3e2d10527a192
+	.quad	0x10000000000000
+	.quad	0xaa0826c000000
+	.quad	0xc1f6c57d9c000000
+	.quad	0x9c0b79e9cc000000
+	.quad	0xe394ba8880800000
+	.quad	0xd4322c37f800000
+	.quad	0x7ff8000000000000
+	.quad	0x38aa302d35eaabd1
+	.quad	0x183db65c5d6b54
+	.quad	0x41efffffffe00000
+	.quad	0x2e9d5adc3b16e4e9
+	.quad	0x7a772cc31a93bffa
+	.quad	0x2e
+	.quad	0xffffffff
+	.quad	0xfffffffffffffff1
+	.quad	0xffffffff
+	.quad	0xffffffffffffffe0
+	.quad	0x7a07ffba829a75b2
+	.quad	0x80000000ffffffff
+	.quad	0x9fafccfaff60ba50
+	.quad	0x20000000
+	.quad	0x2400000
+3:
+	// floating-point group 10
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e3001b6
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e602198
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6f78f1
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e65415c
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e6300bf
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1f2f2c73
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e602088
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e602138
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e620017
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e6001d9
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3518c26ac2776fdd
+	.quad	0xa2a730d8cf000000
+	.quad	0xa90d104bf800000
+	.quad	0xf19eab2c80800000
+	.quad	0xfe0bdbaaff7fffff
+	.quad	0x73a923febcf1a000
+	.quad	0xffefffffffffffff
+	.quad	0xc008000000000000
+	.quad	0x27c26e7ee8558ac2
+	.quad	0xc00c000000000000
+	.quad	0xa002e08c74000000
+	.quad	0x3f9c7d0974000000
+	.quad	0x38ac863100400000
+	.quad	0x9fed2f252b3da7b3
+	.quad	0xaa577890fb8e2867
+	.quad	0x22e2bc6c1f942c9a
+	.quad	0xfffffffffffffff9
+	.quad	0x7adb87b40f35a177
+	.quad	0xcde8e9782f83ff16
+	.quad	0xd
+	.quad	0xc96f305af93ed9d4
+	.quad	0x1f
+	.quad	0x4b9c000d9e053a33
+	.quad	0x20
+	.quad	0xdcaf7a3832592ac8
+	.quad	0xd0000000
+	.quad	0x0
+3:
+	// floating-point group 11
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e620091
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e30007a
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e620010
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2bb5b6
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e633892
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2d2000
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f22b130
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f682957
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e66419a
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e640058
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xccbcd1e17fbfffff
+	.quad	0x2c101d94000000
+	.quad	0x41e0000000200000
+	.quad	0x7dfcf1de137cc896
+	.quad	0x7b72c0c5bfc52000
+	.quad	0x9bf121205f000000
+	.quad	0x21b47219aa55e3
+	.quad	0xbff0000000000000
+	.quad	0xcf2094427f7fffff
+	.quad	0xfda8dafc00800000
+	.quad	0x50ff839c007941c8
+	.quad	0x9d625b149ee76800
+	.quad	0x2929debd802ee000
+	.quad	0x41e0000000000000
+	.quad	0xc014000000000000
+	.quad	0xaa2616c000000
+	.quad	0xf5e7e0ea5ee60259
+	.quad	0x27738104c5e01ba3
+	.quad	0xc9bb883a1f2d41bf
+	.quad	0x50d5f3034d04ffd2
+	.quad	0x7fb3ae76f2b93545
+	.quad	0x3d9c26cda3b3ca62
+	.quad	0xffffffffffffffff
+	.quad	0xc
+	.quad	0xfffffffffffffff6
+	.quad	0x30000000
+	.quad	0x400000
+3:
+	// floating-point group 12
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e664154
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e780174
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e65c072
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c897d
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e6501f6
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6678b7
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f03987c
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e7101f8
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e65c055
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e240196
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff0000000000000
+	.quad	0xe16cf4577f7fffff
+	.quad	0x2e75b76effc00000
+	.quad	0x800e2847ce96b1bb
+	.quad	0x30e834b6bf7fffff
+	.quad	0x3a1d54953c8e9f93
+	.quad	0x6f7b52a13f000000
+	.quad	0x1fe4d39304000000
+	.quad	0x424f9bd1cd2b5800
+	.quad	0xfc27e7f13fffffff
+	.quad	0xf3343074cf000000
+	.quad	0x73c1f3ddc1f57800
+	.quad	0x6102d73e68090314
+	.quad	0x7ca7f676bf4c3e8c
+	.quad	0x3fefffffffffffff
+	.quad	0x4019733b6fa085c5
+	.quad	0x3b
+	.quad	0xba9562e5ec73c86c
+	.quad	0x8ec405d30b02e6d3
+	.quad	0x7fffffff
+	.quad	0x1
+	.quad	0x7
+	.quad	0x7fffffff
+	.quad	0x65605b5c0400effa
+	.quad	0xc145bd40a7e833ee
+	.quad	0xb0000000
+	.quad	0x3000000
+3:
+	// floating-point group 13
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2a89b1
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e3900d8
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e700136
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e29b47d
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6859ba
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e24c0b6
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a399d
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e380115
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6300db
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e602198
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xe6df08cf7f800000
+	.quad	0xdef39fd7143c0892
+	.quad	0xe47bf27eff800000
+	.quad	0xf5d6cd6800800000
+	.quad	0xbdce07bd475ab1da
+	.quad	0x8010000000000001
+	.quad	0x77c01ed9c31c7c23
+	.quad	0x467d332711f6402b
+	.quad	0x10000000000000
+	.quad	0x3613092b7ff21000
+	.quad	0x81562b1281825800
+	.quad	0x800cc65a8a6b15d3
+	.quad	0x43f0000000000000
+	.quad	0xfff8000000000000
+	.quad	0xca53ea47f7fffff
+	.quad	0x8010000000000000
+	.quad	0x5f130c7f3f110640
+	.quad	0x9fcc3d0213901ccc
+	.quad	0x16
+	.quad	0xfffffffffffffff4
+	.quad	0x1f
+	.quad	0x1
+	.quad	0x26
+	.quad	0xf776363259f9e377
+	.quad	0xffffffffffffffe0
+	.quad	0xd0000000
+	.quad	0x0
+3:
+	// floating-point group 14
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e210174
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e310018
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e27c1d5
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e677891
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2741d8
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c78b1
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2540db
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2219b0
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2df413
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f8958
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x8827ee2d7fc00042
+	.quad	0x71cc3c58da000000
+	.quad	0xbdb685bf00800000
+	.quad	0x6edc2232ff7fffff
+	.quad	0x3fe0000000000000
+	.quad	0x3a52d4221fab3a8e
+	.quad	0xbfd1eb39a8000000
+	.quad	0x2c4600b7418e0800
+	.quad	0xbfffffffffffffff
+	.quad	0xfcadd7c7ddbdd233
+	.quad	0xa5c1e891ff7fffff
+	.quad	0x1791ebe8000000
+	.quad	0xbfeffffffffffffe
+	.quad	0x80171d221e20d7ea
+	.quad	0x800e076678000000
+	.quad	0x43e0000000000000
+	.quad	0x170c4fcb6350c821
+	.quad	0xc338c36b6d47c8de
+	.quad	0xf7e24b30c4e1c059
+	.quad	0x80000000ffffffff
+	.quad	0xf0e9379c50d65e54
+	.quad	0x7fffffffffffffff
+	.quad	0xf263459a98cb0865
+	.quad	0xfcbf6de1fa772b33
+	.quad	0x95d7f8b67ae761da
+	.quad	0x10000000
+	.quad	0xc00000
+3:
+	// floating-point group 15
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e272040
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e252000
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e6101b4
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e7101f4
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2cc56e
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d485c
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e630078
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e662160
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e2000d6
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6068b9
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x766fbc36a0de7bda
+	.quad	0x39436914000000
+	.quad	0x401a000000000000
+	.quad	0x4014000000000000
+	.quad	0x8006f5180ff2eee3
+	.quad	0xffefffffffffffff
+	.quad	0x8022c32dce772e29
+	.quad	0x15261e0a3f735e01
+	.quad	0xfefc74370068e800
+	.quad	0xbdcfef753f7ffffe
+	.quad	0xd644460680ffffff
+	.quad	0x31aaf370da000000
+	.quad	0xb7a966179e349fb8
+	.quad	0x10000000000001
+	.quad	0x1fffffffffffff
+	.quad	0x3ff833da17764fdb
+	.quad	0x3a
+	.quad	0x845bea5ff4e6ec0d
+	.quad	0x29
+	.quad	0x23
+	.quad	0x95261a5289b27be3
+	.quad	0x2b
+	.quad	0x17
+	.quad	0x1c
+	.quad	0xe
+	.quad	0x50000000
+	.quad	0x3000000
+3:
+	// floating-point group 16
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e606444
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e690079
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e680117
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d89da
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2021b8
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6eb5f4
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e654013
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e380078
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e602098
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e6200f5
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xc018aa865e36651f
+	.quad	0xc01c000000000000
+	.quad	0xb553ec33bdc13000
+	.quad	0x69d090dd00c10d24
+	.quad	0x10000000000000
+	.quad	0x73aa974eb6db5d09
+	.quad	0x2d75da1c000000
+	.quad	0x19bf59be7f7fffff
+	.quad	0x41e0000000200000
+	.quad	0x3feb1780c41c6d1a
+	.quad	0x3fafe02fbacd7c55
+	.quad	0x3fc254a7ac000000
+	.quad	0x41dfffffffe00000
+	.quad	0xb2b52db4e539d253
+	.quad	0xb856b997c51e8f5c
+	.quad	0x602209c73c6a8b5c
+	.quad	0x6240a7a40d077fb6
+	.quad	0xffffffff
+	.quad	0xb
+	.quad	0xae374f389466f646
+	.quad	0x3de148138d47b3b6
+	.quad	0x2f
+	.quad	0xe7077a4bb3d0271c
+	.quad	0xa8abe0e115d567b
+	.quad	0xb7b1993dca634e85
+	.quad	0x60000000
+	.quad	0x2800000
+3:
+	// floating-point group 17
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f3811
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e63009b
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1f4f1832
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e213970
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e263818
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e66050a
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6541fd
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e25881c
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2bb59c
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f8891
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x80133f5994000000
+	.quad	0x918bc828041f800
+	.quad	0x78aaec9dcf800000
+	.quad	0x6ea5cbc73e6db800
+	.quad	0x439f25f380000000
+	.quad	0x402c3102d0000000
+	.quad	0xd119a88afafa8c62
+	.quad	0x43dfffffffffffff
+	.quad	0x13c517cbbcfd09
+	.quad	0x7e8c4622804482e8
+	.quad	0x19f054c000000
+	.quad	0xddf9144910000000
+	.quad	0x3fde972dc185465a
+	.quad	0xbfe857d23fcc8f5b
+	.quad	0x3f755f6f98000000
+	.quad	0xba62dfca1f69c000
+	.quad	0xbfc28094b5c6ede6
+	.quad	0xffffffff
+	.quad	0x1
+	.quad	0xfdcda041a1cb2c3d
+	.quad	0xa43437088a10079c
+	.quad	0x7fffffffffffffff
+	.quad	0xa66827276ad17fa8
+	.quad	0x308ba7d7fd6e5877
+	.quad	0x2838742cb18c2c59
+	.quad	0xa0000000
+	.quad	0x400000
+3:
+	// floating-point group 18
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2359ff
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e664053
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e38019a
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e690136
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e690054
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6809b6
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e7901b8
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e210177
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e610095
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e200035
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xfa78f8f13f257000
+	.quad	0x2030907920fd6000
+	.quad	0x49b75373a437f670
+	.quad	0x4b5c459700800001
+	.quad	0xe1a75a4bc86e000
+	.quad	0x51330a54019d5800
+	.quad	0x8016ed8ba42e3140
+	.quad	0xa71492d920d8ce2d
+	.quad	0xdf534a3d00c0fba6
+	.quad	0x801ab83150000000
+	.quad	0x3feffffffffffffe
+	.quad	0xc340000000000001
+	.quad	0xe1082ec01f31d000
+	.quad	0xbff51d425b08b
+	.quad	0x20ce32ce3b5aa57b
+	.quad	0xd8fe67ff80000000
+	.quad	0x7201d5692ead5821
+	.quad	0x80000000
+	.quad	0x788d830b62ceba4c
+	.quad	0x80cb200e6d7c7e1e
+	.quad	0xb2855e60de57fe95
+	.quad	0x30
+	.quad	0x80000000ffffffff
+	.quad	0x42bad0b7c45ddc55
+	.quad	0x7e8c1c9f54e1ec30
+	.quad	0xd0000000
+	.quad	0x2000000
+3:
+	// floating-point group 19
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6f2180
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2d69de
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e252160
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6e28fd
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e2800d5
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e602020
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e640176
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e24c1b9
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e237890
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e310136
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x567c0964c0800000
+	.quad	0x3bd643f001b5e800
+	.quad	0x21e913017f800000
+	.quad	0x9378e27600360000
+	.quad	0x5acd5a6dac000000
+	.quad	0xfffffffffffff
+	.quad	0xfdea8c9e00000000
+	.quad	0xa14f2a79000e6000
+	.quad	0x7fefffffffffffff
+	.quad	0xbab93a18cf000000
+	.quad	0x14ea2f4f3f7fffff
+	.quad	0x8cc79fabcf000000
+	.quad	0x3dd16cf2effa4847
+	.quad	0x412f653fc061a000
+	.quad	0x3fb1473e7c000000
+	.quad	0xbfffffffffffffff
+	.quad	0x5c85f34b1978468e
+	.quad	0x14
+	.quad	0x14
+	.quad	0xec0e1eb7d370ac9
+	.quad	0xd5918f1a98d64ce1
+	.quad	0x16
+	.quad	0x80000000
+	.quad	0xe4ead0b26ce22472
+	.quad	0x2d9c2b3f1f02a868
+	.quad	0xc0000000
+	.quad	0x1000000
+3:
+	// floating-point group 20
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e64c0d8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6020a8
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6000b6
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e634812
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e70005b
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6540d5
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e380196
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2021b8
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e6300bb
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c20d0
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3c9de4b801482b9c
+	.quad	0xc01c9429b4d2dfd0
+	.quad	0x7fefffffffffffff
+	.quad	0xe740bf560050dd27
+	.quad	0x5e7e3ad89fd14f0c
+	.quad	0xed03984fdf000000
+	.quad	0xafc9257dc36b1213
+	.quad	0x40406ec3d7ddd04c
+	.quad	0x37f71bd20d57ac4b
+	.quad	0xc2a962c23c000000
+	.quad	0x800f3f0b943eb2c3
+	.quad	0x9a15ec05c0663800
+	.quad	0x47ba8c86bffffffe
+	.quad	0x6892f4ee518d5f94
+	.quad	0x5f60d0237fc00000
+	.quad	0x401fbeef08000000
+	.quad	0xe89e766748139bdb
+	.quad	0x1
+	.quad	0xafeff88ba1ff4fb
+	.quad	0xd
+	.quad	0x16
+	.quad	0x8000000000000000
+	.quad	0xffffffffffffffff
+	.quad	0x3ed52a9f2ad78716
+	.quad	0x19
+	.quad	0x80000000
+	.quad	0x3c00000
+3:
+	// floating-point group 21
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2b68fc
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e230051
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1f2d8516
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e24c1f9
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e274110
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6e3890
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e688521
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e69793e
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e3801d6
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e25019a
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xf236b04058bc1800
+	.quad	0x7fefffffffffffff
+	.quad	0xc4ac3ee4a07ad772
+	.quad	0xebdf35a3bd70800
+	.quad	0x8006cfda6f3650d1
+	.quad	0x4c3dbb2f811d1000
+	.quad	0x2e140ae7df000000
+	.quad	0x7b407a0dc0af1800
+	.quad	0x3fefffffffffffff
+	.quad	0xcb5a75ea812c2000
+	.quad	0x3e6c7864000000
+	.quad	0x2ecb1653736fe5
+	.quad	0xc000000000000000
+	.quad	0x2d2bd80bed82800
+	.quad	0xfffffffffffff
+	.quad	0x7ff0000000000001
+	.quad	0x8000000000000000
+	.quad	0x1ecd7a62fe14b4c8
+	.quad	0x19d1266edf216aa4
+	.quad	0xf4dce8ef0c01dbc2
+	.quad	0xffffffffffffffe0
+	.quad	0x2c95814ce821b15e
+	.quad	0xfffffffffffffffd
+	.quad	0xc6271d7f95fe16f4
+	.quad	0x0
+	.quad	0x40000000
+	.quad	0x3400000
+3:
+	// floating-point group 22
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1f0fb5ff
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c699d
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e22c0f7
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e662090
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e222899
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e290119
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2ef53a
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f5835
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f240893
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e62011e
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x6c8157ef7f800001
+	.quad	0x1fd227ca94000000
+	.quad	0x7ea41e8000000
+	.quad	0xedfb0636ff7fffff
+	.quad	0xfff8000000000000
+	.quad	0x4340000000000001
+	.quad	0x4cd07479e796aba5
+	.quad	0xb135119b0b760000
+	.quad	0xd050f31faa1ee000
+	.quad	0x1fdf73a6a194526c
+	.quad	0x7ff0000000000000
+	.quad	0xac0c46efbfc00000
+	.quad	0x9f01befa3dcde800
+	.quad	0x5136d79ec228260f
+	.quad	0x349f1e9ea0f48800
+	.quad	0x3f8908b9d8bad3fd
+	.quad	0xb09dbccf05e466c6
+	.quad	0xec3ae3f7726b5677
+	.quad	0x5100c8057c23d3ca
+	.quad	0x38e942db663f733d
+	.quad	0xc2c63e4175b07802
+	.quad	0x1
+	.quad	0x17d592ce4bbaa1a0
+	.quad	0x15141e1e7e78a1c4
+	.quad	0xfffffffffffffff9
+	.quad	0xe0000000
+	.quad	0x2400000
+3:
+	// floating-point group 23
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2838b7
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e25185b
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6121f0
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e602058
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1f0ab1dd
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e6801b8
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e690016
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e3001b5
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e68001b
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e23f52d
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xba6851a00000001
+	.quad	0xd8de722018000000
+	.quad	0xdcdcc51280800001
+	.quad	0x3ff0000000000000
+	.quad	0x2018aef29b9b990c
+	.quad	0x1c8ab6c9172d951b
+	.quad	0x7fefffffffffffff
+	.quad	0x43db0892bfa2291a
+	.quad	0xd9336a9d3f7fffff
+	.quad	0x43dfffffffffffff
+	.quad	0x9cd95f5d817f4d05
+	.quad	0x6c0a9749bca909e6
+	.quad	0xc70417b37fc00042
+	.quad	0x3979b240000000
+	.quad	0x1fe1fb58eec8ec1b
+	.quad	0xf4b471c0c0a00000
+	.quad	0xa9aaa21b71eb2ad0
+	.quad	0xe847e28e24534314
+	.quad	0x47ea108856aa6173
+	.quad	0x7f78c173d588b7bf
+	.quad	0x7fffffff
+	.quad	0xa90ceaf3de4c7ae2
+	.quad	0x18
+	.quad	0x18
+	.quad	0x7
+	.quad	0xf0000000
+	.quad	0xc00000
+3:
+	// floating-point group 24
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x9e2200f6
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6020a8
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6241f1
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f488536
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e250076
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2249bb
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6be5ec
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2979f6
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e64591e
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6821a0
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xd58099f811bc17c
+	.quad	0xb2b4e3608094c800
+	.quad	0x6ccd0f66f8f1e000
+	.quad	0x802b3a8688000000
+	.quad	0x10000000000001
+	.quad	0x8008000000000000
+	.quad	0x8047b1fc00520000
+	.quad	0x17f4fd0e7f7fffff
+	.quad	0xbff0000000000000
+	.quad	0xc86fa99480000000
+	.quad	0x6f9cea76a1da2
+	.quad	0xbfa9b32a24000000
+	.quad	0x10000000000000
+	.quad	0x293780da7f7fffff
+	.quad	0x3fc1303ec0000000
+	.quad	0x3fe9d9d148000000
+	.quad	0x26a9785930e53d5d
+	.quad	0x8ce75831bb2fffef
+	.quad	0xcb2e3414f6becc14
+	.quad	0x8000000000000000
+	.quad	0xd613a99891ff3806
+	.quad	0xeee7c5ed2ba0370f
+	.quad	0x351af961e1d38e95
+	.quad	0x79ec653774282c15
+	.quad	0xffffffffffffffff
+	.quad	0x80000000
+	.quad	0x400000
+3:
+	// floating-point group 25
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2029b8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300fc
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2078bd
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x9e780197
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f3835
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e66403e
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2400fa
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2001b4
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f49303b
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a8879
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x37ff8a8114000000
+	.quad	0x3f7cd3606c000000
+	.quad	0xa76a9debff7fffff
+	.quad	0x48cad55a00800000
+	.quad	0xb841b26f0003d000
+	.quad	0xbff8000000000000
+	.quad	0xda9793aaa8000000
+	.quad	0x80360f364d200b6d
+	.quad	0x2b29be3900800001
+	.quad	0xb573142e7f7fffff
+	.quad	0x4da5906d00f19c47
+	.quad	0x82bb8a317f7fffff
+	.quad	0x308dfc4acf800000
+	.quad	0xf4b477f700e26800
+	.quad	0x70bae61ebf7fffff
+	.quad	0x2df1e708000000
+	.quad	0x2ff903a5030364aa
+	.quad	0x4
+	.quad	0x38f3384a41f1086
+	.quad	0x7ce3fa95d1478c7
+	.quad	0x16a4222845f3f925
+	.quad	0xeff7fa82320e227c
+	.quad	0x697ce10c4cfadfcb
+	.quad	0xd713652b0177cf32
+	.quad	0xefa848c6964b3529
+	.quad	0xe0000000
+	.quad	0x0
+3:
+	// floating-point group 26
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1f08acf7
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e664993
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2521c0
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f618c50
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2709da
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e244077
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e27d4c2
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2948ff
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e70017b
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e602068
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x802cd98c5c000000
+	.quad	0x4016000000000000
+	.quad	0x19f64cf0ff7fffff
+	.quad	0x42fe4112422d71e7
+	.quad	0x77a70c91c94b2e9a
+	.quad	0x87f7d3b72bcb1694
+	.quad	0xd1861e00bf000001
+	.quad	0x1f49c105bf000000
+	.quad	0x3fa6464f529e6c7a
+	.quad	0xbff0000000000000
+	.quad	0x10000000000000
+	.quad	0x41dfffffffe00000
+	.quad	0x85d76979c32d8800
+	.quad	0xb954fba380800000
+	.quad	0x1e1878e346bb50
+	.quad	0x76434b36bda4d162
+	.quad	0x1d
+	.quad	0x8000000000000000
+	.quad	0x582e4b62b9e1b024
+	.quad	0x7
+	.quad	0x2c
+	.quad	0x7348e7882e89b2bb
+	.quad	0xc
+	.quad	0x3eb3d22c6c8f6b89
+	.quad	0x1
+	.quad	0x40000000
+	.quad	0x800000
+3:
+	// floating-point group 27
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6021c8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e71015a
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2bf418
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f6fb579
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2338df
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6778fc
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e262170
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e390054
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e690839
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e21f414
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x8010000000000000
+	.quad	0x4007568f5d37f176
+	.quad	0xcbff3f0b80d8b5d7
+	.quad	0xdd3dc781e4000000
+	.quad	0xfc9cbd9b8180b3f8
+	.quad	0x10000000000000
+	.quad	0xbb46d85c3fb79800
+	.quad	0xeea5c4be1e6edb73
+	.quad	0x6e128cd720855000
+	.quad	0x3fe0000000000000
+	.quad	0x802137509dee23b4
+	.quad	0xbfe0000000000001
+	.quad	0x803a9282d4000000
+	.quad	0x4068775664000000
+	.quad	0x9f74d0ff204cdadf
+	.quad	0x405f8ef114000000
+	.quad	0xa307e3d6e10ec517
+	.quad	0x80000000ffffffff
+	.quad	0xcf0d5307abd9b5d7
+	.quad	0xf
+	.quad	0xffffffff
+	.quad	0x1e
+	.quad	0xb9d31d87aecbbcd1
+	.quad	0x11
+	.quad	0xd82f99239ad68b6
+	.quad	0x50000000
+	.quad	0x1400000
+3:
+	// floating-point group 28
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2049f1
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6641fc
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e300019
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e69017a
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e237998
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1f620cbb
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e641506
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e6300fb
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f64ab
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e630017
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3e9b8b50bdfa3e87
+	.quad	0x32e423b014000000
+	.quad	0xbff0000000000001
+	.quad	0x401b634168000000
+	.quad	0x3feffffffffffffe
+	.quad	0x43f0000000000000
+	.quad	0x83ed8e2c802b0638
+	.quad	0x20010e8000a112a3
+	.quad	0xc1dfffffffc00000
+	.quad	0x3fe35b8f1185207f
+	.quad	0x3718a6deffbfffff
+	.quad	0xe5bbf9379ea00800
+	.quad	0xfff0000000000001
+	.quad	0x57a0197ec284c211
+	.quad	0x1546c0de1fc026
+	.quad	0xea5c34d500800000
+	.quad	0x23ad58edac5bb783
+	.quad	0x1
+	.quad	0x80000000
+	.quad	0x39a8863aa6d31c62
+	.quad	0x2d
+	.quad	0xa6ada9ff368b838e
+	.quad	0x7fffffff
+	.quad	0x1e
+	.quad	0x4b67646e47e105b0
+	.quad	0x30000000
+	.quad	0xc00000
+3:
+	// floating-point group 29
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1f08843c
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2741d4
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e252010
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2c2080
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e2501f9
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1f2084d7
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f46a874
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e2439f3
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2521f0
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e71019b
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x23f9733001c37d6f
+	.quad	0x8a11a39801acf000
+	.quad	0x6a9e06ffc25595f7
+	.quad	0x78e9b95920000000
+	.quad	0xc3dfffffffffffff
+	.quad	0xa059222e00800001
+	.quad	0x1119977f8c5002f6
+	.quad	0x471085cf3bcd3000
+	.quad	0x42cce24dc668e000
+	.quad	0x10000000000000
+	.quad	0xe78e5997bc000000
+	.quad	0x22eeb8de80018ce9
+	.quad	0x4069e59898da1685
+	.quad	0x79e0c14bafd50fc4
+	.quad	0xffb73898a8000000
+	.quad	0x634e32457f7fffff
+	.quad	0x2a
+	.quad	0x3c
+	.quad	0x1f
+	.quad	0x11
+	.quad	0x17d2ef9402ce74d0
+	.quad	0xfffffffffffffff4
+	.quad	0x97f8f4022271ca29
+	.quad	0x80000000ffffffff
+	.quad	0x7fffffff
+	.quad	0xb0000000
+	.quad	0xc00000
+3:
+	// floating-point group 30
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e640194
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e602108
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e692060
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e64b5dc
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6200d8
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e204483
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e22787c
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e630075
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e632060
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e67413f
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xc010000000000000
+	.quad	0xfff7ffffffffffff
+	.quad	0x31393e2f2020c261
+	.quad	0x205bc73e00000000
+	.quad	0x3bf7790dcceb71
+	.quad	0xbfaaa6fc813004c0
+	.quad	0x3c5ca80c000000
+	.quad	0x32124cf580000001
+	.quad	0x7ff8000000000000
+	.quad	0x6500dc8bf000001
+	.quad	0xbff0000000000001
+	.quad	0xc1efffffffe00000
+	.quad	0x1ffb41397ce87214
+	.quad	0x397dd314000000
+	.quad	0xdaf209527f800000
+	.quad	0xc1e0000000200000
+	.quad	0x18
+	.quad	0xf0d7733a0ef65ee1
+	.quad	0xc17d8745c59e83fc
+	.quad	0x80000000
+	.quad	0x8000000000000000
+	.quad	0xdd274f062dde22de
+	.quad	0x7fee49806a257a84
+	.quad	0x80000000ffffffff
+	.quad	0xffffffffffffffe3
+	.quad	0xa0000000
+	.quad	0x3000000
+3:
+	// floating-point group 31
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d7873
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e202158
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200d2
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e66391b
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e644896
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e6200b3
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e28009a
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f4291d0
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e264191
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e690075
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x656ce3c8005ea8c6
+	.quad	0x801fffffffffffff
+	.quad	0x5c20377600000001
+	.quad	0x10000000000001
+	.quad	0x29a511b4000000
+	.quad	0x1fe4010417475b10
+	.quad	0x3fc465364c000000
+	.quad	0x8929295cff7fffff
+	.quad	0x33e36b33c0800000
+	.quad	0xbfc147556b566459
+	.quad	0xed37884680000000
+	.quad	0xb276650f08000000
+	.quad	0x6621ebc300176942
+	.quad	0xbfeffffffffffffe
+	.quad	0x65990dd8672bbc42
+	.quad	0x224c585d80740000
+	.quad	0x1
+	.quad	0x6
+	.quad	0x19
+	.quad	0xf
+	.quad	0x7fffffff
+	.quad	0xa5fe734c48f49be9
+	.quad	0xcdc3f628bb56acf6
+	.quad	0x5
+	.quad	0xd
+	.quad	0x50000000
+	.quad	0x1c00000
+3:
+	// floating-point group 32
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6ac47d
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e600179
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6f78f1
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2589d5
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2245aa
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2020e8
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1f2c0c3a
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e6501bb
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2f78df
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e610977
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xd39d13998199e000
+	.quad	0xe720c445a01d3000
+	.quad	0x121a400a70000000
+	.quad	0x6248a99440600000
+	.quad	0xe977518481ad03da
+	.quad	0xef0b5b381ece638d
+	.quad	0x4012000000000000
+	.quad	0x10000000000001
+	.quad	0xd74e674086332bcb
+	.quad	0x8010000000000000
+	.quad	0x8038c1fcf9e356d8
+	.quad	0xbeaed4eea663e6ef
+	.quad	0xfe154c75e7cbb968
+	.quad	0xb5ddd3510c9bb37d
+	.quad	0x801fffffffffffff
+	.quad	0xc03b4b0adc000000
+	.quad	0x9fa0ad26c842ca82
+	.quad	0xffffffff
+	.quad	0x34
+	.quad	0x75013efea42ba378
+	.quad	0x815ec18b6660cc35
+	.quad	0xffffffffffffffe9
+	.quad	0xebd4f3f4117bb2c4
+	.quad	0xd700a397172ac54d
+	.quad	0xfffffffffffffff2
+	.quad	0x60000000
+	.quad	0x0
+3:
+	// floating-point group 33
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e26d574
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e220056
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e218912
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6fb453
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300f8
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e68599d
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2200b3
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e64c07d
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f400d11
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e237972
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xfa30e1d43f000000
+	.quad	0x9b5104e2bf800000
+	.quad	0xe94870517f800001
+	.quad	0x8000000000000000
+	.quad	0x1ce3aa222be96d
+	.quad	0xdcfbc4f30e992000
+	.quad	0xa471b1243f000001
+	.quad	0x8af9ceb235fff000
+	.quad	0x8db378dd437bf3da
+	.quad	0x8008000000000000
+	.quad	0x2ff9c418c0e00000
+	.quad	0x14c7e1633cfe1f
+	.quad	0x3d3b9a9820000000
+	.quad	0x8010000000000001
+	.quad	0x7fefffffffffffff
+	.quad	0xbdd0153b3b9ab800
+	.quad	0x381a6f27ab9cfbbb
+	.quad	0xb6d1899fa6a88f76
+	.quad	0x8
+	.quad	0x72fa2f4976622bf5
+	.quad	0x30
+	.quad	0x2a9bc12672f95a2f
+	.quad	0xa7aeb9479816ef00
+	.quad	0x15
+	.quad	0x7fffffff
+	.quad	0xa0000000
+	.quad	0x1800000
+3:
+	// floating-point group 34
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e220031
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e78013b
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e25c01f
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e63009c
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6079b9
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e22a458
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6e2873
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e250175
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e67759b
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6e2110
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x4330000000000000
+	.quad	0x5d40472bff7fffff
+	.quad	0xc008000000000000
+	.quad	0x7fefffffffffffff
+	.quad	0xdefcd4fdbf402000
+	.quad	0x61d18156b4000000
+	.quad	0x8a0250518149a800
+	.quad	0x1fffffffffffff
+	.quad	0x8010000000000000
+	.quad	0x4ad1d6934f000000
+	.quad	0x474d05c4a00109cc
+	.quad	0xc60bc2ed7f7fffff
+	.quad	0x8008000000000000
+	.quad	0x7165d60bd9800000
+	.quad	0x6488699d1ec0d840
+	.quad	0x801fffffffffffff
+	.quad	0x1
+	.quad	0x8
+	.quad	0x1
+	.quad	0x27610311afa83cfe
+	.quad	0x5
+	.quad	0x33
+	.quad	0x2fc7cd5683ed55d1
+	.quad	0x25
+	.quad	0x102baaca888d22d9
+	.quad	0xb0000000
+	.quad	0x0
+3:
+	// floating-point group 35
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e65411a
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1f4591b9
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1f6e1cf3
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e648534
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e3900f5
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e680119
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e691977
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a8835
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6ea51f
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e230099
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x4bae8779c33df800
+	.quad	0xc1efffffffe00000
+	.quad	0x9815a7eb964ef
+	.quad	0x3934069100400000
+	.quad	0xa6962a0cb4000000
+	.quad	0xf30787c72ff3dea5
+	.quad	0x7c544df400155537
+	.quad	0x4cce6315f412f191
+	.quad	0x80086c076f476d63
+	.quad	0xc5941accdf000000
+	.quad	0xf4797e46cf9cdbf5
+	.quad	0x803702f08b170df0
+	.quad	0xc17a60d596966000
+	.quad	0xadba85e37938b000
+	.quad	0x37659254000000
+	.quad	0xdf1ce6f1c2a573ba
+	.quad	0xffffffffffffffed
+	.quad	0x4ac5419e0df34a91
+	.quad	0x39
+	.quad	0xffffffff
+	.quad	0x10
+	.quad	0xbb458cfcefd5377a
+	.quad	0x36d5ed18d676c631
+	.quad	0xbdb132eefb43217a
+	.quad	0x1b
+	.quad	0x90000000
+	.quad	0x400000
+3:
+	// floating-point group 36
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6300f7
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c78d9
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e310195
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e612997
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e220093
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1f4f0917
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6455e7
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f6ab837
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e300136
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2ed408
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x1ff6e53e07aea3d4
+	.quad	0x321ca972c1fe2ff0
+	.quad	0x8010000000000000
+	.quad	0x41e0000000200000
+	.quad	0x45e28caabeb53107
+	.quad	0xbed2ab4f807b6c03
+	.quad	0xcbb6b0cd00ffffff
+	.quad	0x7a8915730005c000
+	.quad	0x50d571360c000000
+	.quad	0xe1bc58607f800000
+	.quad	0xf043b4b1397b74c2
+	.quad	0x7ff0000000000001
+	.quad	0xc3febfcd3c8cdaa1
+	.quad	0x86a625a454000000
+	.quad	0xe03e51dcff800001
+	.quad	0x6870e8e680f7f81c
+	.quad	0x1d
+	.quad	0xffffffffffffffff
+	.quad	0x1f
+	.quad	0x1030acad27c8ee60
+	.quad	0xffffffffffffffe9
+	.quad	0xe85632fe514b4e18
+	.quad	0xfc356ef1a3c22546
+	.quad	0xdb110ae62cdf22fd
+	.quad	0x2
+	.quad	0xa0000000
+	.quad	0x800000
+3:
+	// floating-point group 37
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e636870
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e62005b
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e310015
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f46a095
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e603897
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e2020e8
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6240f0
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e220017
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f01997a
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e272040
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x3ea5a260c95c8d
+	.quad	0xa94eccbadf000000
+	.quad	0x3f9bd03970000000
+	.quad	0x0
+	.quad	0x24236ea7fc7f0
+	.quad	0x7ff0000000000000
+	.quad	0x351ab9ddc2d122f8
+	.quad	0x48c0b981c0600000
+	.quad	0x6ae7be5a011f0000
+	.quad	0x8010000000000000
+	.quad	0x802203dc20000000
+	.quad	0x3ff0000000000000
+	.quad	0x41f0000000000000
+	.quad	0x2b490ee440a00000
+	.quad	0x4cb3625f00400000
+	.quad	0x339a0a44eb5590
+	.quad	0x5fa672c9c431aaa2
+	.quad	0xfef30ef35a781df5
+	.quad	0x75d7e295bfb67135
+	.quad	0x1f
+	.quad	0x138e0958e942528
+	.quad	0xebe7038acdb269cc
+	.quad	0x7
+	.quad	0x6
+	.quad	0x38
+	.quad	0x40000000
+	.quad	0xc00000
+3:
+	// floating-point group 38
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6149b5
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e280079
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2d1856
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e202050
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6bc419
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6200db
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e2540f2
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e620054
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6235e2
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e6409fe
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x966231ac200d2b34
+	.quad	0x202f7cb227f9ba
+	.quad	0xa35e24473f000000
+	.quad	0x3fe0000000000001
+	.quad	0x7ff8000000000000
+	.quad	0x80245c48b28c1e41
+	.quad	0x29290ff8055eab3
+	.quad	0x603adb8681e8fde2
+	.quad	0x47929003b4f0b778
+	.quad	0x329479f5390a3000
+	.quad	0xf56b3fba7f7fffff
+	.quad	0xbdbf925dcc000000
+	.quad	0x1fffffffffffff
+	.quad	0x912619f0430f4000
+	.quad	0x9100150fffc00042
+	.quad	0xdb225ee182589
+	.quad	0xe7df21b08ab51477
+	.quad	0x8956c9c39fc9a044
+	.quad	0xc893a83fec82eb0f
+	.quad	0x1fa605e3f3b7582a
+	.quad	0x6d2a4624f9ed9b11
+	.quad	0x1
+	.quad	0x2c
+	.quad	0x36
+	.quad	0x6ff7954c99024ac5
+	.quad	0xf0000000
+	.quad	0x2400000
+3:
+	// floating-point group 39
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1f2c1d19
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1f2f245d
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e700194
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2448d6
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e640058
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e680059
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e710035
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e240098
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e620899
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e7900f8
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x402b739ecef06e09
+	.quad	0xbbceb88940e00000
+	.quad	0xe2aca20800ba9800
+	.quad	0x43e0000000000000
+	.quad	0x7150717380000000
+	.quad	0x5303961dbd9e8800
+	.quad	0x1fbfecf5ff7fffff
+	.quad	0x7ff8000000000000
+	.quad	0xdcff54e8be2b89e8
+	.quad	0x7fefffffffffffff
+	.quad	0x3f9cc42d943d5204
+	.quad	0x3d04a13800800000
+	.quad	0xd6d447dc9f293800
+	.quad	0x910a2f674f800000
+	.quad	0xc01c000000000000
+	.quad	0x8000000000000000
+	.quad	0x3d1bd215106e9fa6
+	.quad	0x15
+	.quad	0xfffffffffffffff1
+	.quad	0x762769524eb729da
+	.quad	0x55c45337ba3f2396
+	.quad	0x9abc7e3b7643f420
+	.quad	0x4b1eee9e5d8d478d
+	.quad	0xffffffff
+	.quad	0x843946c70d1a8ce7
+	.quad	0xc0000000
+	.quad	0x2c00000
+3:
+	// floating-point group 40
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e2021a8
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1f6119de
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6809dd
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e3100d5
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e28c562
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a20d0
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e62009d
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f09847e
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1f49bdd6
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e200159
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0xb41c4e6f7f800000
+	.quad	0xd495aca4ff7fffff
+	.quad	0xb02d266858000000
+	.quad	0x405d0a77bc000000
+	.quad	0x8ba7e67df000000
+	.quad	0xacf31d53003048fd
+	.quad	0xc012000000000000
+	.quad	0xffefffffffffffff
+	.quad	0x2c6ac900000000
+	.quad	0x8520891981567800
+	.quad	0xd8f1c14208649000
+	.quad	0xaa50d0983cdbfac3
+	.quad	0xc016000000000000
+	.quad	0x4a6b5af594000000
+	.quad	0xbffc7e59242b96d9
+	.quad	0x335f6d63bf000000
+	.quad	0x12
+	.quad	0x9e5d22fc63e7af19
+	.quad	0xa2b17feb5efbd1f6
+	.quad	0xfee2741bddafa0d
+	.quad	0x80000000ffffffff
+	.quad	0xa1ab2740c58987e0
+	.quad	0x1004817d7910053f
+	.quad	0x886e131846cd8161
+	.quad	0x732a059ef2a541a5
+	.quad	0x50000000
+	.quad	0x400000
+3:
+	// floating-point group 41
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e244050
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c89f7
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2001b8
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e280115
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x9e380178
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e650179
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e3001db
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c08f7
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6ae56d
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e690057
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x9ff019b83320c503
+	.quad	0x335c66093cf6e000
+	.quad	0x4d4be0cf4f800000
+	.quad	0xc06838cd9bba2e39
+	.quad	0xbf85961d08308fdb
+	.quad	0x193b65c680800000
+	.quad	0xb17b241af4000000
+	.quad	0xcac1dec480400000
+	.quad	0x5b8a7c99df000000
+	.quad	0xf19f338cff7fffff
+	.quad	0x6a2078680189800
+	.quad	0xe261acca7f7fffff
+	.quad	0x1fffffffffffff
+	.quad	0x17c7e7e3c0000000
+	.quad	0xb36ea52c5f000000
+	.quad	0x3f95d58081668d00
+	.quad	0xb39861653b389b5d
+	.quad	0x5611a8fcb678cc20
+	.quad	0x37f80c8a4141848f
+	.quad	0xda18701cd587ad96
+	.quad	0x1
+	.quad	0x15
+	.quad	0x13
+	.quad	0x62dd4f6157a5d597
+	.quad	0x7f4a178878b2b098
+	.quad	0x90000000
+	.quad	0x400000
+3:
+	// floating-point group 42
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e290115
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1f671593
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1f2b9c90
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e274158
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2e593e
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6f6978
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e23b475
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e6800d9
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e2501d5
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x9e3801f7
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x43e832066e6b7000
+	.quad	0xa9395ed51e820000
+	.quad	0xe87ee75c9f294000
+	.quad	0x56a9b376bedb49a6
+	.quad	0x722177d570a07000
+	.quad	0xc09c36388b0859a8
+	.quad	0x23b308a1bfffffff
+	.quad	0x2431b18cd9800000
+	.quad	0x9490def9e4000000
+	.quad	0xe16e4cdd77e4
+	.quad	0x802b7304a8000000
+	.quad	0x7e71563b1f1c4000
+	.quad	0x178d79edc1e5ae4c
+	.quad	0xebbc480640946563
+	.quad	0x56803d4000000
+	.quad	0xc01947b4c64df311
+	.quad	0xd80d2b8e76d8f3af
+	.quad	0x74457f90d2692c13
+	.quad	0xffffffffffffffe8
+	.quad	0xffffffffffffffe1
+	.quad	0x7fffffffffffffff
+	.quad	0x3b
+	.quad	0x10
+	.quad	0xe
+	.quad	0x1
+	.quad	0x50000000
+	.quad	0x3000000
+3:
+	// floating-point group 43
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e210094
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x9e210177
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e630075
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e2219d6
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e2a49db
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6638d8
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e6b7938
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e640015
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6808d4
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1f2f85d9
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x8e02009b3f7ffffe
+	.quad	0x7fefffffffffffff
+	.quad	0xde8eedbbbf000000
+	.quad	0x10000000000000
+	.quad	0x69751a51a0efeb22
+	.quad	0xbf953d7aa1a58eb3
+	.quad	0xfff7ffffffffffff
+	.quad	0xc00c000000000000
+	.quad	0xc1f0000000000000
+	.quad	0x80107688e8000000
+	.quad	0x3db5d93a815bb6d2
+	.quad	0x8010000000000000
+	.quad	0xfe6414500ffffff
+	.quad	0x80159ffbd8000000
+	.quad	0x16d86e14cf800000
+	.quad	0xf5ca09a180800001
+	.quad	0x12
+	.quad	0x0
+	.quad	0x5963cb944575fc8a
+	.quad	0x221e7821f7e607bf
+	.quad	0x9501fa191f18b143
+	.quad	0xfffffffffffffff6
+	.quad	0x80000000
+	.quad	0xd
+	.quad	0x9a9e1d5e721b0c10
+	.quad	0x50000000
+	.quad	0x2400000
+3:
+	// floating-point group 44
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1f4a81d7
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2101b7
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e6d20d0
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e6749b3
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6f49dd
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e610055
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e710194
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1e22589c
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e6020f8
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e242110
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x7ff8000000000000
+	.quad	0x9cbdc3d5bf7fffff
+	.quad	0x8ee39c2140f00000
+	.quad	0x893d87d2ff7fffff
+	.quad	0xa6325cf8168d800
+	.quad	0x400c000000000000
+	.quad	0x339716cc7f800000
+	.quad	0x8aa5c77670000000
+	.quad	0x11d92b2e4f000000
+	.quad	0x802cd6c6fecb494b
+	.quad	0xc3e0000000000000
+	.quad	0x7ff0000000000001
+	.quad	0x3fd16d928eee49
+	.quad	0x2b8a97df00c51fca
+	.quad	0x8012750cc4000000
+	.quad	0x43dfffffffffffff
+	.quad	0xc114b3e925a79157
+	.quad	0x85de9281b5913f03
+	.quad	0x31
+	.quad	0x19
+	.quad	0xffffffff
+	.quad	0xb
+	.quad	0x80000000
+	.quad	0x264d472e361c32a2
+	.quad	0xfffffffffffffff4
+	.quad	0x80000000
+	.quad	0x400000
+3:
+	// floating-point group 45
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e62001d
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e2001d7
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e2300ff
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e202018
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e21743a
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x9e310154
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e664913
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f0dad31
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e25895e
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e680196
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x958483a5ea4241a6
+	.quad	0xffefffffffffffff
+	.quad	0x3fcb4cabd4000000
+	.quad	0x41dfffffffe00000
+	.quad	0xc01c000000000000
+	.quad	0x801ff81eb2412834
+	.quad	0xd65cc08645630e9
+	.quad	0x9ffb0101f9bef011
+	.quad	0xee2f105dda000000
+	.quad	0xb45f4d85bf7fffff
+	.quad	0x80348f362fbc034b
+	.quad	0x29a1afc6e07cc800
+	.quad	0x8b53ec3cbf000001
+	.quad	0xd64a49d680ffffff
+	.quad	0x80e3805c00ffffff
+	.quad	0xb5fc05a26f4d1368
+	.quad	0x6
+	.quad	0xf3b9da84d191b308
+	.quad	0xffffffffffffffe0
+	.quad	0x13
+	.quad	0xd996dccf3106f859
+	.quad	0x80000000ffffffff
+	.quad	0x31
+	.quad	0xb50e2a5b7096c896
+	.quad	0x38
+	.quad	0xe0000000
+	.quad	0x1c00000
+3:
+	// floating-point group 46
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e659528
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e230115
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x9e390056
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1f4618f1
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e6020b8
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c199a
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x1e290015
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x9e2200de
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x9e7900d7
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1e2020e8
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x4076c8f4e77578ca
+	.quad	0x93a6c7e500f98000
+	.quad	0x7022a950c150b800
+	.quad	0x7ff0000000000000
+	.quad	0x401d6b6348a2a9c0
+	.quad	0x85e7c366018884c8
+	.quad	0x7a0c00fa3f000000
+	.quad	0xfceef132df429a4f
+	.quad	0x15847382a4000000
+	.quad	0x7fefffffffffffff
+	.quad	0x5ef03cdfc0a00000
+	.quad	0x2fcd3d1d3fffffff
+	.quad	0xc0637a8d38000000
+	.quad	0xb6a08141bf000000
+	.quad	0x274df12ebf7ffffe
+	.quad	0x7fefffffffffffff
+	.quad	0x320d5dabad71915f
+	.quad	0x2a78d93c7a6f65f9
+	.quad	0x2d729e5553c3924c
+	.quad	0x0
+	.quad	0x80000000ffffffff
+	.quad	0x80000000ffffffff
+	.quad	0x68fe69a8ac70b99c
+	.quad	0xb056455b8454fb26
+	.quad	0xd
+	.quad	0x0
+	.quad	0x0
+3:
+	// floating-point group 47
+	adr	x28, 2f
+	ldp	d0, d1, [x28, #0]
+	ldp	d2, d3, [x28, #16]
+	ldp	d4, d5, [x28, #32]
+	ldp	d6, d7, [x28, #48]
+	ldp	d8, d9, [x28, #64]
+	ldp	d10, d11, [x28, #80]
+	ldp	d12, d13, [x28, #96]
+	ldp	d14, d15, [x28, #112]
+	ldp	x0, x1, [x28, #128]
+	ldp	x2, x3, [x28, #144]
+	ldp	x4, x5, [x28, #160]
+	ldp	x6, x7, [x28, #176]
+	ldr	x8, [x28, #192]
+	ldr	x9, [x28, #200]
+	msr	nzcv, x9
+	ldr	x9, [x28, #208]
+	msr	fpcr, x9
+	msr	fpsr, xzr
+	.inst	0x1e6c148b
+	mrs	x10, fpsr
+	mrs	x9, nzcv
+	orr	x10, x10, x9
+	msr	fpsr, xzr
+	.inst	0x1e294506
+	mrs	x11, fpsr
+	mrs	x9, nzcv
+	orr	x11, x11, x9
+	msr	fpsr, xzr
+	.inst	0x1e61a4da
+	mrs	x12, fpsr
+	mrs	x9, nzcv
+	orr	x12, x12, x9
+	msr	fpsr, xzr
+	.inst	0x1e278851
+	mrs	x13, fpsr
+	mrs	x9, nzcv
+	orr	x13, x13, x9
+	msr	fpsr, xzr
+	.inst	0x1e65c134
+	mrs	x14, fpsr
+	mrs	x9, nzcv
+	orr	x14, x14, x9
+	msr	fpsr, xzr
+	.inst	0x1e6a1875
+	mrs	x15, fpsr
+	mrs	x9, nzcv
+	orr	x15, x15, x9
+	msr	fpsr, xzr
+	.inst	0x9e230017
+	mrs	x16, fpsr
+	mrs	x9, nzcv
+	orr	x16, x16, x9
+	msr	fpsr, xzr
+	.inst	0x1f42a5fe
+	mrs	x17, fpsr
+	mrs	x9, nzcv
+	orr	x17, x17, x9
+	msr	fpsr, xzr
+	.inst	0x1e67c116
+	mrs	x18, fpsr
+	mrs	x9, nzcv
+	orr	x18, x18, x9
+	msr	fpsr, xzr
+	.inst	0x1f4aad54
+	mrs	x19, fpsr
+	mrs	x9, nzcv
+	orr	x19, x19, x9
+	msr	fpsr, xzr
+	DUMP
+	msr	fpcr, xzr
+	b	3f
+	.balign 8
+2:
+	.quad	0x4010000000000000
+	.quad	0x8bab35d880271adc
+	.quad	0xbab0503dcf000000
+	.quad	0x403dbeb876364e87
+	.quad	0xbb19ae69807fffff
+	.quad	0x3f9435f3f0872902
+	.quad	0x3fefffffffffffff
+	.quad	0xc69d33c13f800000
+	.quad	0x8010000000000000
+	.quad	0x9fda1a1dbf5d60c4
+	.quad	0x2148111914000000
+	.quad	0x7ff7ffffffffffff
+	.quad	0x7802c729814af3c6
+	.quad	0x635f72e700c4a234
+	.quad	0x1b817a2e3faee000
+	.quad	0x76f2625a54f85da5
+	.quad	0xf0256109c793eef8
+	.quad	0x78793725c5a55aa9
+	.quad	0x2475fb5b644d5ea6
+	.quad	0x7c5d763e611a23bd
+	.quad	0xffffffffffffffe4
+	.quad	0x7fad09b0bb777823
+	.quad	0x80000000ffffffff
+	.quad	0x1f
+	.quad	0xef850771526b6662
+	.quad	0x30000000
+	.quad	0xc00000
+3:
