@@ -2,23 +2,21 @@
 # bench.sh times programs in machines of golinux, with each JIT, and
 # prints a Markdown table of seconds: each cell is the fastest of ROUNDS
 # runs of the whole golinux command (boot, the program, the machine's
-# end), the JITs taking turns. The images are pulled first (golinux
-# pull): a run reads their layers from the cache, and asks the registry
-# for the manifest only, which every row's time includes.
+# end), the JITs taking turns. The images are files (docker save of
+# their linux/arm64 variant, or an OCI layout), so that no registry is
+# asked while timing.
 #
-#   GOLINUX=path/to/golinux ALPINE=public.ecr.aws/docker/library/alpine:3.22 \
-#     [DOTNET=mcr.microsoft.com/dotnet/sdk:11.0] JITS="none basicblock" \
-#     ROUNDS=3 tools/bench.sh
+#   GOLINUX=path/to/golinux ALPINE=alpine.tar [DOTNET=sdk.tar] \
+#     JITS="none basicblock" ROUNDS=3 tools/bench.sh
 #
 # With DOTNET, the .NET SDK's steps (dotnet --version, new console,
 # build, run) are timed in the guest, one machine per JIT, once.
 set -euo pipefail
 
 : "${GOLINUX:?the golinux binary}"
-: "${ALPINE:?an alpine image}"
+: "${ALPINE:?an alpine image file}"
 read -r -a jits <<<"${JITS:-none basicblock}"
 ROUNDS=${ROUNDS:-3}
-"$GOLINUX" pull "$ALPINE" ${DOTNET:+"$DOTNET"} >/dev/null
 
 names=(
   'boot (`true`)'

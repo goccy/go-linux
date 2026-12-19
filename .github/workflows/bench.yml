@@ -48,14 +48,26 @@ jobs:
           go-version-file: go.mod
       - name: Build golinux
         run: go build -o golinux ./cmd/golinux
+      # The images as files, so that no registry is asked while timing.
+      - name: Save the images
+        env:
+          DOTNET: ${{ inputs.dotnet && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
+        run: |
+          save() {
+            docker pull -q --platform linux/arm64 "$1" >/dev/null
+            docker save --platform linux/arm64 -o "$2" "$1"
+          }
+          save public.ecr.aws/docker/library/alpine:3.22 alpine.tar
+          if [ -n "$DOTNET" ]; then save "$DOTNET" dotnet.tar; fi
       - name: Time the programs
         env:
           GOLINUX: ./golinux
-          ALPINE: public.ecr.aws/docker/library/alpine:3.22
-          DOTNET: ${{ inputs.dotnet && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
+          ALPINE: alpine.tar
+          DOTNET: ${{ inputs.dotnet && 'dotnet.tar' || '' }}
           JITS: ${{ matrix.jits }}
           ROUNDS: 3
         run: |
+          set -o pipefail
           {
             echo "### ${{ matrix.name }}, $(nproc) CPUs: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- || true)"
             echo
