@@ -23,9 +23,11 @@ import (
 //     entry's page (a guest page, or 0) and o < 4096: the access stays in
 //     it and the few bytes after it.
 //   - The state (r15) is read only at the guest's registers, NZCV, TPIDR,
-//     the exclusive monitor, the interrupt word's address and the TLB,
-//     and written only at the guest's registers, NZCV, TPIDR and the
-//     exclusive monitor, with guest values. No host value
+//     the exclusive monitor, the interrupt word's address, the address
+//     of the guest's V registers and the TLB, and written only at the
+//     guest's registers, NZCV, TPIDR and the exclusive monitor, with
+//     guest values; the V registers (512 bytes at that address) are read
+//     and written with guest values only. No host value
 //     (r15, r14, a TLB page, a code address) reaches a guest register,
 //     the guest's memory or a guest computation.
 //   - r15, rsp, rbp, rbx, r12 and r13 are never written; r14 only by the
@@ -82,6 +84,7 @@ const (
 	xkPage          // a TLB entry's page (org, woff), not yet checked
 	xkChecked       // a TLB entry's page whose tag matched (org, woff, last)
 	xkCode          // the address of block position cval
+	xkVRegs         // the address of the guest's V registers (miscVRegs)
 )
 
 // Annotations of a guest value derived from an access's address (org:
@@ -466,6 +469,13 @@ func guestSlot(m mem) bool {
 	return m.base == xS && m.index == rsp && m.disp >= int32(slot(0)) && m.disp <= int32(slot(31)) && (m.disp-int32(slot(0)))%8 == 0
 }
 
+// vregsAccess says whether m is an access of bytes within the guest's
+// V registers (512 bytes at the address miscVRegs holds), which hold
+// guest values only.
+func vregsAccess(r *xregs, m mem, bytes int32) bool {
+	return m.index == rsp && m.base != xS && r.get(m.base).k == xkVRegs && m.disp >= 0 && m.disp+bytes <= 512
+}
+
 // guestField says whether m is a place in the state that holds the
 // guest's values: its registers, NZCV, TPIDR, the exclusive monitor.
 func guestField(m mem) bool {
@@ -831,6 +841,10 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 	switch {
 	case i.op == xLoad && guestField(m):
 		return v.wrote(k, r, i.reg, guest, all)
+	case i.op == xLoad && i.w && stateField(m, miscVRegs):
+		return v.wrote(k, r, i.reg, xval{k: xkVRegs, ver: -1}, all)
+	case vregsAccess(r, m, int32(i.size)):
+		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscIRQ):
 		return v.wrote(k, r, i.reg, xval{k: xkIRQPtr, ver: -1}, all)
 	case i.op == xLoad && !i.w && m.index == rsp && m.disp == 0 && r.get(m.base).k == xkIRQPtr:
@@ -860,6 +874,9 @@ func (v *x86verifier) store(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, 
 		return nil, v.fail(k, "a store of a value that is no guest value")
 	}
 	m := i.m
+	if vregsAccess(r, m, int32(i.size)) {
+		return all(*r)
+	}
 	if guestField(m) {
 		if i.size != 8 {
 			return nil, v.fail(k, "a store of part of a guest register")

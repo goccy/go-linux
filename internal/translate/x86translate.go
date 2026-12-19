@@ -66,6 +66,9 @@ func x86Translatable(i insn) bool {
 	switch i.op {
 	case opCopy:
 		_, ok := decodeSem(i.word)
+		if !ok {
+			_, ok = decodeVec(i.word)
+		}
 		return ok
 	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
 		return true
@@ -74,7 +77,7 @@ func x86Translatable(i insn) bool {
 	case opMSR:
 		return i.sys == sysTPIDR || i.sys == sysNZCV
 	case opLoadStore:
-		return !i.simd
+		return true
 	case opExclusive, opCLREX, opAtomic:
 		return true
 	}
@@ -306,8 +309,8 @@ func (b *xbuilder) liveConsumer(i insn) bool {
 	case opBCond:
 		c = i.cond
 	case opCopy:
-		s, _ := decodeSem(i.word)
-		if s.op != semCondSel || s.csOp == 3 { // CSNEG's NEG changes the flags
+		s, ok := decodeSem(i.word)
+		if !ok || s.op != semCondSel || s.csOp == 3 { // CSNEG's NEG changes the flags
 			return false
 		}
 		c = s.cond
@@ -487,8 +490,12 @@ func (b *xbuilder) insn(i insn) bool {
 	}
 	switch i.op {
 	case opCopy:
-		s, _ := decodeSem(i.word)
-		b.semInsn(s)
+		if s, ok := decodeSem(i.word); ok {
+			b.semInsn(s)
+		} else {
+			v, _ := decodeVec(i.word)
+			b.vecInsn(v)
+		}
 	case opNOP:
 	case opADR:
 		if i.rt != 31 {

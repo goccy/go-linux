@@ -564,6 +564,94 @@ body:
 	ldr	x16, [x0]
 	DUMP
 
+	// ---- SIMD&FP loads and stores of every size and mode ----
+	adr	x0, data
+	add	x0, x0, #1536
+	movi	v0.16b, #0xff
+	movz	x1, #0xcdef
+	movk	x1, #0x89ab, lsl #16
+	movk	x1, #0x4567, lsl #32
+	movk	x1, #0x0123, lsl #48
+	movz	x2, #0x1100
+	movk	x2, #0x3322, lsl #16
+	movk	x2, #0x5544, lsl #32
+	movk	x2, #0x7766, lsl #48
+	stp	x1, x2, [x0]
+	stp	x2, x1, [x0, #16]
+	ldr	q1, [x0]
+	ldr	d2, [x0, #8]
+	ldr	s3, [x0, #4]
+	ldr	h4, [x0, #2]
+	ldr	b5, [x0, #3]
+	mov	v6.16b, v0.16b
+	ldur	d6, [x0, #3]			// the upper half of v6 cleared
+	mov	x3, #2
+	ldr	s7, [x0, x3, lsl #2]
+	lsl	x11, x3, #3
+	ldr	q8, [x0, x11]			// 16 bytes at 16
+	ldp	q9, q10, [x0]
+	ldp	d11, d12, [x0, #8]
+	ldp	s13, s14, [x0, #4]
+	mov	x4, x0
+	ldr	q15, [x4, #16]!
+	ldr	d16, [x4], #-8
+	ldr	q17, litq
+	str	q1, [x0, #64]
+	str	d2, [x0, #80]
+	str	s3, [x0, #88]
+	str	h4, [x0, #92]
+	str	b5, [x0, #94]
+	stp	q9, q10, [x0, #96]
+	stp	d11, d12, [x0, #128]
+	stp	s13, s14, [x0, #144]
+	str	q15, [x4, #200]!
+	str	d16, [x4], #8
+	ldp	x5, x6, [x0, #64]
+	ldp	x7, x8, [x0, #96]
+	ldr	x9, [x0, #144]
+	sub	x10, x4, x0
+	DUMP
+
+	// ---- SIMD&FP moves, immediates, logic and selects ----
+	movz	x1, #0xbff8, lsl #48		// -1.5
+	movz	x2, #0x1234
+	movk	x2, #0x8765, lsl #16
+	fmov	d0, x1
+	fneg	d1, d0
+	fabs	d2, d0
+	fmov	s3, w2
+	fneg	s4, s3
+	fabs	s5, s3
+	fmov	d6, d0
+	dup	v7.16b, w2
+	dup	v8.8h, w2
+	dup	v9.4s, w2
+	dup	v10.2d, x1
+	dup	v11.8b, w2
+	movi	v12.4s, #0xab, lsl #8
+	movi	v13.8h, #0xcd, lsl #8
+	movi	v14.2d, #0xff00ff0000ff00ff
+	movi	v15.4s, #0x12, msl #16
+	mvni	v29.4s, #0x9a, msl #8
+	mvni	v16.4s, #0x34, lsl #24
+	mvni	v17.4h, #0x56
+	mov	v18.16b, v7.16b
+	orr	v18.4s, #0x80, lsl #16
+	mov	v19.16b, v7.16b
+	bic	v19.8h, #0x12
+	fmov	v20.4s, #-0.5
+	fmov	v21.2d, #3.0
+	movi	d22, #0xff00ff00ff00ff00
+	mov	v23.16b, v14.16b
+	fmov	v23.d[1], x1
+	fmov	x24, v10.d[1]
+	cmp	x2, #0
+	fcsel	d25, d0, d1, lt
+	fcsel	s26, s3, s4, ge
+	eor	v27.8b, v7.8b, v14.8b
+	orn	v28.16b, v8.16b, v13.16b
+	DUMP
+
 	// ---- random integer instructions (random.inc, from gen.go) ----
 	.include "random.inc"
 

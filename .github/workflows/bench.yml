@@ -22,9 +22,10 @@ on:
 permissions:
   contents: read
 
+# A run waits for the one before it: each commit's tables are kept.
 concurrency:
   group: bench-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   bench:

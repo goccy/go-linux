@@ -382,7 +382,9 @@ func (b *xbuilder) loadStore(i insn) {
 	b.tlbCheck(!i.load, total)
 	// The data: rdx (and rsi for a pair's second).
 	off := memIdx(rdi, r8, 0)
-	if i.load {
+	if i.simd {
+		b.vectorData(i, off, int32(bytes))
+	} else if i.load {
 		if i.pair {
 			signed := i.form>>30 == 1 // LDPSW
 			b.loadData(rdx, off, i.size, signed, true)
@@ -421,6 +423,71 @@ func (b *xbuilder) loadStore(i insn) {
 	case modePost:
 		addImm64(a, rax, i.imm)
 		b.set(i.rn, true, true, rax)
+	}
+}
+
+// vectorData moves the data of a SIMD&FP load or store between the
+// guest's memory at off (and off + bytes, a pair's second) and its V
+// registers, which stay in struct kw_regs (miscVRegs: r9 holds their
+// address): a load writes the register's 16 bytes, its own and zeros
+// above, as the architecture's scalar loads do. Through rdx and rsi,
+// eight bytes at a time.
+func (b *xbuilder) vectorData(i insn, off mem, bytes int32) {
+	a := &b.a
+	a.load(true, r9, memOf(xS, 8*miscVRegs))
+	one := func(t uint32, m mem) {
+		v := memOf(r9, int32(16*t))
+		vhi := memOf(r9, int32(16*t+8))
+		if i.load {
+			switch bytes {
+			case 16:
+				a.load(true, rdx, m)
+				hi := m
+				hi.disp += 8
+				a.load(true, rsi, hi)
+				a.store(true, v, rdx)
+				a.store(true, vhi, rsi)
+				return
+			case 8:
+				a.load(true, rdx, m)
+			case 4:
+				a.load(false, rdx, m)
+			case 2:
+				a.loadZX16(rdx, m)
+			default:
+				a.loadZX8(rdx, m)
+			}
+			a.store(true, v, rdx)
+			a.movImm(rsi, 0)
+			a.store(true, vhi, rsi)
+			return
+		}
+		switch bytes {
+		case 16:
+			a.load(true, rdx, v)
+			a.load(true, rsi, vhi)
+			a.store(true, m, rdx)
+			hi := m
+			hi.disp += 8
+			a.store(true, hi, rsi)
+		case 8:
+			a.load(true, rdx, v)
+			a.store(true, m, rdx)
+		case 4:
+			a.load(false, rdx, v)
+			a.store(false, m, rdx)
+		case 2:
+			a.loadZX16(rdx, v)
+			a.store16(m, rdx)
+		default:
+			a.loadZX8(rdx, v)
+			a.store8(m, rdx)
+		}
+	}
+	one(i.rt, off)
+	if i.pair {
+		off.disp += bytes
+		one(i.rt2, off)
 	}
 }
 
