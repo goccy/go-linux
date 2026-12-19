@@ -37,6 +37,7 @@ func blockAt(words []uint32, k int, pc uint64) translation {
 // TestTranslationsVerify: every block the translator makes of real
 // code, and of random code, passes verify.
 func TestTranslationsVerify(t *testing.T) {
+	withLSE(t)
 	code := guestCode(t)
 	blocks := 0
 	for k := range code {
@@ -114,6 +115,9 @@ var templates = []struct{ fixed, mask uint32 }{
 	{0xd50b7420, 0xffffffe0}, // DC ZVA
 	{0x10000000, 0x1f000000}, // ADR, ADRP
 	{0x0e000c00, 0xbfe0fc00}, // DUP (general)
+	{0x38200000, 0x3f200c00}, // LSE atomic memory operations (with lseHost)
+	{0x08a07c00, 0x3fa07c00}, // CAS (with lseHost)
+	{0x089ffc00, 0x3fbffc00}, // LDAR, STLR
 }
 
 func randomWord(rng *rand.Rand) uint32 {
@@ -928,6 +932,106 @@ func TestVerifyExitsOnTheirTestsBranch(t *testing.T) {
 	} {
 		if err := verify(pc, c.tr, 0); err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %v; want refused: %s", c.name, err, c.why)
+		}
+	}
+}
+
+// withLSE has the translator take the LSE atomics for the test, as on a
+// host with them: verify needs no host support.
+func withLSE(t *testing.T) {
+	t.Helper()
+	old := lseHost
+	lseHost = true
+	t.Cleanup(func() { lseHost = old })
+}
+
+// TestVerifyRefusesAtomics: verify refuses an LSE atomic access that is
+// not through the TLB's write half, wider than its check, or with other
+// registers than a block may use.
+func TestVerifyRefusesAtomics(t *testing.T) {
+	withLSE(t)
+	// ldaddalb w1, w2, [x3]; cas x4, x5, [x24] (the CAS's address tested
+	// aligned to 8 bytes)
+	guestWords := []uint32{0x38e10062, 0xc8a47f05}
+	const pc = 0x401000
+	base := translateBlock(pc, guestWords)
+	if base.n != len(guestWords) {
+		t.Fatalf("translated %d of %d instructions", base.n, len(guestWords))
+	}
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	isAtomic := func(w uint32) bool { return w&0x3f200c00 == 0x38200000 || w&0x3fa07c00 == 0x08a07c00 }
+	find := func(tr translation, nth int, match func(uint32) bool) int {
+		for i, w := range tr.words {
+			if match(w) {
+				if nth == 0 {
+					return i
+				}
+				nth--
+			}
+		}
+		t.Fatal("no such word")
+		return -1
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	ldpRead := enc(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset) })
+	ldpWrite := enc(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset+16) })
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"an atomic through the guest's address", func(tr *translation) {
+			i := find(*tr, 0, isAtomic)
+			tr.words[i] = tr.words[i]&^(31<<5) | uint32(t0)<<5
+		}},
+		{"an atomic through the read half", func(tr *translation) {
+			tr.words[find(*tr, 0, func(w uint32) bool { return w == ldpWrite })] = ldpRead
+		}},
+		{"an atomic wider than its check", func(tr *translation) {
+			i := find(*tr, 0, isAtomic)
+			tr.words[i] |= 3 << 30 // the byte's check, eight bytes
+		}},
+		{"an atomic without its page's host address", func(tr *translation) {
+			tr.words[find(*tr, 0, func(w uint32) bool { return w == wHostAddr })] = enc(func(a *asm) { a.movReg(0, 0) })
+		}},
+		{"an atomic whose result is its address", func(tr *translation) {
+			i := find(*tr, 0, isAtomic)
+			tr.words[i] = tr.words[i]&^31 | uint32(t1)
+		}},
+		{"an atomic writing x28", func(tr *translation) {
+			i := find(*tr, 0, isAtomic)
+			tr.words[i] = tr.words[i]&^31 | 28
+		}},
+		{"a CAS's compare value from the state pointer", func(tr *translation) {
+			i := find(*tr, 1, isAtomic)
+			tr.words[i] = tr.words[i]&^(31<<16) | uint32(regS)<<16
+		}},
+		{"an atomic without its alignment test", func(tr *translation) {
+			i := find(*tr, 0, func(w uint32) bool { return w == wAlign[3] }) // the CAS's
+			tr.words[i+1] = enc(func(a *asm) { a.movReg(0, 0) })             // its CBNZ
+		}},
+		{"an atomic tested for less alignment than its bytes", func(tr *translation) {
+			i := find(*tr, 0, func(w uint32) bool { return w == wAlign[3] })
+			tr.words[i] = wAlign[2]
+		}},
+		{"a CAS writing x18", func(tr *translation) {
+			i := find(*tr, 1, isAtomic)
+			tr.words[i] = tr.words[i]&^(31<<16) | 18<<16
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
 		}
 	}
 }

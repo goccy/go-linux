@@ -404,6 +404,36 @@ body:
 	ldr	x17, [x6]
 	DUMP
 
+	// ---- ordered loads and stores (LDAR, STLR), every size ----
+	adr	x0, data
+	add	x0, x0, #256
+	movz	x1, #0x99aa
+	movk	x1, #0xbbcc, lsl #16
+	movk	x1, #0xddee, lsl #32
+	movk	x1, #0xff11, lsl #48
+	stlr	x1, [x0]
+	ldar	x2, [x0]
+	ldar	w3, [x0]
+	ldarh	w4, [x0]
+	ldarb	w5, [x0]
+	add	x6, x0, #8
+	stlr	w1, [x6]
+	stlrh	w1, [x6, #0]
+	add	x7, x6, #3
+	stlrb	w1, [x7]		// a byte: any address
+	ldarb	w8, [x7]
+	ldar	x9, [x6]
+	mov	x10, sp
+	sub	sp, sp, #16
+	stlr	x1, [sp]		// sp as the base
+	ldar	x11, [sp]
+	mov	sp, x10
+	ldxr	x12, [x0]		// an ordered store leaves the monitor open
+	stlr	xzr, [x6]
+	stxr	w13, x1, [x0]		// passes
+	ldar	x14, [x6]
+	DUMP
+
 	// pairs, and mixed sizes
 	adr	x0, data
 	add	x0, x0, #512
@@ -475,6 +505,58 @@ body:
 	isb
 	bl	smc
 	mov	x3, x0
+	DUMP
+
+	// ---- LSE atomics: translated on a host with LSE ----
+	.arch_extension lse
+	adr	x0, data
+	add	x0, x0, #1024
+	movz	x1, #0x1234
+	movk	x1, #0x8000, lsl #48
+	str	x1, [x0]
+	str	x1, [x0, #8]
+	mov	x2, #5
+	ldadd	x2, x3, [x0]		// x3 = the old value
+	ldaddal	x2, x4, [x0]
+	ldclr	x2, x5, [x0]
+	ldeor	x1, x6, [x0]
+	ldset	x2, x7, [x0]
+	mov	x8, #-1
+	ldsmax	x8, x9, [x0]
+	ldsmin	x8, x10, [x0]
+	ldumax	x2, x11, [x0]
+	ldumin	x8, x12, [x0]
+	swpl	x1, x13, [x0]
+	stadd	x2, [x0]		// Rt = XZR
+	add	x6, x0, #8
+	ldaddb	w2, w14, [x6]
+	ldaddh	w8, w15, [x6]
+	ldsmaxh	w2, w16, [x6]
+	lduminb	w8, w17, [x6]
+	ldeoral	w1, w19, [x6]
+	mov	x24, #7
+	ldadd	x24, x25, [x0]		// registers that live in the state
+	swp	x26, x26, [x0]		// Rs = Rt
+	ldr	x27, [x0]
+	cas	x27, x24, [x0]		// passes: [x0] = 7, x27 = the old value
+	cas	x3, x20, [x0]		// fails: x3 = 7
+	ldr	x21, [x0]
+	casb	w21, w2, [x6]		// another byte: fails
+	ldrb	w22, [x6]
+	casalh	w22, w8, [x6]		// passes
+	ldr	x23, [x6]
+	mov	x10, sp
+	sub	sp, sp, #16
+	str	x1, [sp]
+	ldadd	x2, x9, [sp]		// sp as the base
+	ldr	x11, [sp]
+	mov	sp, x10
+	ldar	x12, [x0]
+	ldarb	w13, [x6]
+	ldxr	x14, [x0]		// an atomic store leaves the monitor open
+	stadd	x2, [x0]
+	stxr	w15, x1, [x0]		// passes
+	ldr	x16, [x0]
 	DUMP
 
 	// ---- the next round ----

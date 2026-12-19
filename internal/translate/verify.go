@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"sync"
 )
 
 // verify proves, on the host code of a block, what state.go and
@@ -66,11 +67,15 @@ func verify(pc uint64, t translation, links int) error {
 // Run's accounting of its exits follows the CPU's record, so the
 // translation must be what the record says.
 func verifyAs(pc uint64, t translation, links int, metered bool) error {
-	v := &verifier{pc: pc, t: t, words: t.words, links: links}
+	sc := verifyScratches.Get().(*verifyScratch)
+	defer verifyScratches.Put(sc)
+	v := &verifier{pc: pc, t: t, words: t.words, links: links, s: sc, edges: sc.edges[:0]}
 	if t.metered != metered {
 		return v.fail(-1, "a translation that is not as metered as it runs")
 	}
-	return v.run()
+	err := v.run()
+	sc.edges = v.edges[:0]
+	return err
 }
 
 // kind is what a general register holds.
@@ -98,6 +103,7 @@ const (
 	kPCCompare              // kPCTag ^ (t0 | flags) (ver, cval, woff: flags)
 	kPCMasked               // kPCCompare masked to the page, flags and alignment (ver, cval, woff, last): 0 on a match
 	kFPState                // miscFPState: whether the guest's FPCR and FPSR are the host's
+	kAlignBits              // t0's low last bits (ver): 0 when t0 is aligned to 1 << last bytes
 )
 
 type value struct {
@@ -110,6 +116,9 @@ type value struct {
 	cval  uint64
 	// fpcr: a guest value ANDed with fpcrBits, which MSR FPCR may write.
 	fpcr bool
+	// aligned: kGuest of t0: t0 is a multiple of 1 << aligned (an
+	// alignment test, kAlignBits, fell through).
+	aligned uint8
 }
 
 var (
@@ -132,7 +141,19 @@ var (
 	wSlotBranch = word(func(a *asm) { a.br(t0) })
 	wFPCRMask   = word(func(a *asm) { a.andW(t2, 0, fpcrBits) })
 	wIRQ        = word(func(a *asm) { a.ldrImm(2, t0, t0, 0) })
+	// wAlign[k]: the alignment test's AND of t0's low k bits into t2.
+	wAlign = [4]uint32{1: word(func(a *asm) { a.andLowBits(t2, t0, 1) }), 2: word(func(a *asm) { a.andLowBits(t2, t0, 2) }), 3: word(func(a *asm) { a.andLowBits(t2, t0, 3) })}
 )
+
+// alignOf is k if w is wAlign[k], else 0.
+func alignOf(w uint32) int {
+	for k := 1; k < len(wAlign); k++ {
+		if w == wAlign[k] {
+			return k
+		}
+	}
+	return 0
+}
 
 func word(f func(*asm)) uint32 {
 	var a asm
@@ -237,6 +258,41 @@ type verifier struct {
 	has   []bool  // in holds some path's registers
 	succ  [][]int // where control goes after each word
 	edges []edge  // step's result, reused
+	s     *verifyScratch
+}
+
+// verifyScratch is a verifier's working memory, which nothing keeps past
+// its verify: the next verify reuses it (verifyScratches), so that the
+// many translations of a large program do not each allocate it.
+type verifyScratch struct {
+	stub   []int8
+	in     []regs
+	has    []bool
+	succ   [][]int
+	acyc   [][]int // succ without the edges into word 0 (cycles)
+	flat   []int
+	color  []uint8
+	stack  []cycleFrame
+	queued []bool
+	work   []int
+	edges  []edge
+}
+
+// cycleFrame is a frame of cycles' depth-first search: a word and its
+// next successor.
+type cycleFrame struct{ i, next int }
+
+var verifyScratches = sync.Pool{New: func() any { return new(verifyScratch) }}
+
+// sized returns s with n elements, all zero, reusing its array if it is
+// large enough.
+func sized[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	s = s[:n]
+	clear(s)
+	return s
 }
 
 func (v *verifier) fail(i int, format string, args ...any) error {
@@ -260,7 +316,8 @@ func (v *verifier) run() error {
 	if n < 3 {
 		return v.fail(-1, "no prologue")
 	}
-	v.stub = make([]int8, n)
+	v.s.stub = sized(v.s.stub, n)
+	v.stub = v.s.stub
 	for i := range v.stub {
 		v.stub[i] = -1
 	}
@@ -280,14 +337,17 @@ func (v *verifier) run() error {
 		return err
 	}
 	// Forward data flow from word 0.
-	v.in = make([]regs, n)
-	v.has = make([]bool, n)
+	v.s.in = sized(v.s.in, n)
+	v.s.has = sized(v.s.has, n)
+	v.in, v.has = v.s.in, v.s.has
 	for k := range v.in[0].s {
 		v.in[0].s[k] = unknown
 	}
 	v.has[0] = true
-	work := []int{0}
-	queued := make([]bool, n)
+	work := append(v.s.work[:0], 0)
+	defer func() { v.s.work = work[:0] }()
+	v.s.queued = sized(v.s.queued, n)
+	queued := v.s.queued
 	queued[0] = true
 	for len(work) > 0 {
 		i := work[len(work)-1]
@@ -345,9 +405,11 @@ func (v *verifier) prologue() error {
 func (v *verifier) cycles() error {
 	n := len(v.words)
 	// A word has at most two successors: two words of flat each.
-	v.succ = make([][]int, n)
-	succ := make([][]int, n)
-	flat := make([]int, 4*n)
+	v.s.succ = sized(v.s.succ, n)
+	v.s.acyc = sized(v.s.acyc, n)
+	v.s.flat = sized(v.s.flat, 4*n)
+	v.succ = v.s.succ
+	succ, flat := v.s.acyc, v.s.flat
 	for i := range v.words {
 		ts, err := v.targets(i, flat[2*i:2*i:2*i+2])
 		if err != nil {
@@ -366,16 +428,17 @@ func (v *verifier) cycles() error {
 		grey
 		black
 	)
-	color := make([]uint8, n)
+	v.s.color = sized(v.s.color, n)
+	color := v.s.color
 	// An iterative depth-first search: a stack of (word, next successor).
-	type frame struct{ i, next int }
-	var stack []frame
+	stack := v.s.stack[:0]
+	defer func() { v.s.stack = stack[:0] }()
 	for root := range n {
 		if color[root] != white {
 			continue
 		}
 		color[root] = grey
-		stack = append(stack[:0], frame{root, 0})
+		stack = append(stack[:0], cycleFrame{root, 0})
 		for len(stack) > 0 {
 			f := &stack[len(stack)-1]
 			if f.next == len(succ[f.i]) {
@@ -390,7 +453,7 @@ func (v *verifier) cycles() error {
 				return v.fail(f.i, "a cycle that does not pass the charge of the budget")
 			case white:
 				color[s] = grey
-				stack = append(stack, frame{s, 0})
+				stack = append(stack, cycleFrame{s, 0})
 			}
 		}
 	}
@@ -726,6 +789,15 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 			loaded, own := r, r
 			loaded.fp, own.fp = fpGuests, fpHostsOwn
 			v.edges = append(v.edges[:0], edge{ts[0], loaded}, edge{ts[1], own})
+			return v.edges, nil
+		case g == uint32(t2) && w>>31 == 1 && x.k == kAlignBits && w&0x01000000 != 0: // an alignment test: CBNZ
+			// Falling through, t0 is aligned to 1 << last bytes.
+			aligned := r
+			if a := r.get(uint32(t0)); a.k == kGuest && a.ver == x.ver {
+				a.aligned = uint8(x.last)
+				aligned.set(uint32(t0), a)
+			}
+			v.edges = append(v.edges[:0], edge{ts[0], aligned}, edge{ts[1], r})
 			return v.edges, nil
 		case g == uint32(t3) && w>>31 == 1 && x.k == kPCMasked && w&0x01000000 != 0: // a page cache's check: CBNZ
 			// Falling through, t0's page is the cache's: t1, its host
@@ -1079,6 +1151,12 @@ func (v *verifier) tlbStep(i int, r regs, all func(regs) []edge) ([]edge, bool, 
 		}
 		r.set(uint32(t3), value{k: kCompare, ver: tag.ver, last: last.last, woff: tag.woff})
 		return all(r), true, nil
+	case alignOf(w) > 0:
+		if r.get(uint32(t0)).k != kGuest || r.get(uint32(t0)).ver < 0 {
+			return nil, true, v.fail(i, "an alignment test of no access's address")
+		}
+		r.set(uint32(t2), value{k: kAlignBits, ver: r.get(uint32(t0)).ver, last: int32(alignOf(w))})
+		return all(r), true, nil
 	case w == wOffset:
 		if r.get(uint32(t0)).k != kGuest || r.get(uint32(t0)).ver < 0 {
 			return nil, true, v.fail(i, "a page offset of no access's address")
@@ -1223,6 +1301,40 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 				return nil, true, err
 			}
 		} else if err := read(d.rt, d.simd); err != nil {
+			return nil, true, err
+		}
+		return all(r), true, nil
+	case w&0x3f200c00 == 0x38200000, w&0x3fa07c00 == 0x08a07c00: // LSE: LD<op>, SWP; CAS
+		d := decode(w)
+		if d.op != opAtomic || d.rn != uint32(t1) {
+			return nil, true, v.fail(i, "an atomic access not through x17")
+		}
+		c := r.get(uint32(t1))
+		if c.k != kHostAddr {
+			return nil, true, v.fail(i, "an atomic access without a TLB check of its address")
+		}
+		if err := checked(c, true, int64(1)<<d.size); err != nil {
+			return nil, true, err
+		}
+		// An unaligned atomic faults on the host (no FEAT_LSE2 needed):
+		// t0, whose offset in its page x17 holds, was tested aligned.
+		if a := r.get(uint32(t0)); a.k != kGuest || a.ver != c.ver || uint32(a.aligned) < d.size {
+			return nil, true, v.fail(i, "an atomic access whose address was not tested aligned")
+		}
+		if d.rm == uint32(t1) || d.rt == uint32(t1) {
+			return nil, true, v.fail(i, "an atomic access with its address as an operand")
+		}
+		if err := read(d.rm, false); err != nil {
+			return nil, true, err
+		}
+		if d.cas {
+			if err := read(d.rt, false); err != nil {
+				return nil, true, err
+			}
+			if err := write(d.rm, false); err != nil {
+				return nil, true, err
+			}
+		} else if err := write(d.rt, false); err != nil {
 			return nil, true, err
 		}
 		return all(r), true, nil

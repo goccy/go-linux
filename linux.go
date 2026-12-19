@@ -112,7 +112,8 @@ const (
 	// instructions), and runs the guest's code from those translations;
 	// the processor interprets code that has run less, and the
 	// instructions the translator leaves to it (vector arithmetic, LSE
-	// atomics and other rare ones). The guest's processor is arm64 too:
+	// atomics on a host without them, and other rare ones). The guest's
+	// processor is arm64 too:
 	// most instructions are copied, with their memory accesses checked
 	// against the guest's page tables (through a TLB, and for accesses
 	// through the registers that hold long-lived pointers, the page the

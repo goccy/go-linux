@@ -74,7 +74,7 @@ type CPU struct {
 	// block's (a bit a slot); farLinked are those linked now, as far as Go
 	// has taken the unlinked stub's notes (state.linked; drainLinked):
 	// unlinkPages undoes them.
-	far       [maxLinks / 64]uint64
+	far       []uint64
 	farLinked []uint32
 	// metered: the metered translation of a block (meteredOf), by the
 	// block's record; it goes when the block does (forget).
@@ -816,6 +816,8 @@ func (c *CPU) fill(cpu uint64) bool {
 		if i.pair {
 			total *= 2
 		}
+	case opAtomic: // a store for the TLB (lse.zig)
+		va, total = c.st.regs[i.rn], 1<<i.size
 	default:
 		return false
 	}
@@ -922,15 +924,18 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	}
 	if known && uint64(c.blocks[id].page)<<12 == lin && c.unchanged(lin) {
 		// The page is as it was translated: all its blocks mapped at
-		// this virtual page may run again.
+		// this virtual page may run again. Only the one asked for goes
+		// into the jump cache: a page holds dozens, and all of them there
+		// after every switch of address space evicted the blocks in use.
 		for _, o := range c.vpages[pc>>12] {
 			if b := &c.blocks[o]; b.gen != c.gen && uint64(b.page)<<12 == lin {
 				c.stats.Revalidated++
 				b.gen = c.gen
-				c.cache(b)
 			}
 		}
-		return &c.blocks[id]
+		b := &c.blocks[id]
+		c.cache(b)
+		return b
 	}
 	// unchanged may have dropped the page, and the record with it.
 	id, known = c.byPC.get(c.blocks, pc)
@@ -953,17 +958,21 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		id, ok := c.byPC.get(c.blocks, p)
 		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
 	})
-	if t.n > 0 && (!c.arena.fits(len(t.words)) || c.nlinks+len(t.links) > maxLinks) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
+	if t.n > 0 && !c.arena.fits(len(t.words)) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
 		// The arena is full, or the records are many (records without
 		// code take no arena space: code that runs once at fresh
 		// addresses leaves them). A reset empties the link slots: before
-		// the block takes its own.
+		// the block takes its own. (The slots are never full first:
+		// maxLinks.)
 		c.resetArena()
 		known = false
 	}
+	if t.n > 0 && !c.linkSlots(&t) {
+		// The slots' memory could not be had: kwemu runs the code.
+		t = translation{}
+	}
 	if t.n > 0 {
-		mark := c.nlinks
-		c.linkSlots(&t)
+		mark := c.nlinks - len(t.links)
 		if err := verifyAs(pc, t, c.nlinks, false); err != nil {
 			// A fault of the translator: kwemu runs the instruction.
 			c.stats.Refused++
@@ -1043,11 +1052,13 @@ func (c *CPU) meteredOf(b *block) *block {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
 	t := translateMetered(b.pc, words)
-	if t.n != int(b.n) || !c.arena.fits(len(t.words)) || c.nlinks+len(t.links) > maxLinks {
+	if t.n != int(b.n) || !c.arena.fits(len(t.words)) {
 		return nil
 	}
-	mark := c.nlinks
-	c.linkSlots(&t)
+	if !c.linkSlots(&t) {
+		return nil
+	}
+	mark := c.nlinks - len(t.links)
 	if err := verifyAs(b.pc, t, c.nlinks, true); err != nil {
 		c.stats.Refused++
 		c.nlinks = mark
@@ -1149,27 +1160,38 @@ func (c *CPU) drainLinked() {
 }
 
 // linkSlots gives each of t's links a slot, unlinked, and writes its
-// number into the link's MOVZ and MOVK.
-func (c *CPU) linkSlots(t *translation) {
+// number into the link's MOVZ and MOVK; false, taking none, if the
+// slots' memory cannot be opened.
+func (c *CPU) linkSlots(t *translation) bool {
 	if len(t.links) == 0 {
-		return
+		return true
+	}
+	if c.nlinks+len(t.links) > maxLinks {
+		panic("translate: link slots full before the arena") // maxLinks
+	}
+	if c.arena.openLinks(c.nlinks+len(t.links)) != nil {
+		return false
 	}
 	t.words = append([]uint32(nil), t.words...)
 	unlinked := uint64(c.arena.stubs[stubUnlinked])
 	for _, l := range t.links {
 		slot := uint32(c.nlinks)
 		c.nlinks++
+		if len(c.far)*64 < c.nlinks {
+			c.far = append(c.far, 0)
+		}
 		c.st.links[slot] = [2]uint64{unlinked, l.pc}
 		x := linkIndex(slot)
 		t.words[l.at] = t.words[l.at]&^(0xffff<<5) | (x&0xffff)<<5
 		t.words[l.at+1] = t.words[l.at+1]&^(0xffff<<5) | (x>>16)<<5
 	}
+	return true
 }
 
-// maxBlocks is the most block records before the arena is reset: 16 MiB
-// of them, more than an arena of blocks of a usual size (about 150 bytes
-// of code each: some 450K) needs, so that it bounds records without code.
-const maxBlocks = 1 << 19
+// maxBlocks is the most block records before the arena is reset: 64 MiB
+// of them, about what an arena of blocks of a usual size (about 250 bytes
+// of code each: some 2M) needs, so that it bounds records without code.
+const maxBlocks = 1 << 21
 
 // newBlock stores a block record. A record with code lives as long as
 // its code, until the arena is reset: an exit from the code of a block
@@ -1263,7 +1285,11 @@ func (c *CPU) protect(lin uint64) {
 	}
 }
 
-// dropPage forgets the translations of code in page lin.
+// dropPage forgets the translations of code in page lin: the records of
+// byPC among them (those of every virtual page that maps lin), with their
+// jump cache entries and the links to them from other pages. The rest of
+// the jump cache stays: an entry leads only to a block of byPC, cached
+// under that block's pc.
 func (c *CPU) dropPage(lin uint64) {
 	c.stats.Dropped++
 	if p := c.pages[lin]; p != nil {
@@ -1276,12 +1302,12 @@ func (c *CPU) dropPage(lin uint64) {
 					unlinked = vpn
 				}
 				c.byPC.remove(c.blocks, b.pc)
+				c.uncache(b.pc)
 				c.forget(id)
 			}
 		}
 	}
 	delete(c.pages, lin)
-	c.st.newEpoch()
 }
 
 // dropVPage forgets the blocks of virtual page vpn translated from linear
@@ -1371,7 +1397,7 @@ func (c *CPU) resetArena() {
 	c.sites = c.sites[:0]
 	c.nlinks = 0
 	c.farLinked = c.farLinked[:0]
-	clear(c.far[:])
+	clear(c.far)
 	c.st.misc[miscLinked] = 0
 	clear(c.metered)
 	c.byPC.clear()

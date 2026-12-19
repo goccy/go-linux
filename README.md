@@ -243,6 +243,7 @@ golinux run -e GREETING=hi alpine:3.22 sh -c 'echo "$GREETING from $(cat /etc/al
 golinux run -p 6379:6379 redis:7-alpine
 golinux run --allow example.com:80 alpine:3.22 wget -qO- http://example.com
 golinux run -v "$PWD":/work -w /work python:3.13-alpine python3 script.py
+golinux run -jit basicblock python:3.13-alpine python3 -c 'print(sum(range(10**7)))'  # with a JIT (Config.CPU.JIT)
 golinux save -o redis.img redis:7-alpine          # one file for a program to embed (oci.Read)
 ```
 
@@ -393,9 +394,10 @@ and compile code the guest chooses.
   tables, and branches within a page are linked block to block. A shell
   loop ran 12.8 times as fast, `sort` 4.1 times, `sha256sum` 12 times,
   starting a program 1.4 times, and writing and reading a 32 MiB file
-  1.1 times (after its first runs, which translate). Floating-point and
-  vector arithmetic and atomics are still interpreted. Each translation
-  is proved on its machine code before it runs: every memory access goes
+  1.1 times (after its first runs, which translate). Vector arithmetic
+  and a few rare instructions are still interpreted, and so are LSE
+  atomics on a host without them. Each translation is proved on its
+  machine code before it runs: every memory access goes
   through a check of the guest's page tables with the right permission,
   every branch stays in the block or goes to the runtime's entry points,
   and every loop charges the instruction budget. As with `RegionJIT`, a

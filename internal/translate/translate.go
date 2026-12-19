@@ -139,7 +139,8 @@ func translateMetered(pc uint64, insns []uint32) translation {
 }
 
 func translate(pc uint64, insns []uint32, metered bool, start func(pc uint64) bool) translation {
-	var ds []insn
+	var buf [maxBlock]insn
+	ds := buf[:0]
 	for _, w := range insns {
 		if len(ds) > 0 && start != nil && start(pc+4*uint64(len(ds))) {
 			break
@@ -445,6 +446,8 @@ func (b *builder) insn(i insn) bool {
 		b.exclusive(i)
 	case opCLREX:
 		b.closeMonitor()
+	case opAtomic:
+		b.atomic(i)
 	case opB:
 		target := b.insnPC() + uint64(i.off)
 		if i.link {
@@ -582,6 +585,12 @@ func (b *builder) loadStore(i insn) {
 		} else {
 			b.addConst(t0, base, i.imm)
 		}
+	}
+	if i.aligned && i.size > 0 {
+		b.a.andLowBits(t2, t0, i.size)
+		b.a.cbnz(true, t2, 0)
+		k := b.k
+		b.later(func(b *builder) { b.stepExit(k) })
 	}
 	// An offset that is no multiple of the bytes (a pair at a register's
 	// offset, an unaligned field) would fail the cache's alignment every
@@ -756,6 +765,43 @@ func (b *builder) exclusive(i insn) {
 	b.status(i.rm, 1)
 	b.closeMonitor()
 	b.a.patch(done, b.a.pos())
+}
+
+// atomic emits an LSE atomic memory operation (LD<op>, SWP) or CAS as
+// the host's own instruction on the guest's memory, which on one CPU
+// does what kwemu does (lse.zig): the address must be aligned to the
+// access's bytes (else Go runs it, stepExit: kwemu refuses it), every
+// form needs write permission (the TLB's write half), and the exclusive
+// monitor stays as it is. Rs and Rt are read before anything is written,
+// so that Rs = Rt works as kwemu's; 31 is XZR in both.
+func (b *builder) atomic(i insn) {
+	b.addConst(t0, b.load(i.rn, t3), 0)
+	if i.size > 0 {
+		b.a.andLowBits(t2, t0, i.size)
+		b.a.cbnz(true, t2, 0)
+		k := b.k
+		b.later(func(b *builder) { b.stepExit(k) })
+	}
+	b.tlbCheck(true, int64(1)<<i.size)
+	b.a.insertPageOffset(t1, t0)
+	operand := func(g uint32, s reg, read bool) reg {
+		switch {
+		case g == 31:
+			return zr
+		case read:
+			return b.load(g, s)
+		}
+		return dest(g, s)
+	}
+	rs := operand(i.rm, t2, true)
+	rt := operand(i.rt, t3, i.cas)
+	b.a.emit(i.word&^(0x1f<<16|0x1f<<5|0x1f) | uint32(rs)<<16 | uint32(t1)<<5 | uint32(rt))
+	switch {
+	case i.cas && i.rm != 31:
+		b.store(i.rm, rs)
+	case !i.cas && i.rt != 31:
+		b.store(i.rt, rt)
+	}
 }
 
 // status sets Ws, an exclusive store's status.

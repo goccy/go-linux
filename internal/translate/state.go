@@ -35,11 +35,11 @@ package translate
 //	              pc, two ways a set (index and index ^ jumpWay); the tag
 //	              is pc XOR the epoch (miscEpoch), so that a new epoch
 //	              empties the cache at once
+//	linkedOffset  the addresses of the slots the unlinked stub linked
+//	              since Go took its notes (miscLinked), linkedRing of them
 //	linksOffset   the link slots: maxLinks of {the address a link goes to,
 //	              its pc}, a link's slot read as [x25, x17, LSL #3] with
 //	              x17 = linkIndex(slot)
-//	linkedOffset  the addresses of the slots the unlinked stub linked
-//	              since Go took its notes (miscLinked), linkedRing of them
 //
 // The guest's V registers stay in struct kw_regs, at the host address
 // miscVRegs; translated code keeps them in the host's V0-V31.
@@ -102,13 +102,26 @@ const (
 	tlbBits      = 10
 	tlbSets      = 1 << tlbBits
 	jumpOffset   = tlbOffset + tlbSets*64
-	jumpBits     = 14
+	jumpBits     = 16
 	jumpEntries  = 1 << jumpBits
-	linksOffset  = jumpOffset + jumpEntries*16 // the link slots
-	maxLinks     = 1 << 17
-	linkedOffset = linksOffset + maxLinks*16 // the slots linked since Go took its notes
+	linkedOffset = jumpOffset + jumpEntries*16 // the slots linked since Go took its notes
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
+	linksOffset  = linkedOffset + linkedRing*8 // the link slots
+	// maxLinks: a link takes a slot and at least linkCodeBytes of the
+	// arena (translate.go, jumpTo: MOVZ, MOVK, LDR, BR), so that the
+	// arena is always full before the slots are.
+	maxLinks      = arenaSize / linkCodeBytes
+	linkCodeBytes = 16
+)
+
+// The arena of translated code: chunks of arenaChunk bytes, each
+// starting with a copy of the stubs, which every block of the chunk
+// reaches with a B (+-128 MiB).
+const (
+	arenaChunk  = 64 << 20
+	arenaChunks = 8
+	arenaSize   = arenaChunk * arenaChunks
 )
 
 // Why translated code returned, and what miscPC holds then.
@@ -132,10 +145,10 @@ type state struct {
 	jump   [jumpEntries][2]uint64
 	// links are the link slots (translate.go, linkRef): zero pages until
 	// slots take them, so that only the slots in use cost memory.
-	links [maxLinks][2]uint64
 	// linked are the addresses of the slots the unlinked stub linked
 	// since Go took its notes, the first linkedRing of them (miscLinked).
 	linked [linkedRing]uint64
+	links  [maxLinks][2]uint64
 }
 
 const invalidTag = ^uint64(0)

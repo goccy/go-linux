@@ -27,11 +27,17 @@ const (
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
+	return newMachineOf(t, 8<<20)
+}
+
+// newMachineOf returns a machine of size bytes of memory.
+func newMachineOf(t *testing.T, size int) *machine {
+	t.Helper()
 	c, err := New()
 	if err != nil {
 		t.Skip(err)
 	}
-	m := &machine{t: t, mem: make([]byte, 8<<20), cpu: c, next: testPages}
+	m := &machine{t: t, mem: make([]byte, size), cpu: c, next: testPages}
 	le := binary.LittleEndian
 	le.PutUint64(m.mem[testCPU+cpuPGD:], testRoot)
 	le.PutUint64(m.mem[testCPU+cpuIRQ:], testIRQ)
@@ -796,7 +802,8 @@ func TestRecordsAreBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("makes maxBlocks records")
 	}
-	m := newMachine(t)
+	// Page tables for maxBlocks pages: a leaf table maps 512.
+	m := newMachineOf(t, 8<<20+maxBlocks/512*pageSize)
 	p := m.page()
 	m.put(p, 0xd50b7520, 0xd4000001) // ic ivau, x0; svc #0
 	le := binary.LittleEndian

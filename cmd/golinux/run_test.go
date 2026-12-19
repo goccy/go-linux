@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,6 +49,21 @@ func TestRunEndsAsTheProgramDoes(t *testing.T) {
 		if code, stdout, stderr := call(t, "", func() int { return run(c.args) }); code != c.code || stdout != c.stdout || stderr != "" {
 			t.Errorf("run %q: exit code %d, stdout %q, stderr %q", c.args, code, stdout, stderr)
 		}
+	}
+}
+
+// -jit compiles the guest's code with the JIT it names (on a host where
+// none runs, the program runs all the same); another name is refused.
+func TestRunJIT(t *testing.T) {
+	useTestCache(t)
+	image := testImage(t)
+	for _, jit := range []string{"none", "basicblock", "region"} {
+		if code, stdout, stderr := call(t, "", func() int { return run([]string{"-jit", jit, image, "echo ran"}) }); code != 0 || stdout != "ran\n" || stderr != "" {
+			t.Errorf("-jit %s: exit code %d, stdout %q, stderr %q", jit, code, stdout, stderr)
+		}
+	}
+	if code, _, stderr := call(t, "", func() int { return run([]string{"-jit", "fast", image, "true"}) }); code != 125 || !strings.Contains(stderr, "-jit fast") {
+		t.Errorf("-jit fast: exit code %d, stderr %q; want 125 and the flag named", code, stderr)
 	}
 }
 

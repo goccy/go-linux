@@ -233,6 +233,7 @@ func run(args []string) int {
 	workdir := flags.String("w", "", "working directory (default: the image's)")
 	user := flags.String("u", "", "user (default: the image's)")
 	memory := flags.Uint64("m", 512, "memory of the machine in MiB")
+	jit := flags.String("jit", "none", "compile the guest's code to native code: none, basicblock or region (arm64 Linux and macOS hosts)")
 	entrypoint := flags.String("entrypoint", "", "run this program instead of the image's entrypoint")
 	terminal := flags.Bool("t", false, "run the program on a terminal, for a shell or another program that is used by hand")
 	flags.Bool("i", false, "accepted for docker's sake: the program always has this process's standard input")
@@ -253,6 +254,15 @@ func run(args []string) int {
 	config := linux.Config{
 		Process: linux.ProcessConfig{Env: env, WorkDir: *workdir, User: *user},
 		Limits:  linux.Limits{MemoryBytes: *memory << 20},
+	}
+	switch *jit {
+	case "none":
+	case "basicblock":
+		config.CPU.JIT = linux.BasicBlockJIT
+	case "region":
+		config.CPU.JIT = linux.RegionJIT
+	default:
+		return fail(fmt.Errorf("-jit %s: not one of none, basicblock, region", *jit))
 	}
 	for _, spec := range allow {
 		rule, err := allowRule(spec)
