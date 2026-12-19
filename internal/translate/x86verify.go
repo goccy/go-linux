@@ -514,7 +514,9 @@ func vregsAccess(r *xregs, m mem, bytes int32) bool {
 		return false
 	}
 	fpcr, fpsr := int32(regsFPCR-regsV), int32(regsFPSR-regsV)
-	return m.disp >= 0 && m.disp+bytes <= 512 || bytes == 4 && (m.disp == fpcr || m.disp == fpsr)
+	// In 64 bits: a displacement near 2^31 must not wrap past the bound.
+	end := int64(m.disp) + int64(bytes)
+	return m.disp >= 0 && end <= 512 || bytes == 4 && (m.disp == fpcr || m.disp == fpsr)
 }
 
 // guestField says whether m is a place in the state that holds the
@@ -1005,7 +1007,8 @@ func (v *x86verifier) guestAccess(k int, r *xregs, m mem, bytes int32, store boo
 	if store && halfX86(p.woff) != tlbOffset+16 {
 		return v.fail(k, "a store through the TLB's read half")
 	}
-	if m.disp < 0 || m.disp+bytes > p.last+1 {
+	// In 64 bits: a displacement near 2^31 must not wrap past the bound.
+	if m.disp < 0 || int64(m.disp)+int64(bytes) > int64(p.last)+1 {
 		return v.fail(k, "an access of %d bytes at %d checked for %d", bytes, m.disp, p.last+1)
 	}
 	return nil

@@ -453,3 +453,24 @@ func TestX86VerifyRefusesMissingFeatures(t *testing.T) {
 		}
 	}
 }
+
+// I: a displacement near 2^31, whose end wrapped negative in 32-bit
+// arithmetic: an access far past the checked page, or the V registers.
+func TestHoleDisplacementWrap(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.tlb(true, 8, rax, rax, rdx)
+	b.a.load(true, r10, gmem(3))
+	b.a.store(true, memIdx(rdx, r8, 0x7ffffffc), r10)
+	b.end()
+	expectRefusedHole(t, "a store at [page + offset + 0x7ffffffc] after an 8-byte check", b.tr(1), false)
+
+	var c rb
+	c.prologue(1)
+	c.a.load(true, r9, memOf(xS, 8*miscVRegs))
+	c.a.load(true, rax, gmem(1))
+	c.a.store(true, memOf(r9, 0x7ffffffc), rax)
+	c.end()
+	expectRefusedHole(t, "an 8-byte store at [V registers + 0x7ffffffc]", c.tr(1), false)
+}
