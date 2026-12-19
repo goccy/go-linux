@@ -1,5 +1,6 @@
-// Package translate runs the guest's aarch64 code on an arm64 host by
-// translating it into host code, in place of kwemu's interpreter, under
+// Package translate runs the guest's aarch64 code on an arm64 or amd64
+// host by translating it into host code (translate.go for arm64,
+// x86translate.go for x86-64), in place of kwemu's interpreter, under
 // kwemu's contract (unkernel's include/kw_emu.h): CPU.Run is kw_run, and
 // the flush hooks follow kw_set_pgd, kw_flush_tlb_all and
 // kw_flush_tlb_range. What it does not translate, kwemu runs, one
@@ -80,7 +81,7 @@ type CPU struct {
 	// block's record; it goes when the block does (forget).
 	metered map[uint32]uint32
 	byPC    pcTable  // the block of each pc
-	sites   []uint32 // the blocks' accesses: word index << 8 | instruction index
+	sites   []uint32 // the blocks' accesses: position (isa.unit) << 8 | instruction index
 	// pages: the pages that hold translated code, by linear address.
 	pages map[uint64]*codePage
 	// vpages: the blocks of each virtual page number (those in byPC).
@@ -954,11 +955,11 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	for k := range words {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
-	t := translateUpTo(pc, words, func(p uint64) bool {
+	t := host.translateUpTo(pc, words, func(p uint64) bool {
 		id, ok := c.byPC.get(c.blocks, p)
 		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
 	})
-	if t.n > 0 && !c.arena.fits(len(t.words)) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
+	if t.n > 0 && !c.arena.fits(t.size()) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
 		// The arena is full, or the records are many (records without
 		// code take no arena space: code that runs once at fresh
 		// addresses leaves them). A reset empties the link slots: before
@@ -973,7 +974,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	}
 	if t.n > 0 {
 		mark := c.nlinks - len(t.links)
-		if err := verifyAs(pc, t, c.nlinks, false); err != nil {
+		if err := host.verify(pc, t, c.nlinks, false); err != nil {
 			// A fault of the translator: kwemu runs the instruction.
 			c.stats.Refused++
 			c.nlinks = mark
@@ -1006,7 +1007,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		}
 		c.stats.Translated++
 		c.stats.GuestInsns += t.n
-		c.stats.CodeBytes += 4 * len(t.words)
+		c.stats.CodeBytes += t.size()
 	}
 	if known {
 		// The record is of another linear page this virtual page mapped.
@@ -1051,15 +1052,15 @@ func (c *CPU) meteredOf(b *block) *block {
 	for k := range words {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
-	t := translateMetered(b.pc, words)
-	if t.n != int(b.n) || !c.arena.fits(len(t.words)) {
+	t := host.translateMetered(b.pc, words)
+	if t.n != int(b.n) || !c.arena.fits(t.size()) {
 		return nil
 	}
 	if !c.linkSlots(&t) {
 		return nil
 	}
 	mark := c.nlinks - len(t.links)
-	if err := verifyAs(b.pc, t, c.nlinks, true); err != nil {
+	if err := host.verify(b.pc, t, c.nlinks, true); err != nil {
 		c.stats.Refused++
 		c.nlinks = mark
 		return nil
@@ -1075,7 +1076,7 @@ func (c *CPU) meteredOf(b *block) *block {
 	mb.sites = uint32(len(c.sites))
 	mb.nsites = uint8(len(t.sites))
 	c.sites = append(c.sites, t.sites...)
-	c.stats.CodeBytes += 4 * len(t.words)
+	c.stats.CodeBytes += t.size()
 	// b may move as blocks grows: id names it.
 	m := c.newBlock(mb)
 	c.byAddr = append(c.byAddr, uint64(mb.addr)<<32|uint64(m))
@@ -1160,7 +1161,7 @@ func (c *CPU) drainLinked() {
 }
 
 // linkSlots gives each of t's links a slot, unlinked, and writes its
-// number into the link's MOVZ and MOVK; false, taking none, if the
+// number into the link's code (host.patchLink); false, taking none, if the
 // slots' memory cannot be opened.
 func (c *CPU) linkSlots(t *translation) bool {
 	if len(t.links) == 0 {
@@ -1172,7 +1173,7 @@ func (c *CPU) linkSlots(t *translation) bool {
 	if c.arena.openLinks(c.nlinks+len(t.links)) != nil {
 		return false
 	}
-	t.words = append([]uint32(nil), t.words...)
+	t.copyCode()
 	unlinked := uint64(c.arena.stubs[stubUnlinked])
 	for _, l := range t.links {
 		slot := uint32(c.nlinks)
@@ -1181,9 +1182,7 @@ func (c *CPU) linkSlots(t *translation) bool {
 			c.far = append(c.far, 0)
 		}
 		c.st.links[slot] = [2]uint64{unlinked, l.pc}
-		x := linkIndex(slot)
-		t.words[l.at] = t.words[l.at]&^(0xffff<<5) | (x&0xffff)<<5
-		t.words[l.at+1] = t.words[l.at+1]&^(0xffff<<5) | (x>>16)<<5
+		host.patchLink(t, l.at, linkIndex(slot))
 	}
 	return true
 }
@@ -1424,7 +1423,7 @@ func (c *CPU) blockAt(a uintptr) *block {
 // block's code.
 func (c *CPU) siteAt(b *block, off uintptr) int {
 	for _, s := range c.sites[b.sites : b.sites+uint32(b.nsites)] {
-		if uintptr(s>>8)*4 == off {
+		if uintptr(s>>8)*uintptr(host.unit) == off {
 			return int(s & 0xff)
 		}
 	}

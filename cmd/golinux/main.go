@@ -233,7 +233,7 @@ func run(args []string) int {
 	workdir := flags.String("w", "", "working directory (default: the image's)")
 	user := flags.String("u", "", "user (default: the image's)")
 	memory := flags.Uint64("m", 512, "memory of the machine in MiB")
-	jit := flags.String("jit", "none", "compile the guest's code to native code: none, basicblock or region (arm64 Linux and macOS hosts)")
+	jit := flags.String("jit", "none", "compile the guest's code to native code: none, basicblock (amd64 and arm64 Linux and macOS hosts) or region (arm64 ones)")
 	entrypoint := flags.String("entrypoint", "", "run this program instead of the image's entrypoint")
 	terminal := flags.Bool("t", false, "run the program on a terminal, for a shell or another program that is used by hand")
 	flags.Bool("i", false, "accepted for docker's sake: the program always has this process's standard input")

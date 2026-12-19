@@ -110,11 +110,11 @@ func TestArenaFullAfterTheLastChunk(t *testing.T) {
 	}
 	defer a.release() //nolint:errcheck // nothing to do about it
 	a.used = arenaSize - 8
-	if a.fits(4) {
+	if a.fits(16) {
 		t.Error("16 bytes fit in the 8 left")
 	}
 	a.used = (arenaChunks-1)*arenaChunk - 8
-	if !a.fits(4) {
+	if !a.fits(16) {
 		t.Error("16 bytes do not fit, with the last chunk empty")
 	}
 	if off, _ := a.spot(16); off != (arenaChunks-1)*arenaChunk+a.start {

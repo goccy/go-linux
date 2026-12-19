@@ -34,11 +34,11 @@ are ordinary Linux programs for arm64.
   program, 50 ms on an OCI image; a snapshot of a running machine
   restores in 2 to 3 ms, and a PostgreSQL restored from one takes
   connections 46 ms later.
-- **JIT.** Two opt-in JITs compile the guest's code to native code on
-  arm64 hosts: `BasicBlockJIT` translates each basic block once it has
-  run a few times (a shell loop 12.8 times as fast, `sha256sum` 12
-  times), and `RegionJIT` compiles regions of hot code through
-  WebAssembly (2.1 and 6 times). Both prove each piece of code they
+- **JIT.** Two opt-in JITs compile the guest's code to native code:
+  `BasicBlockJIT` translates each basic block once it has run a few
+  times, to arm64 or x86-64 code (on an arm64 host a shell loop 12.8
+  times as fast, `sha256sum` 12 times), and `RegionJIT` compiles regions
+  of hot code through WebAssembly on arm64 hosts (2.1 and 6 times). Both prove each piece of code they
   make on its machine code, to keep its memory accesses in the guest's
   memory and its branches in its code, before it runs.
 - **Docker compatible.** OCI images from any registry or from `docker
@@ -63,7 +63,7 @@ are ordinary Linux programs for arm64.
 | Host systems | macOS, Linux, and Windows in part (see Requirements); amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
 | Kernel of the workload | its own Linux, in the process | the host's | gVisor's own, a reimplementation of Linux's system calls in user space | its own Linux, in a VM |
 | Isolation | a machine of its own; nothing of the host but what the `Config` grants | namespaces, cgroups, seccomp | system calls answered by a user-space kernel | hardware virtualization |
-| Workload's processor | emulated arm64, on any host's processor (JIT opt-in on arm64 Linux and macOS hosts) | native | native | native |
+| Workload's processor | emulated arm64, on any host's processor (JIT opt-in on amd64 and arm64 Linux and macOS hosts) | native | native | native |
 | Images | OCI, linux/arm64 | OCI | OCI | a root file system image |
 | One self-contained binary | yes, with the image embedded | no | no | no |
 
@@ -302,7 +302,7 @@ itself. Each field gives it one thing:
 | `Programs` | Go functions of the host that run as processes of the guest |
 | `Process` | the environment, working directory and user of its programs |
 | `Limits` | memory, a time limit and an output limit for `Exec`, the number of host programs at once |
-| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` or `BasicBlockJIT` (arm64 Linux and macOS) |
+| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` (arm64 Linux and macOS) or `BasicBlockJIT` (amd64 and arm64 Linux and macOS) |
 | `System` | how the guest's system boots: `RandomizeAddresses`, the processes' address space layout randomization (off by default) |
 
 `Mounts`, `Network` and `Programs` are the only ways a machine reaches

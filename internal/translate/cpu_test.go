@@ -1173,6 +1173,9 @@ func TestSuperblockCharge(t *testing.T) {
 // a page mapped anew after FlushRange (not the cache's old one), and an
 // address no page holds (-1) is a fault, not a hit of an empty cache.
 func TestPageCache(t *testing.T) {
+	if host.unit != arm64ISA.unit {
+		t.Skip("the amd64 translator has no page caches")
+	}
 	le := binary.LittleEndian
 	const va, data = 0x400000, 0x600000
 	m := newMachine(t)

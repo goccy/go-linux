@@ -1,6 +1,8 @@
 // A guest program for the differential test of the translator
 // (TestTranslatedCodeMatchesKwemu): it runs instructions of every kind
-// the translator handles, and some it leaves to kwemu, and writes to
+// the translators handle, some they leave to kwemu, and random integer
+// instructions of every form (random.inc, which gen.go writes), and
+// writes to
 // standard output a record of the registers (dump: x0-x30, sp, NZCV,
 // q0-q31) at checkpoints, followed by its data area. Run on kwemu and
 // translated, the outputs must be the same bytes. The body runs
@@ -559,6 +561,9 @@ body:
 	ldr	x16, [x0]
 	DUMP
 
+	// ---- random integer instructions (random.inc, from gen.go) ----
+	.include "random.inc"
+
 	// ---- the next round ----
 	adr	x0, round
 	ldr	x1, [x0]
@@ -654,4 +659,4 @@ round:	.quad	0
 	.balign 4096
 data:	.skip	4096
 page2:	.skip	4096
-out:	.skip	131072
+out:	// the records: gen.go gives the segment outBytes of memory past the file

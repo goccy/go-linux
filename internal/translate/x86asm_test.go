@@ -1,0 +1,98 @@
+package translate
+
+import (
+	"encoding/hex"
+	"testing"
+)
+
+// x86Cases are encodings of the x86 assembler against the bytes an
+// independent assembler (clang, from the Intel syntax given) makes for
+// them: want was checked against it once, and stays as the test's.
+var x86Cases = []struct {
+	intel string
+	emit  func(a *xasm)
+	want  string
+}{
+	{"mov rax, rbx", func(a *xasm) { a.movRR(true, rax, rbx) }, "4889d8"},
+	{"mov r9d, r12d", func(a *xasm) { a.movRR(false, r9, r12) }, "4589e1"},
+	{"mov rcx, qword ptr [r15 - 128]", func(a *xasm) { a.load(true, rcx, memOf(r15, -128)) }, "498b4f80"},
+	{"mov r11, qword ptr [r15 + 4096]", func(a *xasm) { a.load(true, r11, memOf(r15, 4096)) }, "4d8b9f00100000"},
+	{"mov qword ptr [r15 + 8], rax", func(a *xasm) { a.store(true, memOf(r15, 8), rax) }, "49894708"},
+	{"mov eax, dword ptr [rcx + rdx]", func(a *xasm) { a.load(false, rax, memIdx(rcx, rdx, 0)) }, "8b0411"},
+	{"mov rax, qword ptr [r13 + r12]", func(a *xasm) { a.load(true, rax, memIdx(r13, r12, 0)) }, "4b8b442500"},
+	{"mov rax, qword ptr [rsp + 8]", func(a *xasm) { a.load(true, rax, memOf(rsp, 8)) }, "488b442408"},
+	{"mov rax, qword ptr [r12]", func(a *xasm) { a.load(true, rax, memOf(r12, 0)) }, "498b0424"},
+	{"mov rax, qword ptr [rbp]", func(a *xasm) { a.load(true, rax, memOf(rbp, 0)) }, "488b4500"},
+	{"movzx eax, byte ptr [rcx + rdx]", func(a *xasm) { a.loadZX8(rax, memIdx(rcx, rdx, 0)) }, "0fb60411"},
+	{"movzx r10d, word ptr [rcx + rdx]", func(a *xasm) { a.loadZX16(r10, memIdx(rcx, rdx, 0)) }, "440fb71411"},
+	{"movsx rax, byte ptr [rcx + rdx]", func(a *xasm) { a.loadSX8(true, rax, memIdx(rcx, rdx, 0)) }, "480fbe0411"},
+	{"movsx eax, word ptr [rcx + rdx]", func(a *xasm) { a.loadSX16(false, rax, memIdx(rcx, rdx, 0)) }, "0fbf0411"},
+	{"movsxd rax, dword ptr [rcx + rdx]", func(a *xasm) { a.loadSX32(rax, memIdx(rcx, rdx, 0)) }, "48630411"},
+	{"mov byte ptr [rcx + rdx], sil", func(a *xasm) { a.store8(memIdx(rcx, rdx, 0), rsi) }, "40883411"},
+	{"mov byte ptr [rcx + rdx], al", func(a *xasm) { a.store8(memIdx(rcx, rdx, 0), rax) }, "880411"},
+	{"mov word ptr [rcx + rdx], r9w", func(a *xasm) { a.store16(memIdx(rcx, rdx, 0), r9) }, "6644890c11"},
+	{"xor eax, eax", func(a *xasm) { a.movImm(rax, 0) }, "31c0"},
+	{"mov r8d, 305419896", func(a *xasm) { a.movImm(r8, 0x12345678) }, "41b878563412"},
+	{"mov rax, -2", func(a *xasm) { a.movImm(rax, ^uint64(1)) }, "48c7c0feffffff"},
+	{"movabs r11, 0x123456789abcdef0", func(a *xasm) { a.movImm(r11, 0x123456789abcdef0) }, "49bbf0debc9a78563412"},
+	{"mov ecx, 0", func(a *xasm) { a.movImmKeepFlags(rcx, 0) }, "b900000000"},
+	{"movzx eax, sil", func(a *xasm) { a.movzx8(rax, rsi) }, "400fb6c6"},
+	{"movzx eax, r9w", func(a *xasm) { a.movzx16(rax, r9) }, "410fb7c1"},
+	{"movsx rax, dil", func(a *xasm) { a.movsx8(true, rax, rdi) }, "480fbec7"},
+	{"movsx rdx, cx", func(a *xasm) { a.movsx16(true, rdx, rcx) }, "480fbfd1"},
+	{"movsxd rax, r10d", func(a *xasm) { a.movsx32(rax, r10) }, "4963c2"},
+	{"lea rax, [rcx + 16]", func(a *xasm) { a.lea(rax, memOf(rcx, 16)) }, "488d4110"},
+	{"add rax, rcx", func(a *xasm) { a.aluRR(true, aluAdd, rax, rcx) }, "4801c8"},
+	{"sub r10d, r11d", func(a *xasm) { a.aluRR(false, aluSub, r10, r11) }, "4529da"},
+	{"cmp rax, 100", func(a *xasm) { a.aluRI(true, aluCmp, rax, 100) }, "4883f864"},
+	{"and ecx, 4096", func(a *xasm) { a.aluRI(false, aluAnd, rcx, 4096) }, "81e100100000"},
+	{"adc rdx, qword ptr [r15 + 16]", func(a *xasm) { a.aluRM(true, aluAdc, rdx, memOf(r15, 16)) }, "49135710"},
+	{"test rax, rcx", func(a *xasm) { a.testRR(true, rax, rcx) }, "4885c8"},
+	{"test ecx, 255", func(a *xasm) { a.testRI(false, rcx, 255) }, "f7c1ff000000"},
+	{"shl rax, 3", func(a *xasm) { a.shiftRI(true, shShl, rax, 3) }, "48c1e003"},
+	{"sar r9d, 7", func(a *xasm) { a.shiftRI(false, shSar, r9, 7) }, "41c1f907"},
+	{"ror rdx, cl", func(a *xasm) { a.shiftRCL(true, shRor, rdx) }, "48d3ca"},
+	{"neg rax", func(a *xasm) { a.unary(true, unNeg, rax) }, "48f7d8"},
+	{"mul rcx", func(a *xasm) { a.unary(true, unMul, rcx) }, "48f7e1"},
+	{"idiv r8d", func(a *xasm) { a.unary(false, unIdiv, r8) }, "41f7f8"},
+	{"imul rax, r11", func(a *xasm) { a.imulRR(true, rax, r11) }, "490fafc3"},
+	{"cqo", func(a *xasm) { a.cqo(true) }, "4899"},
+	{"cdq", func(a *xasm) { a.cqo(false) }, "99"},
+	{"bswap r12", func(a *xasm) { a.bswap(true, r12) }, "490fcc"},
+	{"bswap eax", func(a *xasm) { a.bswap(false, rax) }, "0fc8"},
+	{"bsr rax, rcx", func(a *xasm) { a.bsr(true, rax, rcx) }, "480fbdc1"},
+	{"shrd rax, rcx, 5", func(a *xasm) { a.shrdRI(true, rax, rcx, 5) }, "480facc805"},
+	{"setb sil", func(a *xasm) { a.setcc(ccB, rsi) }, "400f92c6"},
+	{"sete r10b", func(a *xasm) { a.setcc(ccE, r10) }, "410f94c2"},
+	{"cmovl rax, rcx", func(a *xasm) { a.cmov(true, ccL, rax, rcx) }, "480f4cc1"},
+	{"bt rax, 63", func(a *xasm) { a.btRI(rax, 63) }, "480fbae03f"},
+	{"jmp rax", func(a *xasm) { a.jmpR(rax) }, "ffe0"},
+	{"jmp r11", func(a *xasm) { a.jmpR(r11) }, "41ffe3"},
+	{"jmp qword ptr [r15 + rax + 8]", func(a *xasm) { a.jmpM(memIdx(r15, rax, 8)) }, "41ff640708"},
+	{"ret", func(a *xasm) { a.ret() }, "c3"},
+}
+
+func TestX86Encodings(t *testing.T) {
+	for _, c := range x86Cases {
+		var a xasm
+		c.emit(&a)
+		if got := hex.EncodeToString(a.b); got != c.want {
+			t.Errorf("%s: %s, want %s", c.intel, got, c.want)
+		}
+	}
+}
+
+// Branches and RIP-relative addresses reach their targets.
+func TestX86Patches(t *testing.T) {
+	var a xasm
+	j := a.jcc(ccNE) // 0f 85 rel32 at 0
+	a.byte1(0x90)
+	k := a.jmp() // e9 rel32 at 7
+	a.patch32(j, 0)
+	a.patch32(k, a.pos())
+	l := a.leaRIP(rax, 0) // 48 8d 05 rel32 at 15: -19
+	want := "0f85faffffff" + "90" + "e900000000" + "488d05" + "edffffff"
+	if got := hex.EncodeToString(a.b); got != want || l != 15 {
+		t.Errorf("%s (rel32 of the LEA at %d), want %s", got, l, want)
+	}
+}

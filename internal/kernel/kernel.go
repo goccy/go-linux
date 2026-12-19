@@ -54,8 +54,8 @@ type Config struct {
 	// BasicBlockJIT runs the guest's code translated, a basic block at
 	// a time, to host code (package translate, kwrun.go) in place of
 	// kwemu's interpreter; kwemu's own JIT then sees no hot code. It
-	// takes effect only where package translate runs: arm64 on Linux
-	// and macOS.
+	// takes effect only where package translate runs: amd64 and arm64
+	// on Linux and macOS.
 	BasicBlockJIT bool
 }
 

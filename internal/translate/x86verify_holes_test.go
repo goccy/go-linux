@@ -1,0 +1,235 @@
+package translate
+
+// Blocks that broke x86Verify's promises in ways its first version
+// accepted: each must be refused. rb builds them by hand, as an attacker
+// in control of a translation's bytes and metadata would.
+
+import (
+	"testing"
+)
+
+type rb struct {
+	a     xasm
+	refs  []x86Ref
+	sites []uint32
+	js    int
+}
+
+func (b *rb) stub(s int) {
+	p := b.a.jmp()
+	b.refs = append(b.refs, x86Ref{at: p, stub: s})
+}
+
+// prologue: sub r14, n; js budgetExit (patched in end)
+func (b *rb) prologue(n int) {
+	b.a.aluRI(true, aluSub, r14, int32(n))
+	b.js = b.a.jcc(ccS)
+}
+
+// end: dispatch to x0; then the budget exit.
+func (b *rb) end() {
+	b.a.load(true, rcx, gmem(0))
+	b.stub(stubDispatch)
+	b.a.patch32(b.js, b.a.pos())
+	b.a.leaRIP(rcx, 0)
+	b.stub(stubBudget)
+}
+
+func (b *rb) tr(n int) translation {
+	return translation{code: b.a.b, x86Refs: b.refs, n: n, sites: b.sites}
+}
+
+// tlb emits the translator's TLB check of an access of total bytes at
+// tagReg's address (for the tag) and setReg's (for the set and offset),
+// leaving page in pageReg, offset in r8; a miss exits via stubMiss.
+func (b *rb) tlb(write bool, total int32, tagSrc, setSrc, pageReg xreg) {
+	b.tlbOff(write, total, tagSrc, setSrc, pageReg, r8)
+}
+
+func (b *rb) tlbOff(write bool, total int32, tagSrc, setSrc, pageReg, off xreg) {
+	a := &b.a
+	woff := int32(tlbOffset)
+	if write {
+		woff += 16
+	}
+	a.lea(rcx, memOf(tagSrc, total-1))
+	a.shiftRI(true, shShr, rcx, 12)
+	a.movRR(true, rsi, setSrc)
+	a.shiftRI(true, shShr, rsi, 12)
+	a.aluRI(false, aluAnd, rsi, tlbSets-1)
+	a.shiftRI(false, shShl, rsi, 6)
+	a.aluRM(true, aluCmp, rcx, memIdx(xS, rsi, woff))
+	miss := a.jcc(ccNE)
+	at := a.pos()
+	a.load(true, pageReg, memIdx(xS, rsi, woff+8))
+	b.sites = append(b.sites, uint32(at)<<8) // of instruction 0
+	a.movRR(false, off, setSrc)
+	a.aluRI(false, aluAnd, off, 0xfff)
+	// the miss path, inline after a jump over it
+	over := a.jmp()
+	a.patch32(miss, a.pos())
+	a.leaRIP(rcx, at)
+	b.stub(stubMiss)
+	a.patch32(over, a.pos())
+}
+
+// A: a charge with no test of the budget, looping to itself forever.
+func TestHoleNoBudgetTest(t *testing.T) {
+	var b rb
+	b.a.aluRI(true, aluSub, r14, 1)
+	p := b.a.jmp()
+	b.a.patch32(p, 0)
+	expectRefusedHole(t, "charge without JS, jmp 0", b.tr(1), false)
+
+	// JS that goes back to the charge instead of the budget exit.
+	var c rb
+	c.a.aluRI(true, aluSub, r14, 1)
+	q := c.a.jcc(ccS)
+	c.a.patch32(q, 0)
+	c.a.load(true, rcx, gmem(0))
+	c.stub(stubDispatch)
+	expectRefusedHole(t, "JS to instruction 0", c.tr(1), false)
+}
+
+// B: a budget exit after side effects and a refund.
+func TestHoleBudgetExitAnywhere(t *testing.T) {
+	var b rb
+	b.prologue(4)
+	b.a.load(true, rax, gmem(0))
+	b.a.aluRI(true, aluAdd, rax, 1)
+	b.a.store(true, gmem(0), rax)
+	b.a.aluRI(true, aluAdd, r14, 3) // refund 3 of 4
+	b.a.leaRIP(rcx, 0)
+	b.stub(stubBudget)
+	b.a.patch32(b.js, b.a.pos())
+	b.a.leaRIP(rcx, 0)
+	b.stub(stubBudget)
+	expectRefusedHole(t, "budget exit after a store and a refund", b.tr(4), false)
+}
+
+// C: nonzero tested at 64 bits, -1 at 32 bits, then a 32-bit DIV.
+func TestHoleDivWidth(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.a.load(true, r9, gmem(2))
+	b.a.testRR(true, r9, r9)
+	z := b.a.jcc(ccE)
+	b.a.aluRI(false, aluCmp, r9, -1)
+	m := b.a.jcc(ccE)
+	b.a.movImm(rdx, 0)
+	b.a.unary(false, unDiv, r9) // div r9d: r9 = 1<<32 divides by 0
+	b.a.store(true, gmem(3), rax)
+	b.a.patch32(z, b.a.pos())
+	b.a.patch32(m, b.a.pos())
+	b.end()
+	expectRefusedHole(t, "test r9,r9 (64); cmp r9d,-1 (32); div r9d", b.tr(1), false)
+}
+
+// D: MUL gives rax and rdx one version: a test of rax proves rdx nonzero.
+func TestHoleMulVersion(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.a.load(true, r9, gmem(2))
+	b.a.unary(true, unMul, r9) // rdx:rax = rax * r9 (both version k)
+	b.a.testRR(true, rax, rax)
+	b.a.movRR(true, rax, rdx) // rax = rdx: same version as the tested rax
+	z := b.a.jcc(ccE)
+	b.a.movRR(true, r10, rax)
+	b.a.movImm(rdx, 0) // xor edx, edx
+	b.a.unary(true, unDiv, r10)
+	b.a.store(true, gmem(3), rax)
+	b.a.patch32(z, b.a.pos())
+	b.end()
+	expectRefusedHole(t, "mul; test rax; mov r10, rdx; jz; div r10", b.tr(1), false)
+}
+
+// D2: IDIV whose RDX is the sign of the other half of a MUL.
+func TestHoleMulVersionIdiv(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.a.load(true, r9, gmem(2))
+	b.a.load(true, r11, gmem(4))
+	b.a.testRR(true, r11, r11)
+	z := b.a.jcc(ccE)
+	b.a.aluRI(true, aluCmp, r11, -1)
+	m := b.a.jcc(ccE)
+	b.a.unary(true, unMul, r9) // rax=A, rdx=B, both version k
+	b.a.movRR(true, r10, rdx)
+	b.a.cqo(true)             // rdx = sign(A)
+	b.a.movRR(true, rax, r10) // rax = B (version k)
+	b.a.unary(true, unIdiv, r11)
+	b.a.store(true, gmem(3), rax)
+	b.a.patch32(z, b.a.pos())
+	b.a.patch32(m, b.a.pos())
+	b.end()
+	expectRefusedHole(t, "mul; mov r10,rdx; cqo; mov rax,r10; idiv r11", b.tr(1), false)
+}
+
+// E: MUL's two halves: the tag from rax's address, the set and the offset
+// from rdx's: an 8-byte store at offset up to 0xfff+56 of the page.
+func TestHoleMulVersionTLB(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.a.load(true, r9, gmem(2))
+	b.a.unary(true, unMul, r9)
+	b.a.movRR(true, r11, rdx) // keep B
+	b.tlb(true, 64, rax, r11, rdi)
+	b.a.load(true, r10, gmem(3))
+	b.a.store(true, memIdx(rdi, r8, 56), r10)
+	b.end()
+	expectRefusedHole(t, "tag of A, set/offset of B, store at +56", b.tr(1), false)
+}
+
+// F: SETcc into DH (no REX) changes the checked page in rdx.
+func TestHoleSetccHighByte(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.tlb(true, 8, rax, rax, rdx) // page in rdx
+	b.a.movImm(rsi, 0)            // xor esi, esi: the verifier's "rsi known 0"
+	b.a.byte1(0x0f, 0x94, 0xc6)   // sete dh (verifier reads: sete sil)
+	b.a.load(true, r10, gmem(3))
+	b.a.store(true, memIdx(rdx, r8, 0), r10)
+	b.end()
+	expectRefusedHole(t, "sete dh, then a store through rdx", b.tr(1), false)
+}
+
+// G: MOVZX eax, bh (no REX): rbx's bits 8-15 into a guest register.
+func TestHoleMovzxHighByte(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rdi, gmem(1))
+	b.a.byte1(0x0f, 0xb6, 0xc7) // movzx eax, bh (verifier reads: movzx eax, dil)
+	b.a.store(true, gmem(3), rax)
+	b.a.leaRIP(rdx, 0) // rdx = a code address
+	b.a.load(true, rsi, gmem(1))
+	b.a.byte1(0x0f, 0xb6, 0xc6) // movzx eax, dh (verifier: sil)
+	b.a.store(true, gmem(4), rax)
+	b.end()
+	expectRefusedHole(t, "movzx eax, bh / dh into guest registers", b.tr(1), false)
+}
+
+// H: MOV [m], dh (no REX): a byte of a host address into guest memory.
+func TestHoleStoreHighByte(t *testing.T) {
+	var b rb
+	b.prologue(1)
+	b.a.load(true, rax, gmem(1))
+	b.tlbOff(true, 1, rax, rax, rdi, rcx) // page rdi, offset rcx (tag in rcx first, then offset)
+	b.a.leaRIP(rdx, 0)                    // rdx = a code address
+	b.a.byte1(0x88, 0x34, 0x0f)           // mov [rdi + rcx], dh (verifier reads: sil)
+	b.end()
+	expectRefusedHole(t, "mov [rdi+rcx], dh", b.tr(1), false)
+}
+
+func expectRefusedHole(t *testing.T, name string, tr translation, metered bool) {
+	t.Helper()
+	if err := x86Verify(0x401000, tr, 0, metered); err == nil {
+		t.Errorf("%s: accepted", name)
+	} else {
+		t.Logf("%s: %v", name, err)
+	}
+}

@@ -1,9 +1,11 @@
 //go:build ignore
 
-// gen.go builds insns.elf from insns.S: clang assembles it for
-// aarch64-linux, and the .text section (which must have no
-// relocations) becomes the one RWX segment of a static ELF, loaded at
-// 0x401000 and entered at its first byte.
+// gen.go builds insns.elf from insns.S: it writes random.inc, the
+// program's random integer instructions (from a fixed seed), clang
+// assembles the program for aarch64-linux, and the .text section (which
+// must have no relocations) becomes the one RWX segment of a static ELF,
+// loaded at 0x401000 and entered at its first byte, with outBytes of
+// memory past the file for the program's records.
 //
 //	go run gen.go
 package main
@@ -18,11 +20,15 @@ import (
 )
 
 const (
-	vaddr  = 0x401000
-	offset = 0x1000
+	vaddr    = 0x401000
+	offset   = 0x1000
+	outBytes = 1 << 20
 )
 
 func main() {
+	if err := os.WriteFile("random.inc", []byte(randomInc()), 0o644); err != nil {
+		log.Fatal(err)
+	}
 	dir, err := os.MkdirTemp("", "insns")
 	if err != nil {
 		log.Fatal(err)
@@ -64,7 +70,7 @@ func main() {
 	le.PutUint64(p[16:], vaddr)
 	le.PutUint64(p[24:], vaddr)
 	le.PutUint64(p[32:], uint64(len(code)))
-	le.PutUint64(p[40:], uint64(len(code)))
+	le.PutUint64(p[40:], uint64(len(code))+outBytes)
 	le.PutUint64(p[48:], 0x1000)
 	copy(img[offset:], code)
 	if err := os.WriteFile("insns.elf", img, 0o644); err != nil {

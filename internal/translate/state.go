@@ -109,8 +109,12 @@ const (
 	linkedRing   = 1 << linkedBits
 	linksOffset  = linkedOffset + linkedRing*8 // the link slots
 	// maxLinks: a link takes a slot and at least linkCodeBytes of the
-	// arena (translate.go, jumpTo: MOVZ, MOVK, LDR, BR), so that the
-	// arena is always full before the slots are.
+	// arena, so that the arena is always full before the slots are. On
+	// arm64 its own code is 16 bytes (translate.go, jumpTo: MOVZ, MOVK,
+	// LDR, BR); on amd64 9 (MOV ECX, JMP [r15 + rcx*8]), but each comes
+	// with more of its own: a block's end with the block's charge (10
+	// bytes or more), a conditional branch's side exit with its test and
+	// Jcc (9 or more).
 	maxLinks      = arenaSize / linkCodeBytes
 	linkCodeBytes = 16
 )

@@ -65,7 +65,7 @@ type builder struct {
 	// cold holds out-of-line code, emitted after the body: each is called
 	// with the word index its branch must reach.
 	cold  []coldCode
-	sites []uint32 // accesses: word index << 8 | instruction index
+	sites []uint32 // accesses: word index << 8 | instruction index (positions: isa.unit)
 	links []linkRef
 	pc    uint64 // the block's first instruction
 	n     int    // its instructions
@@ -81,15 +81,59 @@ type coldCode struct {
 	emit   func(b *builder)
 }
 
-// translation is the host code of the guest code at a pc.
+// translation is the host code of the guest code at a pc: words on an
+// arm64 host, code on an amd64 host (x86translate.go). Positions in it
+// (sites, links, refs) count words or bytes (isa.unit).
 type translation struct {
-	words []uint32 // host code
-	refs  []stubRef
-	n     int      // guest instructions; 0: the first one is kwemu's
-	sites []uint32 // its loads and stores (and meters): word index << 8 | instruction index
-	links []linkRef
+	words   []uint32 // arm64 host code
+	code    []byte   // amd64 host code
+	refs    []stubRef
+	x86Refs []x86Ref
+	n       int      // guest instructions; 0: the first one is kwemu's
+	sites   []uint32 // its loads and stores (and meters): position << 8 | instruction index
+	links   []linkRef
 	// metered: charged an instruction at a time (translateMetered).
 	metered bool
+}
+
+// size is the bytes of t's host code.
+func (t *translation) size() int {
+	if t.code != nil {
+		return len(t.code)
+	}
+	return 4 * len(t.words)
+}
+
+// copyCode gives t a copy of its code of its own, to patch.
+func (t *translation) copyCode() {
+	if t.code != nil {
+		t.code = append([]byte(nil), t.code...)
+		return
+	}
+	t.words = append([]uint32(nil), t.words...)
+}
+
+// isa is a host instruction set's translator: arm64ISA or amd64ISA
+// (host, by the build).
+type isa struct {
+	unit             int // bytes of a position in a translation
+	translateUpTo    func(pc uint64, insns []uint32, start func(pc uint64) bool) translation
+	translateMetered func(pc uint64, insns []uint32) translation
+	verify           func(pc uint64, t translation, links int, metered bool) error
+	// patchLink writes link index x into the link at position at.
+	patchLink func(t *translation, at int, x uint32)
+}
+
+var arm64ISA = isa{
+	unit:             4,
+	translateUpTo:    translateUpTo,
+	translateMetered: translateMetered,
+	verify:           verifyAs,
+	patchLink: func(t *translation, at int, x uint32) {
+		// MOVZ x17, #x & 0xffff; MOVK x17, #x >> 16, LSL #16.
+		t.words[at] = t.words[at]&^(0xffff<<5) | (x&0xffff)<<5
+		t.words[at+1] = t.words[at+1]&^(0xffff<<5) | (x>>16)<<5
+	},
 }
 
 // linkRef is an exit to a pc other than the block's own start (that is
