@@ -45,6 +45,14 @@ type xbuilder struct {
 	// metered: charge an instruction at a time (translateMetered).
 	metered bool
 	starts  []int // byte position of each instruction's code
+	// pending: the kind (flagsAdd ...) of the x86 flags that hold the
+	// guest's NZCV, which the state does not yet: the last instruction
+	// set them and none has changed them since; -1 when the state has
+	// NZCV (flush).
+	pending int
+	// target: the instructions a branch of the block goes to from
+	// another place in it, where NZCV is in the state.
+	target []bool
 }
 
 type xcold struct {
@@ -102,13 +110,25 @@ func x86Translate(pc uint64, insns []uint32, metered bool, start func(pc uint64)
 	if len(ds) == 0 {
 		return translation{}
 	}
-	b := &xbuilder{pc: pc, n: len(ds), metered: metered}
+	b := &xbuilder{pc: pc, n: len(ds), metered: metered, pending: -1}
+	b.target = make([]bool, len(ds))
+	for k, i := range ds {
+		switch i.op {
+		case opBCond, opCB, opTB:
+			if t := k + int(i.off/4); i.off > 0 && t < len(ds) {
+				b.target[t] = true
+			}
+		}
+	}
 	b.prologue()
 	ended := false
 	b.starts = make([]int, len(ds))
 	for k, i := range ds {
 		b.k = k
 		if k > 0 {
+			if b.target[k] {
+				b.flush()
+			}
 			b.starts[k] = b.a.pos()
 			if metered {
 				b.meter()
@@ -117,8 +137,10 @@ func x86Translate(pc uint64, insns []uint32, metered bool, start func(pc uint64)
 		ended = b.insn(i)
 	}
 	if !ended {
+		b.flush()
 		b.jumpTo(pc + 4*uint64(len(ds)))
 	}
+	b.pending = -1 // cold code saves what its branch had (sideExit)
 	for len(b.cold) > 0 {
 		c := b.cold[0]
 		b.cold = b.cold[1:]
@@ -181,12 +203,16 @@ func (b *xbuilder) jumpTo(pc uint64) {
 // sideExit makes the Jcc just emitted leave the block for taken, as the
 // arm64 translator's sideExit.
 func (b *xbuilder) sideExit(taken uint64) {
+	kind := b.pending // the flags to save on the way out
 	if t := int(taken-b.pc) / 4; taken > b.insnPC() && taken < b.pc+4*uint64(b.n) {
 		skipped := t - b.k - 1
 		if b.metered {
 			skipped = 0
 		}
 		b.later(func(b *xbuilder) {
+			if kind >= 0 {
+				b.saveFlags(kind)
+			}
 			if skipped > 0 {
 				b.a.aluRI(true, aluAdd, xBudget, int32(skipped))
 			}
@@ -200,11 +226,96 @@ func (b *xbuilder) sideExit(taken uint64) {
 		rest = 0
 	}
 	b.later(func(b *xbuilder) {
+		if kind >= 0 {
+			b.saveFlags(kind)
+		}
 		if rest > 0 {
 			b.a.aluRI(true, aluAdd, xBudget, int32(rest))
 		}
 		b.jumpTo(taken)
 	})
+}
+
+// setFlags records that the operation just done set the guest's NZCV
+// in the x86 flags (kind): stored now in a metered block (whose meters
+// change the flags), else when they must be (flush).
+func (b *xbuilder) setFlags(kind int) {
+	if b.metered {
+		b.saveFlags(kind)
+		return
+	}
+	b.pending = kind
+}
+
+// flush stores the pending NZCV, if any.
+func (b *xbuilder) flush() {
+	if b.pending >= 0 {
+		b.saveFlags(b.pending)
+		b.pending = -1
+	}
+}
+
+// Ways guest condition c can be had of pending flags (liveCond).
+const (
+	liveCC     = iota // the x86 condition
+	liveAlways        // c holds
+	liveNever         // c fails
+	liveNone          // no x86 condition is c
+)
+
+// liveCond is guest condition c (EQ ... NV) of the x86 flags of an
+// operation of kind: for a subtraction x86's CF is the borrow, ARM's C
+// its inverse; a logical operation leaves C and V 0.
+func liveCond(kind int, c uint32) (xcond, int) {
+	if c >= 14 {
+		return 0, liveAlways
+	}
+	base := [7]xcond{ccE, ccAE, ccS, ccO, ccA, ccGE, ccG}[c>>1] // sub's, for c even
+	switch kind {
+	case flagsAdd:
+		switch c >> 1 {
+		case 1:
+			base = ccB // C = CF
+		case 4:
+			return 0, liveNone // HI, LS: CF && !ZF has no x86 condition
+		}
+	case flagsLogic:
+		switch c >> 1 {
+		case 1, 3, 4: // HS, VS, HI: never (C = V = 0); LO, VC, LS: always
+			if c&1 == 0 {
+				return 0, liveNever
+			}
+			return 0, liveAlways
+		}
+	}
+	if c&1 == 1 {
+		base ^= 1 // x86's negation of a condition is its low bit
+	}
+	return base, liveCC
+}
+
+// liveConsumer says whether instruction i reads pending flags as they
+// are (B.cond, and the conditional selects that change no flags), so
+// that they need not be stored first.
+func (b *xbuilder) liveConsumer(i insn) bool {
+	if b.pending < 0 {
+		return false
+	}
+	var c uint32
+	switch i.op {
+	case opBCond:
+		c = i.cond
+	case opCopy:
+		s, _ := decodeSem(i.word)
+		if s.op != semCondSel || s.csOp == 3 { // CSNEG's NEG changes the flags
+			return false
+		}
+		c = s.cond
+	default:
+		return false
+	}
+	_, how := liveCond(b.pending, c)
+	return how != liveNone
 }
 
 // loopBack branches to the block's start, or exits through stubLoopIRQ
@@ -371,6 +482,9 @@ func (b *xbuilder) condCF(c uint32) {
 // insn translates one instruction and says whether it ended the block.
 func (b *xbuilder) insn(i insn) bool {
 	a := &b.a
+	if !b.liveConsumer(i) {
+		b.flush()
+	}
 	switch i.op {
 	case opCopy:
 		s, _ := decodeSem(i.word)
@@ -424,11 +538,21 @@ func (b *xbuilder) insn(i insn) bool {
 		return true
 	case opBCond:
 		taken := b.insnPC() + uint64(i.off)
-		if i.cond >= 14 { // AL, NV: always
-			a.jmp()
-		} else {
+		cc, how := ccB, liveAlways
+		switch {
+		case b.pending >= 0:
+			cc, how = liveCond(b.pending, i.cond)
+		case i.cond < 14:
 			b.condCF(i.cond)
-			a.jcc(ccB)
+			how = liveCC
+		}
+		switch how {
+		case liveCC:
+			a.jcc(cc)
+		case liveAlways:
+			a.jmp()
+		default: // never taken
+			return false
 		}
 		b.sideExit(taken)
 	case opCB, opTB:

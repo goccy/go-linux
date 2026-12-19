@@ -75,7 +75,7 @@ func (b *xbuilder) semInsn(s sem) {
 		a.aluRR(s.sf, op, rax, rcx)
 		b.set(s.rd, s.spD, s.sf, rax)
 		if s.setFlags {
-			b.saveFlags(kind)
+			b.setFlags(kind)
 		}
 	case semLogic:
 		b.get(rax, s.rn, false)
@@ -84,7 +84,7 @@ func (b *xbuilder) semInsn(s sem) {
 		a.aluRR(s.sf, op, rax, rcx)
 		b.set(s.rd, s.spD, s.sf, rax)
 		if s.setFlags {
-			b.saveFlags(flagsLogic)
+			b.setFlags(flagsLogic)
 		}
 	case semMovWide:
 		shift := 16 * s.hw
@@ -125,7 +125,7 @@ func (b *xbuilder) semInsn(s sem) {
 		a.aluRR(s.sf, op, rax, rcx)
 		b.set(s.rd, false, s.sf, rax)
 		if s.setFlags {
-			b.saveFlags(kind)
+			b.setFlags(kind)
 		}
 	case semCondCmp:
 		b.condCF(s.cond)
@@ -155,8 +155,18 @@ func (b *xbuilder) semInsn(s sem) {
 		case 3:
 			a.unary(s.sf, unNeg, rdi)
 		}
-		b.condCF(s.cond)
-		a.cmov(s.sf, ccB, rdi, rsi)
+		cc, how := ccB, liveCC
+		if b.pending >= 0 {
+			cc, how = liveCond(b.pending, s.cond)
+		} else {
+			b.condCF(s.cond)
+		}
+		switch how {
+		case liveCC:
+			a.cmov(s.sf, cc, rdi, rsi)
+		case liveAlways:
+			a.movRR(true, rdi, rsi)
+		}
 		b.set(s.rd, false, s.sf, rdi)
 	case semDP1:
 		b.get(rax, s.rn, false)
