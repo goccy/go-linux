@@ -92,7 +92,7 @@ func TestX86VerifyRefuses(t *testing.T) {
 		name   string
 		change func(tr *translation)
 	}{
-		{"a load through the write half", func(tr *translation) {
+		{"a tag of the write half with a page of the read half", func(tr *translation) {
 			p, i := find(*tr, 0, isTag)
 			m := i.m
 			m.disp += 16

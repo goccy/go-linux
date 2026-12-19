@@ -404,6 +404,9 @@ body:
 	ldaxrh	w15, [x6]
 	stlxrh	w16, w1, [x6]		// passes
 	ldr	x17, [x6]
+	mov	x20, x0
+	ldxr	x20, [x20]		// Rt = Rn: the monitor keeps the address
+	stxr	w21, x1, [x0]		// passes
 	DUMP
 
 	// ---- ordered loads and stores (LDAR, STLR), every size ----

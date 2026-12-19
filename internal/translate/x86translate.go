@@ -67,6 +67,8 @@ func x86Translatable(i insn) bool {
 		return i.sys == sysTPIDR || i.sys == sysNZCV
 	case opLoadStore:
 		return !i.simd
+	case opExclusive, opCLREX, opAtomic:
+		return true
 	}
 	return false
 }
@@ -406,6 +408,12 @@ func (b *xbuilder) insn(i insn) bool {
 		}
 	case opLoadStore:
 		b.loadStore(i)
+	case opExclusive:
+		b.exclusive(i)
+	case opCLREX:
+		b.closeMonitor()
+	case opAtomic:
+		b.atomic(i)
 	case opB:
 		target := b.insnPC() + uint64(i.off)
 		if i.link {
@@ -468,4 +476,164 @@ var amd64ISA = isa{
 		// MOV ECX, x: its imm32.
 		binary.LittleEndian.PutUint32(t.code[at:], x)
 	},
+}
+
+// exclusive emits LDXR, LDAXR, STXR, STLXR and their pairs as the arm64
+// translator does (translate.go, exclusive): against the translator's
+// monitor in the state (miscResvAddr, miscResvSize), the access a plain
+// one of the same size; an address not aligned to the access's bytes,
+// and an LDXP of Rt = Rt2, are Go's (stepExit).
+func (b *xbuilder) exclusive(i insn) {
+	a := &b.a
+	if i.pair && i.load && i.rt == i.rt2 {
+		b.stepExit(b.k)
+		return
+	}
+	k := i.size // log2 of the bytes
+	plain := insn{op: opLoadStore, load: i.load, size: i.size, form: i.size << 30, mode: modeOffset, rn: i.rn, rt: i.rt}
+	if i.pair {
+		k++
+		plain.pair, plain.rt2, plain.form = true, i.rt2, (i.size&1)<<31 // LDP/STP of W or X
+	}
+	b.get(rax, i.rn, true)
+	if k > 0 {
+		a.testRI(false, rax, int32(1)<<k-1)
+		a.jcc(ccNE)
+		kk := b.k
+		b.later(func(b *xbuilder) { b.stepExit(kk) })
+	}
+	if i.load {
+		plain.form |= 1 << 22
+		b.loadStore(plain) // rax keeps the address (Rt may be Rn)
+		a.store(true, memOf(xS, 8*miscResvAddr), rax)
+		a.movImm(rax, 1<<k)
+		a.store(true, memOf(xS, 8*miscResvSize), rax)
+		return
+	}
+	// The monitor holds [address, address + 1<<k)?
+	a.load(true, rcx, memOf(xS, 8*miscResvAddr))
+	a.aluRR(true, aluCmp, rcx, rax)
+	other := a.jcc(ccNE)
+	a.load(true, rcx, memOf(xS, 8*miscResvSize))
+	a.aluRI(true, aluCmp, rcx, int32(1)<<k)
+	size := a.jcc(ccNE)
+	b.loadStore(plain)
+	b.status(i.rm, 0)
+	b.closeMonitor()
+	done := a.jmp()
+	a.patch32(other, a.pos())
+	a.patch32(size, a.pos())
+	b.status(i.rm, 1)
+	b.closeMonitor()
+	a.patch32(done, a.pos())
+}
+
+// status sets Ws, an exclusive store's status.
+func (b *xbuilder) status(s uint32, v uint64) {
+	if s == 31 {
+		return
+	}
+	b.a.movImm(rax, v)
+	b.set(s, false, true, rax)
+}
+
+// closeMonitor closes the exclusive monitor.
+func (b *xbuilder) closeMonitor() {
+	b.a.movImm(rax, closedMonitor)
+	b.a.store(true, memOf(xS, 8*miscResvAddr), rax)
+}
+
+// atomic emits an LSE atomic memory operation (LD<op>, SWP) or CAS. One
+// guest CPU runs at a time and no exit comes between the read and the
+// write, so a read, a change and a write of the memory are atomic for
+// the guest, as kwemu's (lse.zig): the address must be aligned to the
+// access's bytes (else Go runs it, stepExit), every form needs write
+// permission (the TLB's write half, through which the read goes too),
+// and the exclusive monitor stays as it is. Rs and Rt are read before
+// anything is written, so that Rs = Rt works; 31 is XZR in both.
+func (b *xbuilder) atomic(i insn) {
+	a := &b.a
+	bytes := int64(1) << i.size
+	b.get(rax, i.rn, true)
+	if i.size > 0 {
+		a.testRI(false, rax, int32(bytes-1))
+		a.jcc(ccNE)
+		k := b.k
+		b.later(func(b *xbuilder) { b.stepExit(k) })
+	}
+	b.tlbCheck(true, bytes)
+	at := memIdx(rdi, r8, 0)
+	b.get(rsi, i.rm, false)                  // Rs
+	b.get(r9, i.rt, false)                   // Rt
+	b.loadData(rdx, at, i.size, false, true) // the old value, zero-extended
+	// truncate leaves the low 1 << size bytes of r, zero- or
+	// sign-extended to 64 bits.
+	truncate := func(r xreg, signed bool) {
+		switch {
+		case i.size == 0 && signed:
+			a.movsx8(true, r, r)
+		case i.size == 0:
+			a.movzx8(r, r)
+		case i.size == 1 && signed:
+			a.movsx16(true, r, r)
+		case i.size == 1:
+			a.movzx16(r, r)
+		case i.size == 2 && signed:
+			a.movsx32(r, r)
+		case i.size == 2:
+			a.movRR(false, r, r)
+		}
+	}
+	if i.cas {
+		// If the old value is Rs's, Rt is stored; Rs takes the old value.
+		a.movRR(true, rcx, rsi)
+		truncate(rcx, false)
+		a.aluRR(true, aluCmp, rdx, rcx)
+		skip := a.jcc(ccNE)
+		b.storeData(at, r9, i.size)
+		a.patch32(skip, a.pos())
+		if i.rm != 31 {
+			b.set(i.rm, false, true, rdx)
+		}
+		return
+	}
+	// The new value in rcx.
+	op := bits(i.word, 14, 12)
+	if bits(i.word, 15, 15) == 1 {
+		op = 8 // SWP
+	}
+	a.movRR(true, rcx, rsi)
+	switch op {
+	case 0: // LDADD
+		a.aluRR(true, aluAdd, rcx, rdx)
+	case 1: // LDCLR
+		a.unary(true, unNot, rcx)
+		a.aluRR(true, aluAnd, rcx, rdx)
+	case 2: // LDEOR
+		a.aluRR(true, aluXor, rcx, rdx)
+	case 3: // LDSET
+		a.aluRR(true, aluOr, rcx, rdx)
+	case 4, 5, 6, 7: // LDSMAX, LDSMIN, LDUMAX, LDUMIN: at the access's width
+		signed := op <= 5
+		a.movRR(true, r10, rdx)
+		truncate(r10, signed)
+		truncate(rcx, signed)
+		a.aluRR(true, aluCmp, r10, rcx)
+		var keep xcond // where the old value stays
+		switch op {
+		case 4:
+			keep = ccG
+		case 5:
+			keep = ccL
+		case 6:
+			keep = ccA
+		default:
+			keep = ccB
+		}
+		a.cmov(true, keep, rcx, r10)
+	}
+	b.storeData(at, rcx, i.size)
+	if i.rt != 31 {
+		b.set(i.rt, false, true, rdx)
+	}
 }

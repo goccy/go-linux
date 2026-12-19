@@ -440,9 +440,11 @@ func fpEnvWord(w uint32) bool {
 	return false
 }
 
-// lseHost says whether the host has FEAT_LSE, whose atomic instructions
-// translated code runs for the guest's (opAtomic); without it they are
-// kwemu's. Set at start (lse_*.go).
+// lseHost says whether the translator takes the guest's LSE atomics
+// (opAtomic): on an arm64 host with FEAT_LSE, which runs them as its
+// own instructions (lse_*_arm64.go), and on an amd64 host, which reads,
+// changes and writes the memory (x86translate.go); else they are
+// kwemu's. Set at start.
 var lseHost bool
 
 // isExclusive says whether w is an instruction translated code and Go

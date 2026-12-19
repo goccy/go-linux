@@ -22,8 +22,9 @@ import (
 //     entry's page (a guest page, or 0) and o < 4096: the access stays in
 //     it and the few bytes after it.
 //   - The state (r15) is read only at the guest's registers, NZCV, TPIDR,
-//     the interrupt word's address and the TLB, and written only at the
-//     guest's registers, NZCV and TPIDR, with guest values. No host value
+//     the exclusive monitor, the interrupt word's address and the TLB,
+//     and written only at the guest's registers, NZCV, TPIDR and the
+//     exclusive monitor, with guest values. No host value
 //     (r15, r14, a TLB page, a code address) reaches a guest register,
 //     the guest's memory or a guest computation.
 //   - r15, rsp, rbp, rbx, r12 and r13 are never written; r14 only by the
@@ -375,6 +376,12 @@ func isGuestVal(x xval) bool { return x.k == xkGuest }
 // guestSlot says whether m is a guest register's place in the state.
 func guestSlot(m mem) bool {
 	return m.base == xS && m.index == rsp && m.disp >= int32(slot(0)) && m.disp <= int32(slot(31)) && (m.disp-int32(slot(0)))%8 == 0
+}
+
+// guestField says whether m is a place in the state that holds the
+// guest's values: its registers, NZCV, TPIDR, the exclusive monitor.
+func guestField(m mem) bool {
+	return guestSlot(m) || stateField(m, miscNZCV) || stateField(m, miscTPIDR) || stateField(m, miscResvAddr) || stateField(m, miscResvSize)
 }
 
 func stateField(m mem, field int) bool {
@@ -731,7 +738,7 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 	m := i.m
 	guest := xval{k: xkGuest, ver: int32(k)}
 	switch {
-	case i.op == xLoad && (guestSlot(m) || stateField(m, miscNZCV) || stateField(m, miscTPIDR)):
+	case i.op == xLoad && guestField(m):
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscIRQ):
 		return v.wrote(k, r, i.reg, xval{k: xkIRQPtr, ver: -1}, all)
@@ -762,7 +769,7 @@ func (v *x86verifier) store(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, 
 		return nil, v.fail(k, "a store of a value that is no guest value")
 	}
 	m := i.m
-	if guestSlot(m) || stateField(m, miscNZCV) || stateField(m, miscTPIDR) {
+	if guestField(m) {
 		if i.size != 8 {
 			return nil, v.fail(k, "a store of part of a guest register")
 		}
@@ -783,8 +790,10 @@ func (v *x86verifier) guestAccess(k int, r *xregs, m mem, bytes int32, store boo
 	if p.k != xkChecked || o.ann != annOffset || o.org != p.org {
 		return v.fail(k, "a guest access without a TLB check of its address")
 	}
-	if store != (halfX86(p.woff) == tlbOffset+16) {
-		return v.fail(k, "the TLB half does not match the access")
+	// A load may go through the write half: a page the guest may write
+	// it may read (pageOf refuses a writable page that is not readable).
+	if store && halfX86(p.woff) != tlbOffset+16 {
+		return v.fail(k, "a store through the TLB's read half")
 	}
 	if m.disp < 0 || m.disp+bytes > p.last+1 {
 		return v.fail(k, "an access of %d bytes at %d checked for %d", bytes, m.disp, p.last+1)
