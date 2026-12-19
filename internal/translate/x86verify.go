@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"sync"
 )
 
 // x86Verify proves, on the x86-64 code of a block, what x86translate.go
@@ -37,12 +38,37 @@ import (
 //   - Exits name what Run reads: a block's start for a budget or loop
 //     exit, an access's or a meter's site, a constant reason.
 func x86Verify(pc uint64, t translation, links int, metered bool) error {
-	v := &x86verifier{pc: pc, t: t, links: links, metered: metered}
+	sc := x86Scratches.Get().(*x86Scratch)
+	defer x86Scratches.Put(sc)
+	v := &x86verifier{pc: pc, t: t, links: links, metered: metered, s: sc, edges: sc.edges[:0]}
 	if t.metered != metered {
 		return v.fail(-1, "a translation that is not as metered as it runs")
 	}
-	return v.run()
+	err := v.run()
+	sc.edges = v.edges[:0]
+	return err
 }
+
+// x86Scratch is an x86 verifier's working memory, which nothing keeps
+// past its x86Verify: the next reuses it (x86Scratches).
+type x86Scratch struct {
+	ins    []xinsn
+	at     []int
+	index  []int32
+	stub   []int
+	site   []int16
+	tg     []tgts
+	in     []xregs
+	has    []bool
+	queued []bool
+	work   []int
+	color  []uint8
+	stack  []cycleFrame
+	edges  []xedge
+	budget []bool
+}
+
+var x86Scratches = sync.Pool{New: func() any { return new(x86Scratch) }}
 
 type xkind uint8
 
@@ -73,14 +99,15 @@ const (
 )
 
 type xval struct {
-	k     xkind
-	ver   int32 // a guest value's version: the instruction that made it; -1 unknown
-	ann   uint8
-	org   int32 // annotations, page, checked: the address's version
-	last  int32 // annLastRaw, annLast, xkChecked: bytes-1 the check covers
-	woff  int32 // xkPage, xkChecked: the tag's place in a TLB set
-	known bool  // a constant
-	cval  uint64
+	cval uint64 // known: the constant
+	ver  int32  // a guest value's version: the instruction that made it; -1 unknown
+	org  int32  // annotations, page, checked: the address's version
+	last int32  // annLastRaw, annLast, xkChecked: bytes-1 the check covers
+	woff int32  // xkPage, xkChecked: the tag's place in a TLB set
+	k    xkind
+	ann  uint8
+	// known: a constant, cval.
+	known bool
 	w     bool // annSign: of a 64-bit dividend
 	// nz, nm1: tested nonzero, not -1, at 32 bits ([0]) or 64 ([1]).
 	nz, nm1 [2]bool
@@ -106,11 +133,43 @@ type xflags struct {
 	eq   bool // fTag: known equal on this path
 }
 
+// xregs is what the registers hold: the scratch registers (scratchX86)
+// in r; r15 is the state and r14 the budget throughout, and no other
+// register is written.
 type xregs struct {
-	r        [16]xval
+	r        [9]xval
 	f        xflags
 	refunded int
 }
+
+// xScratch are the scratch registers, in the order of xregs.r.
+var xScratch = [9]xreg{rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11}
+
+// xSlot is the place of each register in xregs.r, -1 for others.
+var xSlot = func() (s [16]int8) {
+	for i := range s {
+		s[i] = -1
+	}
+	for i, g := range xScratch {
+		s[g] = int8(i)
+	}
+	return s
+}()
+
+func (a *xregs) get(g xreg) xval {
+	switch {
+	case g == xS:
+		return xval{k: xkState, ver: -1}
+	case g == xBudget:
+		return xval{k: xkBudget, ver: -1}
+	case xSlot[g&15] >= 0:
+		return a.r[xSlot[g&15]]
+	}
+	return xval{k: xkUnknown, ver: -1}
+}
+
+// set records x in scratch register g.
+func (a *xregs) set(g xreg, x xval) { a.r[xSlot[g&15]] = x }
 
 func (a *xregs) join(b *xregs) bool {
 	changed := false
@@ -145,12 +204,15 @@ type x86verifier struct {
 	links   int
 	metered bool
 	ins     []xinsn
-	at      []int       // position of each instruction
-	index   map[int]int // position -> instruction
-	stub    []int       // per instruction: the stub of a placeholder JMP, or -1
-	site    map[int]int // position -> instruction index of a site
+	at      []int   // position of each instruction
+	index   []int32 // position -> instruction, -1 for none
+	stub    []int   // per instruction: the stub of a placeholder JMP, or -1
+	site    []int16 // position -> the instruction of a site there, -1 for none
+	tg      []tgts  // each instruction's targets
+	s       *x86Scratch
+	edges   []xedge // step's result, reused
 	// budgetExit: the JMPs to stubBudget a charge's test goes to.
-	budgetExit map[int]bool
+	budgetExit []bool
 	in         []xregs
 	has        []bool
 }
@@ -168,43 +230,55 @@ func (v *x86verifier) run() error {
 	if len(code) == 0 || v.t.n <= 0 || v.t.n > maxBlock {
 		return v.fail(-1, "no code, or %d instructions", v.t.n)
 	}
-	v.index = map[int]int{}
+	sc := v.s
+	sc.index = sized(sc.index, len(code)+1)
+	v.index = sc.index
+	for p := range v.index {
+		v.index[p] = -1
+	}
+	v.ins, v.at = sc.ins[:0], sc.at[:0]
+	defer func() { sc.ins, sc.at = v.ins[:0], v.at[:0] }()
 	for p := 0; p < len(code); {
 		i, ok := decodeX86(code, p)
 		if !ok {
 			v.at = append(v.at, p)
 			return v.fail(len(v.at)-1, "bytes that are no instruction the translator makes")
 		}
-		v.index[p] = len(v.ins)
+		v.index[p] = int32(len(v.ins))
 		v.ins = append(v.ins, i)
 		v.at = append(v.at, p)
 		p += i.len
 	}
 	n := len(v.ins)
-	v.stub = make([]int, n)
+	sc.stub = sized(sc.stub, n)
+	v.stub = sc.stub
 	for k := range v.stub {
 		v.stub[k] = -1
 	}
 	for _, r := range v.t.x86Refs {
-		k, ok := v.index[r.at-1]
+		k, ok := v.instrAt(r.at - 1)
 		if !ok || v.ins[k].op != xJmp || v.ins[k].imm != 0 || r.stub < 0 || r.stub >= numStubs {
 			return v.fail(-1, "a stub reference at %d that is no placeholder JMP", r.at)
 		}
 		v.stub[k] = r.stub
 	}
-	v.site = map[int]int{}
+	sc.site = sized(sc.site, len(code))
+	v.site = sc.site
+	for p := range v.site {
+		v.site[p] = -1
+	}
 	if len(v.t.sites) > 255 {
 		return v.fail(-1, "%d sites", len(v.t.sites))
 	}
 	for j, s := range v.t.sites {
 		p, k := int(s>>8), int(s&0xff)
-		if _, ok := v.index[p]; !ok || k >= v.t.n {
+		if _, ok := v.instrAt(p); !ok || k >= v.t.n {
 			return v.fail(-1, "a site at %d of instruction %d", p, k)
 		}
 		if j > 0 && p <= int(v.t.sites[j-1]>>8) {
 			return v.fail(-1, "sites out of the order of their positions")
 		}
-		v.site[p] = k
+		v.site[p] = int16(k)
 	}
 	if err := v.cycles(); err != nil {
 		return err
@@ -212,16 +286,17 @@ func (v *x86verifier) run() error {
 	if err := v.charges(); err != nil {
 		return err
 	}
-	v.in = make([]xregs, n)
-	v.has = make([]bool, n)
+	sc.in = sized(sc.in, n)
+	sc.has = sized(sc.has, n)
+	v.in, v.has = sc.in, sc.has
 	for k := range v.in[0].r {
 		v.in[0].r[k] = xval{k: xkUnknown, ver: -1}
 	}
-	v.in[0].r[r15] = xval{k: xkState, ver: -1}
-	v.in[0].r[r14] = xval{k: xkBudget, ver: -1}
 	v.has[0] = true
-	work := []int{0}
-	queued := make([]bool, n)
+	work := append(sc.work[:0], 0)
+	defer func() { sc.work = work[:0] }()
+	sc.queued = sized(sc.queued, n)
+	queued := sc.queued
 	queued[0] = true
 	for len(work) > 0 {
 		k := work[len(work)-1]
@@ -252,44 +327,49 @@ type xedge struct {
 	r  xregs
 }
 
+// tgts are an instruction's targets: n of t.
+type tgts struct {
+	n int8
+	t [2]int32
+}
+
+func (g tgts) list() []int32 { return g.t[:g.n] }
+
 // targets are the instructions control goes to after k (none for an
 // exit through a stub or a link).
-func (v *x86verifier) targets(k int) ([]int, error) {
+func (v *x86verifier) targets(k int) (tgts, error) {
 	i := v.ins[k]
-	next := []int{}
-	if k+1 < len(v.ins) {
-		next = []int{k + 1}
-	}
-	at := func(p int) (int, error) {
-		t, ok := v.index[p]
+	last := k+1 >= len(v.ins)
+	at := func(p int) (int32, error) {
+		t, ok := v.instrAt(p)
 		if !ok {
 			return 0, v.fail(k, "a branch to %d, no instruction of the block", p)
 		}
-		return t, nil
+		return int32(t), nil
 	}
 	switch i.op {
 	case xJmp:
 		if v.stub[k] >= 0 {
-			return nil, nil
+			return tgts{}, nil
 		}
 		t, err := at(i.rel)
-		return []int{t}, err
+		return tgts{n: 1, t: [2]int32{t}}, err
 	case xJcc:
 		t, err := at(i.rel)
 		if err != nil {
-			return nil, err
+			return tgts{}, err
 		}
-		if len(next) == 0 {
-			return nil, v.fail(k, "a conditional branch at the end")
+		if last {
+			return tgts{}, v.fail(k, "a conditional branch at the end")
 		}
-		return []int{next[0], t}, nil
+		return tgts{n: 2, t: [2]int32{int32(k + 1), t}}, nil
 	case xJmpMem, xJmpReg, xRet:
-		return nil, nil
+		return tgts{}, nil
 	}
-	if len(next) == 0 {
-		return nil, v.fail(k, "code that runs past the block's end")
+	if last {
+		return tgts{}, v.fail(k, "code that runs past the block's end")
 	}
-	return next, nil
+	return tgts{n: 1, t: [2]int32{int32(k + 1)}}, nil
 }
 
 // charges checks the budget's charges: the first instruction, and each
@@ -297,7 +377,8 @@ func (v *x86verifier) targets(k int) ([]int, error) {
 // LEA rcx of the charge's address and a JMP to stubBudget, the only
 // budget exits there are (budgetExit).
 func (v *x86verifier) charges() error {
-	v.budgetExit = map[int]bool{}
+	v.s.budget = sized(v.s.budget, len(v.ins))
+	v.budgetExit = v.s.budget
 	for k, i := range v.ins {
 		if k != 0 && !(v.metered && v.isSite(v.at[k]) && i.op == xALUImm) {
 			continue
@@ -306,7 +387,7 @@ func (v *x86verifier) charges() error {
 			return v.fail(k, "a charge at the block's end")
 		}
 		j := v.ins[k+1]
-		t, ok := v.index[j.rel]
+		t, ok := v.instrAt(j.rel)
 		if j.op != xJcc || j.cc != ccS || !ok || t+1 >= len(v.ins) {
 			return v.fail(k+1, "a charge of the budget without its test")
 		}
@@ -319,44 +400,51 @@ func (v *x86verifier) charges() error {
 	return nil
 }
 
-// cycles checks that every cycle passes instruction 0.
+// cycles checks that every cycle passes instruction 0, and keeps each
+// instruction's targets (tg).
 func (v *x86verifier) cycles() error {
 	n := len(v.ins)
-	succ := make([][]int, n)
+	sc := v.s
+	sc.tg = sized(sc.tg, n)
+	v.tg = sc.tg
 	for k := range v.ins {
 		ts, err := v.targets(k)
 		if err != nil {
 			return err
 		}
-		for _, t := range ts {
-			if t != 0 {
-				succ[k] = append(succ[k], t)
-			}
-		}
+		v.tg[k] = ts
 	}
-	color := make([]uint8, n)
-	type frame struct{ k, next int }
+	sc.color = sized(sc.color, n)
+	color := sc.color
+	stack := sc.stack[:0]
+	defer func() { sc.stack = stack[:0] }()
 	for root := range n {
 		if color[root] != 0 {
 			continue
 		}
 		color[root] = 1
-		stack := []frame{{root, 0}}
+		stack = append(stack[:0], cycleFrame{root, 0})
 		for len(stack) > 0 {
 			f := &stack[len(stack)-1]
-			if f.next == len(succ[f.k]) {
-				color[f.k] = 2
+			ts := v.tg[f.i]
+			// Edges into instruction 0 are left out: a cycle through it
+			// is charged there.
+			for f.next < int(ts.n) && ts.t[f.next] == 0 {
+				f.next++
+			}
+			if f.next == int(ts.n) {
+				color[f.i] = 2
 				stack = stack[:len(stack)-1]
 				continue
 			}
-			s := succ[f.k][f.next]
+			t := int(ts.t[f.next])
 			f.next++
-			switch color[s] {
+			switch color[t] {
 			case 1:
-				return v.fail(f.k, "a cycle that does not pass the charge of the budget")
+				return v.fail(f.i, "a cycle that does not pass the charge of the budget")
 			case 0:
-				color[s] = 1
-				stack = append(stack, frame{s, 0})
+				color[t] = 1
+				stack = append(stack, cycleFrame{t, 0})
 			}
 		}
 	}
@@ -415,17 +503,13 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 	i := v.ins[k]
 	pos := v.at[k]
 	all := func(r xregs) ([]xedge, error) {
-		ts, err := v.targets(k)
-		if err != nil {
-			return nil, err
+		v.edges = v.edges[:0]
+		for _, t := range v.tg[k].list() {
+			v.edges = append(v.edges, xedge{int(t), r})
 		}
-		var e []xedge
-		for _, t := range ts {
-			e = append(e, xedge{t, r})
-		}
-		return e, nil
+		return v.edges, nil
 	}
-	get := func(g xreg) xval { return r.r[g] }
+	get := func(g xreg) xval { return r.get(g) }
 	fresh := func() xval { return xval{k: xkGuest, ver: int32(k)} }
 	clobber := func() { r.f = xflags{} }
 	guestIn := func(gs ...xreg) error {
@@ -614,7 +698,8 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 				return nil, err
 			}
 			// Two values: only one may have the instruction's version.
-			r.r[rax], r.r[rdx] = fresh(), xval{k: xkGuest, ver: -1}
+			r.set(rax, fresh())
+			r.set(rdx, xval{k: xkGuest, ver: -1})
 			return all(r)
 		default: // DIV, IDIV
 			d, hi := get(i.rm), get(rdx)
@@ -635,7 +720,8 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			} else if !d.nm1[w] || hi.ann != annSign || hi.org != get(rax).ver || hi.w != i.w || get(rax).ver < 0 {
 				return nil, v.fail(k, "a signed division that may overflow")
 			}
-			r.r[rax], r.r[rdx] = fresh(), xval{k: xkGuest, ver: -1}
+			r.set(rax, fresh())
+			r.set(rdx, xval{k: xkGuest, ver: -1})
 			return all(r)
 		}
 	case xImul, xBsr, xCmov:
@@ -716,13 +802,18 @@ func (v *x86verifier) wrote(k int, r *xregs, g xreg, x xval, all func(xregs) ([]
 	if !scratchX86(g) {
 		return nil, v.fail(k, "a write of register %d", g)
 	}
-	r.r[g] = x
+	r.set(g, x)
 	return all(*r)
 }
 
-func (v *x86verifier) isSite(p int) bool {
-	_, ok := v.site[p]
-	return ok
+func (v *x86verifier) isSite(p int) bool { return p >= 0 && p < len(v.site) && v.site[p] >= 0 }
+
+// instrAt is the instruction at position p, if one starts there.
+func (v *x86verifier) instrAt(p int) (int, bool) {
+	if p < 0 || p >= len(v.index) || v.index[p] < 0 {
+		return 0, false
+	}
+	return int(v.index[p]), true
 }
 
 // load checks a load: of a guest register, NZCV, TPIDR, the interrupt
@@ -730,7 +821,7 @@ func (v *x86verifier) isSite(p int) bool {
 func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, error)) ([]xedge, error) {
 	if !i.isMem {
 		// MOVZX, MOVSX of a register.
-		if !isGuestVal(r.r[i.rm]) {
+		if !isGuestVal(r.get(i.rm)) {
 			return nil, v.fail(k, "an extension of a value that is no guest value")
 		}
 		return v.wrote(k, r, i.reg, xval{k: xkGuest, ver: int32(k)}, all)
@@ -742,11 +833,11 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscIRQ):
 		return v.wrote(k, r, i.reg, xval{k: xkIRQPtr, ver: -1}, all)
-	case i.op == xLoad && !i.w && m.index == rsp && m.disp == 0 && r.r[m.base].k == xkIRQPtr:
+	case i.op == xLoad && !i.w && m.index == rsp && m.disp == 0 && r.get(m.base).k == xkIRQPtr:
 		return v.wrote(k, r, i.reg, xval{k: xkIRQ, ver: -1}, all)
 	}
 	if woff, ok := tlbPlace(m, 8); ok && i.op == xLoad && i.w {
-		s := r.r[m.index]
+		s := r.get(m.index)
 		if s.ann != annSetOff {
 			return nil, v.fail(k, "a TLB page loaded at no access's set")
 		}
@@ -765,7 +856,7 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 // store checks a store: of a guest value, to a guest register, NZCV,
 // TPIDR, or the guest's memory.
 func (v *x86verifier) store(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, error)) ([]xedge, error) {
-	if !isGuestVal(r.r[i.reg]) {
+	if !isGuestVal(r.get(i.reg)) {
 		return nil, v.fail(k, "a store of a value that is no guest value")
 	}
 	m := i.m
@@ -786,7 +877,7 @@ func (v *x86verifier) guestAccess(k int, r *xregs, m mem, bytes int32, store boo
 	if m.base == xS || m.index == rsp || m.scale != 1 {
 		return v.fail(k, "an access to memory that is neither the state's nor a checked guest page")
 	}
-	p, o := r.r[m.base], r.r[m.index]
+	p, o := r.get(m.base), r.get(m.index)
 	if p.k != xkChecked || o.ann != annOffset || o.org != p.org {
 		return v.fail(k, "a guest access without a TLB check of its address")
 	}
@@ -805,17 +896,20 @@ func (v *x86verifier) guestAccess(k int, r *xregs, m mem, bytes int32, store boo
 // divisor's tests, hold on the edges that imply them.
 func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 	i := v.ins[k]
-	ts, err := v.targets(k)
-	if err != nil {
-		return nil, err
-	}
+	ts := v.tg[k].t
 	fall, taken := r, r
 	switch r.f.k {
 	case fTag:
 		// Equal on the JNE's fall-through, the JE's branch; a checked
 		// page loaded before the branch (the second way's) is checked
 		// there.
-		eqEdge := map[xcond]*xregs{ccNE: &fall, ccE: &taken}[i.cc]
+		var eqEdge *xregs
+		switch i.cc {
+		case ccNE:
+			eqEdge = &fall
+		case ccE:
+			eqEdge = &taken
+		}
 		if eqEdge != nil {
 			eqEdge.f.eq = true
 			for g, x := range eqEdge.r {
@@ -826,9 +920,15 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 		}
 	case fTest, fCmpM1:
 		// Not equal (to 0, to -1) on the JE's fall-through, JNE's branch.
-		neEdge := map[xcond]*xregs{ccE: &fall, ccNE: &taken}[i.cc]
+		var neEdge *xregs
+		switch i.cc {
+		case ccE:
+			neEdge = &fall
+		case ccNE:
+			neEdge = &taken
+		}
 		if neEdge != nil {
-			if x := neEdge.r[r.f.reg]; x.k == xkGuest && x.ver == r.f.ver && x.ver >= 0 {
+			if x := neEdge.get(r.f.reg); x.k == xkGuest && x.ver == r.f.ver && x.ver >= 0 {
 				w := 0
 				if r.f.w {
 					w = 1
@@ -838,7 +938,7 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 				} else {
 					x.nm1[w] = true
 				}
-				neEdge.r[r.f.reg] = x
+				neEdge.set(r.f.reg, x)
 			}
 		}
 	case fBudget:
@@ -847,12 +947,13 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 			return nil, v.fail(k, "a test of the budget other than JS")
 		}
 	}
-	return []xedge{{ts[0], fall}, {ts[1], taken}}, nil
+	v.edges = append(v.edges[:0], xedge{int(ts[0]), fall}, xedge{int(ts[1]), taken})
+	return v.edges, nil
 }
 
 // toStub checks an exit through stub s.
 func (v *x86verifier) toStub(k int, r xregs, s int) error {
-	c, reason := r.r[rcx], r.r[rax]
+	c, reason := r.get(rcx), r.get(rax)
 	switch s {
 	case stubExit:
 		if !reason.known || reason.cval != exitSyscall || c.k != xkGuest {
@@ -874,7 +975,7 @@ func (v *x86verifier) toStub(k int, r xregs, s int) error {
 		if c.k != xkCode || !v.isSite(int(c.cval)) {
 			return v.fail(k, "an exit without an access's site")
 		}
-		if kk := v.site[int(c.cval)]; r.refunded != 0 && r.refunded >= kk {
+		if kk := int(v.site[int(c.cval)]); r.refunded != 0 && r.refunded >= kk {
 			return v.fail(k, "an exit after refunds of as much as its instruction's place")
 		}
 	default:
