@@ -47,6 +47,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Times of wrong code mean nothing: the translator's tests, and the
+      # guest program run on kwemu and translated, on this host's
+      # processor (FMA, for one, is only where the host has it).
+      - name: Test the translator
+        run: go test -count=1 ./internal/translate/ && go test -count=1 -run TranslatedCodeMatchesKwemu ./internal/kernel/
       - name: Build golinux
         run: go build -o golinux ./cmd/golinux
       # The images as files, so that no registry is asked while timing.
