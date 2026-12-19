@@ -445,8 +445,8 @@ type archiveResponse struct {
 
 // Write sends p to the client at once. The server's response buffer
 // would otherwise hold the tail of what the guest has written until
-// more comes, and more may not come before the client reads that tail:
-// the guest can be blocked on reading the next file.
+// more comes: for as long as the guest takes to read the next file,
+// and for good when that read waits on the client.
 func (a *archiveResponse) Write(p []byte) (int, error) {
 	a.started = true
 	n, err := a.w.Write(p)
