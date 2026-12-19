@@ -439,11 +439,22 @@ func resolvedPath(fsys *linux.FS, name string) (string, error) {
 // archiveResponse streams the archive and remembers whether its first
 // write committed the success status.
 type archiveResponse struct {
-	w       io.Writer
+	w       http.ResponseWriter
 	started bool
 }
 
+// Write sends p to the client at once. The server's response buffer
+// would otherwise hold the tail of what the guest has written until
+// more comes, and more may not come before the client reads that tail:
+// the guest can be blocked on reading the next file.
 func (a *archiveResponse) Write(p []byte) (int, error) {
 	a.started = true
-	return a.w.Write(p)
+	n, err := a.w.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if err := http.NewResponseController(a.w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return n, err
+	}
+	return n, nil
 }

@@ -31,7 +31,10 @@ func TestArchiveDownloadStartsBeforeTheLastFileIsRead(t *testing.T) {
 	httpServer := serveArchiveTest(t, fsys)
 	defer finish()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	// A buffered archive never answers, as the guest stays blocked on
+	// the last file until the client has read the first: the deadline
+	// only bounds that hang, so it leaves room for a slow runner.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/containers/fixture/archive?path=/work/.", nil)
 	if err != nil {
@@ -58,7 +61,7 @@ func TestArchiveDownloadStartsBeforeTheLastFileIsRead(t *testing.T) {
 			t.Fatal(got.err)
 		}
 		response = got.response
-	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
 		t.Fatal("no response while the last file is blocked; the archive is buffered")
 	}
 	defer func() {
@@ -95,6 +98,49 @@ func TestArchiveDownloadStartsBeforeTheLastFileIsRead(t *testing.T) {
 	}
 	if _, err := archive.Next(); err != io.EOF {
 		t.Fatalf("archive end: %v", err)
+	}
+}
+
+// The archive's bytes reach the client as they are written, even a
+// small piece the server's response buffer could hold while the guest
+// is blocked on the next file.
+func TestArchiveResponseSendsEachWrite(t *testing.T) {
+	piece := []byte("tail of a file")
+	release := make(chan struct{})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		archive := &archiveResponse{w: w}
+		if _, err := archive.Write(piece); err != nil {
+			t.Error(err)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer httpServer.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := httpServer.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got := make([]byte, len(piece))
+	if _, err := io.ReadFull(response.Body, got); err != nil {
+		t.Fatalf("reading the written piece while the writer waits: %v", err)
+	}
+	if !bytes.Equal(got, piece) {
+		t.Fatalf("got %q, want %q", got, piece)
 	}
 }
 
