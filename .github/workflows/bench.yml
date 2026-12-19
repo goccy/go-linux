@@ -1,0 +1,65 @@
+name: Bench
+
+# Times programs in golinux's machines with each JIT (tools/bench.sh) on
+# GitHub's amd64 and arm64 Linux runners, and writes the tables to the
+# run's summary: on a push that changes the guest CPU's code, or by hand,
+# then optionally with the .NET SDK's steps, which take minutes.
+
+on:
+  push:
+    paths:
+      - internal/translate/**
+      - internal/kernel/kwrun.go
+      - tools/bench.sh
+      - .github/workflows/bench.yml
+  workflow_dispatch:
+    inputs:
+      dotnet:
+        description: Time the .NET SDK's steps too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Bench (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux/amd64
+            runner: ubuntu-latest
+            jits: none basicblock
+          - name: linux/arm64
+            runner: ubuntu-24.04-arm
+            jits: none basicblock region
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build golinux
+        run: go build -o golinux ./cmd/golinux
+      - name: Time the programs
+        env:
+          GOLINUX: ./golinux
+          ALPINE: public.ecr.aws/docker/library/alpine:3.22
+          DOTNET: ${{ inputs.dotnet && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
+          JITS: ${{ matrix.jits }}
+          ROUNDS: 3
+        run: |
+          {
+            echo "### ${{ matrix.name }}, $(nproc) CPUs: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- || true)"
+            echo
+            echo "Seconds of the whole golinux command, the fastest of $ROUNDS; commit ${GITHUB_SHA::7}."
+            echo
+            tools/bench.sh
+          } | tee -a "$GITHUB_STEP_SUMMARY"
