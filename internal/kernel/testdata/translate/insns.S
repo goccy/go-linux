@@ -293,6 +293,15 @@ body:
 	dc	zva, x0
 	ldp	x1, x2, [x19, #320]
 	ldp	x3, x4, [x19, #376]
+	mov	x9, #-1				// an address inside the 64 bytes: rounded down
+	stp	x9, x9, [x19, #256]
+	stp	x9, x9, [x19, #272]
+	stp	x9, x9, [x19, #288]
+	stp	x9, x9, [x19, #304]
+	add	x0, x19, #296
+	dc	zva, x0
+	ldp	x10, x11, [x19, #256]
+	ldp	x12, x13, [x19, #288]
 	// An access across a page boundary (kwemu does it)
 	adr	x5, page2
 	str	x8, [x5, #-4]

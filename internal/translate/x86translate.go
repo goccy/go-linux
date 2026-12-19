@@ -72,10 +72,8 @@ func x86Translatable(i insn) bool {
 		return ok
 	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
 		return true
-	case opMRS:
-		return i.sys == sysTPIDR || i.sys == sysNZCV || i.sys == sysConst
-	case opMSR:
-		return i.sys == sysTPIDR || i.sys == sysNZCV
+	case opMRS, opMSR, opDCZVA:
+		return true
 	case opLoadStore:
 		return true
 	case opExclusive, opCLREX, opAtomic:
@@ -515,6 +513,9 @@ func (b *xbuilder) insn(i insn) bool {
 				a.load(true, rax, memOf(xS, 8*miscNZCV))
 			case sysConst:
 				a.movImm(rax, i.constVal)
+			case sysFPCR, sysFPSR:
+				a.load(true, r9, memOf(xS, 8*miscVRegs))
+				a.load(false, rax, fpField(i.sys))
 			}
 			b.set(i.rt, false, true, rax)
 		}
@@ -526,9 +527,20 @@ func (b *xbuilder) insn(i insn) bool {
 		case sysNZCV:
 			a.aluRI(false, aluAnd, rax, -1<<28) // bits 28-31 (a 32-bit AND clears the rest)
 			a.store(true, memOf(xS, 8*miscNZCV), rax)
+		case sysFPCR, sysFPSR:
+			// The bits kwemu keeps (fpcrBits, fpsrBits).
+			bits := int32(fpcrBits)
+			if i.sys == sysFPSR {
+				bits = fpsrBits
+			}
+			a.aluRI(false, aluAnd, rax, bits)
+			a.load(true, r9, memOf(xS, 8*miscVRegs))
+			a.store(false, fpField(i.sys), rax)
 		}
 	case opLoadStore:
 		b.loadStore(i)
+	case opDCZVA:
+		b.dcZVA(i)
 	case opExclusive:
 		b.exclusive(i)
 	case opCLREX:
@@ -766,5 +778,27 @@ func (b *xbuilder) atomic(i insn) {
 	b.storeData(at, rcx, i.size)
 	if i.rt != 31 {
 		b.set(i.rt, false, true, rdx)
+	}
+}
+
+// fpField is the guest's FPCR or FPSR in struct kw_regs, before its V
+// registers (r9 holds their address).
+func fpField(r sysReg) mem {
+	if r == sysFPCR {
+		return memOf(r9, regsFPCR-regsV)
+	}
+	return memOf(r9, regsFPSR-regsV)
+}
+
+// dcZVA emits DC ZVA: zero the 64 bytes at Xt rounded down to 64, which
+// lie in one page.
+func (b *xbuilder) dcZVA(i insn) {
+	a := &b.a
+	b.get(rax, i.rt, false)
+	a.aluRI(true, aluAnd, rax, -64)
+	b.tlbCheck(true, 64)
+	a.movImm(rdx, 0)
+	for off := int32(0); off < 64; off += 8 {
+		a.store(true, memIdx(rdi, r8, off), rdx)
 	}
 }

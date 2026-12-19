@@ -478,10 +478,15 @@ func guestSlot(m mem) bool {
 }
 
 // vregsAccess says whether m is an access of bytes within the guest's
-// V registers (512 bytes at the address miscVRegs holds), which hold
-// guest values only.
+// V registers (512 bytes at the address miscVRegs holds) or of its FPCR
+// or FPSR (4 bytes each, before them in struct kw_regs), which hold guest
+// values only.
 func vregsAccess(r *xregs, m mem, bytes int32) bool {
-	return m.index == rsp && m.base != xS && r.get(m.base).k == xkVRegs && m.disp >= 0 && m.disp+bytes <= 512
+	if m.index != rsp || m.base == xS || r.get(m.base).k != xkVRegs {
+		return false
+	}
+	fpcr, fpsr := int32(regsFPCR-regsV), int32(regsFPSR-regsV)
+	return m.disp >= 0 && m.disp+bytes <= 512 || bytes == 4 && (m.disp == fpcr || m.disp == fpsr)
 }
 
 // guestField says whether m is a place in the state that holds the
