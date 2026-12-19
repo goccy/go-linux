@@ -66,31 +66,27 @@ type CPU struct {
 	base uintptr
 
 	blocks []block
-	// freeBlocks: dropped records without code, whose slots may serve
-	// again: no exit names them (blockAt finds only records with code,
-	// which stay until the arena is reset).
+	// freeBlocks: records whose slots may serve again: dropped records
+	// without code, which no exit names (blockAt finds only records with
+	// code), and the records of a chunk emptied (evict).
 	freeBlocks []uint32
-	nlinks     int // link slots taken (state.links)
-	// far says which slots are of links to another page than their
-	// block's (a bit a slot); farLinked are those linked now, as far as Go
-	// has taken the unlinked stub's notes (state.linked; drainLinked):
-	// unlinkPages undoes them.
-	far       []uint64
+	// chunks: what each chunk of the arena holds (chunks.go).
+	chunks []chunkMeta
+	// budget: the bytes the translations may use, code and records
+	// (used); past it the oldest chunks go (makeRoom).
+	budget int
+	// farLinked: the slots of links to another page than their block's
+	// that are linked now, as far as Go has taken the unlinked stub's
+	// notes (state.linked; drainLinked): unlinkPages undoes them.
 	farLinked []uint32
 	// metered: the metered translation of a block (meteredOf), by the
 	// block's record; it goes when the block does (forget).
 	metered map[uint32]uint32
-	byPC    pcTable  // the block of each pc
-	sites   []uint32 // the blocks' accesses: position (isa.unit) << 8 | instruction index
+	byPC    pcTable // the block of each pc
 	// pages: the pages that hold translated code, by linear address.
 	pages map[uint64]*codePage
 	// vpages: the blocks of each virtual page number (those in byPC).
 	vpages map[uint64][]uint32
-	// byAddr: offset << 32 | block of each block placed in the arena
-	// since its last reset, in the order of their offsets (a block
-	// dropped since stays here, with its record: a link a kernel's missed
-	// flush left may still reach its code).
-	byAddr []uint64
 	// fetch remembers exec walks that found their page, between flushes
 	// (flushes counts them).
 	fetch   [fetchEntries]fetchWalk
@@ -118,6 +114,7 @@ type Stats struct {
 	Revalidated int // blocks checked again after a flush
 	Dropped     int // pages whose translations a store dropped
 	Resets      int // arena resets
+	Evictions   int // chunks emptied to make room
 	FlushAlls   int // FlushAll calls
 	FlushRanges int // FlushRange calls
 	Lookups     int // returns to Go to find a block
@@ -174,9 +171,32 @@ type block struct {
 	metered bool
 }
 
-// New returns a CPU, or an error where translated code cannot run.
-func New() (*CPU, error) {
-	a, err := newArena()
+// chunkMeta is what a chunk of the arena holds.
+type chunkMeta struct {
+	// blocks: offset << 32 | record of each block placed in the chunk
+	// since it was last emptied, in the order of their offsets (a block
+	// dropped since stays here, with its record: a link a kernel's missed
+	// flush left may still reach its code). Their records are given back
+	// when the chunk is emptied (evict).
+	blocks []uint64
+	// sites: the blocks' accesses: position (isa.unit) << 8 |
+	// instruction index (block.sites indexes them).
+	sites []uint32
+	// nlinks: the chunk's link slots taken (state.links, from
+	// k*slotsPerChunk on).
+	nlinks int
+	// far says which of its slots are of links to another page than
+	// their block's (a bit a slot).
+	far []uint64
+}
+
+// New returns a CPU whose translations may use codeMemory bytes (code,
+// block records, link slots and tables; DefaultCodeMemory if 0, rounded
+// to chunks, between minChunks and maxChunks of them), or an error where
+// translated code cannot run.
+func New(codeMemory int64) (*CPU, error) {
+	chunks := chunksFor(codeMemory)
+	a, err := newArena(chunks)
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +206,8 @@ func New() (*CPU, error) {
 		return nil, err
 	}
 	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
+	c.chunks = make([]chunkMeta, chunks)
+	c.budget = chunks * arenaChunk
 	c.st.clearTLB()
 	c.st.clearPageCaches()
 	c.st.clearJump()
@@ -949,6 +971,10 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		}
 		*cnt = 0
 	}
+	if c.used() > c.budget {
+		c.makeRoom()
+		id, known = c.byPC.get(c.blocks, pc)
+	}
 	off := pc & 0xfff
 	n := min((pageSize-off)/4, maxBlock)
 	words := make([]uint32, n)
@@ -959,40 +985,40 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		id, ok := c.byPC.get(c.blocks, p)
 		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
 	})
-	if t.n > 0 && !c.arena.fits(t.size()) || len(c.freeBlocks) == 0 && len(c.blocks) >= maxBlocks {
-		// The arena is full, or the records are many (records without
-		// code take no arena space: code that runs once at fresh
-		// addresses leaves them). A reset empties the link slots: before
-		// the block takes its own. (The slots are never full first:
-		// maxLinks.)
-		c.resetArena()
-		known = false
+	if t.n > 0 && !c.arena.ring.fits(t.size()) {
+		// The current chunk is full: the next one, emptied first, before
+		// the block takes link slots in it.
+		c.nextChunk()
+		id, known = c.byPC.get(c.blocks, pc)
 	}
 	if t.n > 0 && !c.linkSlots(&t) {
 		// The slots' memory could not be had: kwemu runs the code.
 		t = translation{}
 	}
 	if t.n > 0 {
-		mark := c.nlinks - len(t.links)
-		if err := host.verify(pc, t, c.nlinks, false); err != nil {
+		k := c.arena.ring.cur
+		m := &c.chunks[k]
+		mark := m.nlinks - len(t.links)
+		if err := host.verify(pc, t, k*slotsPerChunk, k*slotsPerChunk+m.nlinks, false); err != nil {
 			// A fault of the translator: kwemu runs the instruction.
 			c.stats.Refused++
-			c.nlinks = mark
+			m.nlinks = mark
 			t = translation{}
 		} else {
-			c.noteFarLinks(pc, t, mark)
+			c.noteFarLinks(pc, t, k, mark)
 		}
 	}
 	nb := block{pc: pc, page: uint32(lin >> 12), n: uint8(t.n), gen: c.gen}
 	if t.n > 0 {
-		addr, placed, err := c.arena.place(t)
-		if err != nil || !placed {
-			panic(fmt.Sprintf("translate: a block does not fit an empty arena: %v", err))
+		addr, err := c.arena.place(t)
+		if err != nil {
+			panic(fmt.Sprintf("translate: writing a block's code: %v", err))
 		}
 		nb.addr = uint32(addr - c.arena.base)
-		nb.sites = uint32(len(c.sites))
+		m := &c.chunks[c.arena.ring.cur]
+		nb.sites = uint32(len(m.sites))
 		nb.nsites = uint8(len(t.sites))
-		c.sites = append(c.sites, t.sites...)
+		m.sites = append(m.sites, t.sites...)
 		p := c.pages[lin]
 		// The block joins the page's record only if the page still holds
 		// what the record's hash is of.
@@ -1015,7 +1041,8 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	}
 	id = c.newBlock(nb)
 	if nb.n > 0 {
-		c.byAddr = append(c.byAddr, uint64(nb.addr)<<32|uint64(id))
+		m := &c.chunks[nb.addr/arenaChunk]
+		m.blocks = append(m.blocks, uint64(nb.addr)<<32|uint64(id))
 		p := c.pages[lin]
 		p.ids = append(p.ids, id)
 	}
@@ -1053,46 +1080,56 @@ func (c *CPU) meteredOf(b *block) *block {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
 	t := host.translateMetered(b.pc, words)
-	if t.n != int(b.n) || !c.arena.fits(t.size()) {
+	if t.n != int(b.n) {
+		return nil
+	}
+	// The current chunk, if it fits there (making room could empty b's);
+	// else asked for again next time.
+	if !c.arena.ring.fits(t.size()) {
+		delete(c.metered, id)
 		return nil
 	}
 	if !c.linkSlots(&t) {
 		return nil
 	}
-	mark := c.nlinks - len(t.links)
-	if err := host.verify(b.pc, t, c.nlinks, true); err != nil {
+	k := c.arena.ring.cur
+	cm := &c.chunks[k]
+	mark := cm.nlinks - len(t.links)
+	if err := host.verify(b.pc, t, k*slotsPerChunk, k*slotsPerChunk+cm.nlinks, true); err != nil {
 		c.stats.Refused++
-		c.nlinks = mark
+		cm.nlinks = mark
 		return nil
 	}
-	addr, placed, err := c.arena.place(t)
-	if err != nil || !placed {
-		c.nlinks = mark
+	addr, err := c.arena.place(t)
+	if err != nil {
+		cm.nlinks = mark
 		return nil
 	}
-	c.noteFarLinks(b.pc, t, mark)
+	c.noteFarLinks(b.pc, t, k, mark)
 	mb := block{pc: b.pc, page: b.page, n: b.n, gen: c.gen, metered: true}
 	mb.addr = uint32(addr - c.arena.base)
-	mb.sites = uint32(len(c.sites))
+	mb.sites = uint32(len(cm.sites))
 	mb.nsites = uint8(len(t.sites))
-	c.sites = append(c.sites, t.sites...)
+	cm.sites = append(cm.sites, t.sites...)
 	c.stats.CodeBytes += t.size()
 	// b may move as blocks grows: id names it.
 	m := c.newBlock(mb)
-	c.byAddr = append(c.byAddr, uint64(mb.addr)<<32|uint64(m))
+	cm.blocks = append(cm.blocks, uint64(mb.addr)<<32|uint64(m))
 	c.metered[id] = m
 	return &c.blocks[m]
 }
 
 // noteFarLinks marks which links of t, the block at pc, go to another
-// page: they took slots first, first on, in order (linkSlots).
-func (c *CPU) noteFarLinks(pc uint64, t translation, first int) {
-	for k, l := range t.links {
-		s := uint32(first + k)
+// page: they took slots of chunk k first, its first-th on, in order
+// (linkSlots).
+func (c *CPU) noteFarLinks(pc uint64, t translation, k, first int) {
+	far := c.chunks[k].far
+	for j, l := range t.links {
+		s := uint32(first + j)
 		if l.pc>>12 != pc>>12 {
-			c.far[s/64] |= 1 << (s % 64)
+			far[s/64] |= 1 << (s % 64)
 		} else {
-			c.far[s/64] &^= 1 << (s % 64)
+			far[s/64] &^= 1 << (s % 64)
 		}
 	}
 }
@@ -1141,10 +1178,13 @@ func (c *CPU) drainLinked() {
 	c.st.misc[miscLinked] = 0
 	if n >= linkedRing {
 		unlinked := uint64(c.arena.stubs[stubUnlinked])
-		for w, bits := range c.far[:(c.nlinks+63)/64] {
-			for ; bits != 0; bits &= bits - 1 {
-				if s := w*64 + mathbits.TrailingZeros64(bits); s < c.nlinks {
-					c.st.links[s][0] = unlinked
+		for k := range c.chunks {
+			m := &c.chunks[k]
+			for w, bits := range m.far[:(m.nlinks+63)/64] {
+				for ; bits != 0; bits &= bits - 1 {
+					if s := w*64 + mathbits.TrailingZeros64(bits); s < m.nlinks {
+						c.st.links[k*slotsPerChunk+s][0] = unlinked
+					}
 				}
 			}
 		}
@@ -1154,32 +1194,36 @@ func (c *CPU) drainLinked() {
 	base := uintptr(unsafe.Pointer(&c.st.links[0]))
 	for _, a := range c.st.linked[:n] {
 		s := (uintptr(a) - base) / 16
-		if s < uintptr(c.nlinks) && c.far[s/64]&(1<<(s%64)) != 0 {
+		k, l := int(s/slotsPerChunk), int(s%slotsPerChunk)
+		if k < len(c.chunks) && l < c.chunks[k].nlinks && c.chunks[k].far[l/64]&(1<<(l%64)) != 0 {
 			c.farLinked = append(c.farLinked, uint32(s))
 		}
 	}
 }
 
-// linkSlots gives each of t's links a slot, unlinked, and writes its
+// linkSlots gives each of t's links a slot of the current chunk,
+// unlinked, and writes its
 // number into the link's code (host.patchLink); false, taking none, if the
 // slots' memory cannot be opened.
 func (c *CPU) linkSlots(t *translation) bool {
 	if len(t.links) == 0 {
 		return true
 	}
-	if c.nlinks+len(t.links) > maxLinks {
-		panic("translate: link slots full before the arena") // maxLinks
+	k := c.arena.ring.cur
+	m := &c.chunks[k]
+	if m.nlinks+len(t.links) > slotsPerChunk {
+		panic("translate: link slots full before their chunk") // slotsPerChunk
 	}
-	if c.arena.openLinks(c.nlinks+len(t.links)) != nil {
+	if c.arena.openLinks(k, m.nlinks+len(t.links)) != nil {
 		return false
 	}
 	t.copyCode()
 	unlinked := uint64(c.arena.stubs[stubUnlinked])
 	for _, l := range t.links {
-		slot := uint32(c.nlinks)
-		c.nlinks++
-		if len(c.far)*64 < c.nlinks {
-			c.far = append(c.far, 0)
+		slot := uint32(k*slotsPerChunk + m.nlinks)
+		m.nlinks++
+		if len(m.far)*64 < m.nlinks {
+			m.far = append(m.far, 0)
 		}
 		c.st.links[slot] = [2]uint64{unlinked, l.pc}
 		host.patchLink(t, l.at, linkIndex(slot))
@@ -1187,13 +1231,8 @@ func (c *CPU) linkSlots(t *translation) bool {
 	return true
 }
 
-// maxBlocks is the most block records before the arena is reset: 64 MiB
-// of them, about what an arena of blocks of a usual size (about 250 bytes
-// of code each: some 2M) needs, so that it bounds records without code.
-const maxBlocks = 1 << 21
-
 // newBlock stores a block record. A record with code lives as long as
-// its code, until the arena is reset: an exit from the code of a block
+// its code, until its chunk is emptied: an exit from the code of a block
 // dropped since (reached through a link a kernel's missed flush left)
 // still finds its record (blockAt). A dropped record without code leaves
 // its slot to the next one.
@@ -1290,23 +1329,50 @@ func (c *CPU) protect(lin uint64) {
 // the jump cache stays: an entry leads only to a block of byPC, cached
 // under that block's pc.
 func (c *CPU) dropPage(lin uint64) {
+	vpns := map[uint64]bool{}
+	c.dropPageOf(lin, vpns)
+	c.unlinkVPages(vpns)
+}
+
+// dropPageOf is dropPage, the links to the dropped blocks' virtual pages
+// from other pages left for the caller to undo (unlinkVPages): it adds
+// those pages to vpns.
+func (c *CPU) dropPageOf(lin uint64, vpns map[uint64]bool) {
 	c.stats.Dropped++
-	if p := c.pages[lin]; p != nil {
-		unlinked := ^uint64(0) // the virtual page last unlinked
-		for _, id := range p.ids {
-			b := &c.blocks[id]
-			if got, ok := c.byPC.get(c.blocks, b.pc); ok && got == id && uint64(b.page)<<12 == lin {
-				if vpn := b.pc >> 12; vpn != unlinked {
-					c.unlinkPages(vpn, vpn)
-					unlinked = vpn
-				}
-				c.byPC.remove(c.blocks, b.pc)
-				c.uncache(b.pc)
-				c.forget(id)
-			}
+	p := c.pages[lin]
+	delete(c.pages, lin) // before forget, which would take ids out of it
+	if p == nil {
+		return
+	}
+	for _, id := range p.ids {
+		b := &c.blocks[id]
+		if got, ok := c.byPC.get(c.blocks, b.pc); ok && got == id && uint64(b.page)<<12 == lin {
+			vpns[b.pc>>12] = true
+			c.byPC.remove(c.blocks, b.pc)
+			c.uncache(b.pc)
+			c.forget(id)
 		}
 	}
-	delete(c.pages, lin)
+}
+
+// unlinkVPages is unlinkPages of every virtual page of vpns, in one pass
+// over the links.
+func (c *CPU) unlinkVPages(vpns map[uint64]bool) {
+	if len(vpns) == 0 {
+		return
+	}
+	c.drainLinked()
+	unlinked := uint64(c.arena.stubs[stubUnlinked])
+	k := 0
+	for _, s := range c.farLinked {
+		if vpns[c.st.links[s][1]>>12] {
+			c.st.links[s][0] = unlinked
+		} else {
+			c.farLinked[k] = s
+			k++
+		}
+	}
+	c.farLinked = c.farLinked[:k]
 }
 
 // dropVPage forgets the blocks of virtual page vpn translated from linear
@@ -1375,6 +1441,15 @@ func (c *CPU) forget(id uint32) {
 	} else {
 		c.vpages[vpn] = l
 	}
+	if p := c.pages[uint64(b.page)<<12]; p != nil && b.n > 0 {
+		for i, o := range p.ids {
+			if o == id {
+				p.ids[i] = p.ids[len(p.ids)-1]
+				p.ids = p.ids[:len(p.ids)-1]
+				break
+			}
+		}
+	}
 	b.gen = dead
 	if b.n == 0 {
 		c.freeBlocks = append(c.freeBlocks, id)
@@ -1382,7 +1457,7 @@ func (c *CPU) forget(id uint32) {
 }
 
 func (c *CPU) resetArena() {
-	c.arena.reset()
+	c.arena.ring.reset()
 	// The jump cache's addresses point into code the arena now reuses:
 	// none may lead a mispredicted tag check into the middle of a block
 	// (an access whose x17 and x24 are no TLB page and offset there).
@@ -1393,36 +1468,158 @@ func (c *CPU) resetArena() {
 	c.stats.Resets++
 	c.blocks = c.blocks[:0]
 	c.freeBlocks = c.freeBlocks[:0]
-	c.sites = c.sites[:0]
-	c.nlinks = 0
+	for k := range c.chunks {
+		c.chunks[k].empty()
+	}
 	c.farLinked = c.farLinked[:0]
-	clear(c.far)
 	c.st.misc[miscLinked] = 0
 	clear(c.metered)
 	c.byPC.clear()
 	clear(c.pages)
 	clear(c.vpages)
-	c.byAddr = c.byAddr[:0]
 	c.st.newEpoch()
 }
 
-// blockAt is the block whose code holds the host address a. byAddr is
-// in the order of the arena; a record with code keeps its slot until the
-// arena is reset (newBlock), so the block is the one that code is of,
-// dropped or not.
+// empty forgets what the chunk held.
+func (m *chunkMeta) empty() {
+	m.blocks = m.blocks[:0]
+	m.sites = m.sites[:0]
+	m.nlinks = 0
+	clear(m.far)
+}
+
+// recordBytes is what a block record costs: its own bytes, its place in
+// byPC (at most half full), in its chunk's list and in its page's.
+const recordBytes = int(unsafe.Sizeof(block{})) + 8 + 8 + 4
+
+// used is the bytes the translations take: the chunks' code, the block
+// records and their tables, the link slots taken and the sites, and the
+// records of the pages that hold code.
+func (c *CPU) used() int {
+	n := c.arena.ring.used() + len(c.blocks)*recordBytes + 4*len(c.freeBlocks)
+	for k := range c.chunks {
+		m := &c.chunks[k]
+		n += 16*m.nlinks + 4*len(m.sites) + 8*len(m.far)
+	}
+	return n + 128*len(c.pages) + 64*len(c.vpages)
+}
+
+// makeRoom brings used under the budget: it empties the oldest chunks
+// (those after the current one, in the ring's order), and if that is
+// not enough, as when records without code are many, resets the arena.
+func (c *CPU) makeRoom() {
+	r := &c.arena.ring
+	for c.used() > c.budget {
+		k := r.next()
+		for k != r.cur && r.empty(k) {
+			k = (k + 1) % r.n
+		}
+		if k == r.cur {
+			c.resetArena()
+			return
+		}
+		c.evict(k)
+	}
+}
+
+// nextChunk makes the next chunk current, emptied first if it holds
+// blocks (the oldest of the arena's).
+func (c *CPU) nextChunk() {
+	r := &c.arena.ring
+	if k := r.next(); !r.empty(k) {
+		c.evict(k)
+	}
+	r.advance()
+}
+
+// evict empties chunk k, which is not the current one: the translations
+// in it go, and nothing leads into it any more.
+//
+//   - The pages its blocks translate go, with every block of theirs in
+//     any chunk (dropPage): links within a page join blocks that are
+//     dropped together, and the links to them from other pages are undone.
+//   - Every link slot whose link goes into the chunk, a dropped block's
+//     or a live one's, goes back to the unlinked stub; the jump cache
+//     starts a new epoch, with no address into the chunk: a mispredicted
+//     check leads into no code the chunk will hold next.
+//   - Its blocks' records, their metered translations' and its link slots
+//     are given back.
+func (c *CPU) evict(k int) {
+	c.drainLinked()
+	m := &c.chunks[k]
+	vpns := map[uint64]bool{}
+	for _, e := range m.blocks {
+		if b := &c.blocks[uint32(e)]; b.gen != dead && !b.metered && c.pages[uint64(b.page)<<12] != nil {
+			c.dropPageOf(uint64(b.page)<<12, vpns)
+		}
+	}
+	for _, e := range m.blocks {
+		id := uint32(e)
+		b := &c.blocks[id]
+		if got, ok := c.byPC.get(c.blocks, b.pc); ok && got == id {
+			vpns[b.pc>>12] = true
+			c.byPC.remove(c.blocks, b.pc)
+			c.uncache(b.pc)
+			c.forget(id)
+		}
+	}
+	c.unlinkVPages(vpns)
+	for base, mt := range c.metered {
+		if mt != noMetered && int(c.blocks[mt].addr/arenaChunk) == k {
+			delete(c.metered, base)
+		}
+	}
+	lo, hi := uint64(c.arena.base)+uint64(k*arenaChunk), uint64(c.arena.base)+uint64((k+1)*arenaChunk)
+	unlinked := uint64(c.arena.stubs[stubUnlinked])
+	for j := range c.chunks {
+		for s := range c.chunks[j].nlinks {
+			if l := &c.st.links[j*slotsPerChunk+s]; l[0] >= lo && l[0] < hi {
+				l[0] = unlinked
+			}
+		}
+	}
+	far := c.farLinked[:0]
+	for _, s := range c.farLinked {
+		if int(s)/slotsPerChunk != k && c.st.links[s][0] != unlinked {
+			far = append(far, s)
+		}
+	}
+	c.farLinked = far
+	c.st.newEpoch()
+	for i := range c.st.jump {
+		if a := c.st.jump[i][1]; a >= lo && a < hi {
+			c.st.jump[i][1] = 0
+		}
+	}
+	for _, e := range m.blocks {
+		id := uint32(e)
+		c.blocks[id] = block{gen: dead}
+		c.freeBlocks = append(c.freeBlocks, id)
+	}
+	m.empty()
+	c.arena.ring.clear(k)
+	c.arena.decommit(k) // the memory of its code and slots back to the system
+	c.stats.Evictions++
+}
+
+// blockAt is the block whose code holds the host address a. A chunk's
+// list is in the order of its code; a record with code keeps its slot
+// until its chunk is emptied (newBlock), so the block is the one that
+// code is of, dropped or not.
 func (c *CPU) blockAt(a uintptr) *block {
 	off := uint64(a - c.arena.base)
-	i := sort.Search(len(c.byAddr), func(i int) bool { return c.byAddr[i]>>32 > off }) - 1
+	m := &c.chunks[off/arenaChunk]
+	i := sort.Search(len(m.blocks), func(i int) bool { return m.blocks[i]>>32 > off }) - 1
 	if i < 0 {
 		panic(fmt.Sprintf("translate: no block at %#x", a))
 	}
-	return &c.blocks[uint32(c.byAddr[i])]
+	return &c.blocks[uint32(m.blocks[i])]
 }
 
 // siteAt is the instruction of the access at byte offset off of the
 // block's code.
 func (c *CPU) siteAt(b *block, off uintptr) int {
-	for _, s := range c.sites[b.sites : b.sites+uint32(b.nsites)] {
+	for _, s := range c.chunks[b.addr/arenaChunk].sites[b.sites : b.sites+uint32(b.nsites)] {
 		if uintptr(s>>8)*uintptr(host.unit) == off {
 			return int(s & 0xff)
 		}

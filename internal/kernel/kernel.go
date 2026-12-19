@@ -57,6 +57,10 @@ type Config struct {
 	// takes effect only where package translate runs: amd64 and arm64
 	// on Linux and macOS.
 	BasicBlockJIT bool
+	// CodeMemoryBytes is what BasicBlockJIT's translations may use: their
+	// code, block records, link slots and tables (translate.New; 0:
+	// translate.DefaultCodeMemory). Past it the oldest go.
+	CodeMemoryBytes int64
 }
 
 // ExitKind says how a kernel run ended.

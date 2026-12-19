@@ -67,9 +67,15 @@ func verify(pc uint64, t translation, links int) error {
 // Run's accounting of its exits follows the CPU's record, so the
 // translation must be what the record says.
 func verifyAs(pc uint64, t translation, links int, metered bool) error {
+	return verifyIn(pc, t, 0, links, metered)
+}
+
+// verifyIn is verifyAs of a translation whose links may take the slots
+// from lo to hi (those of its chunk the CPU gave out).
+func verifyIn(pc uint64, t translation, lo, hi int, metered bool) error {
 	sc := verifyScratches.Get().(*verifyScratch)
 	defer verifyScratches.Put(sc)
-	v := &verifier{pc: pc, t: t, words: t.words, links: links, s: sc, edges: sc.edges[:0]}
+	v := &verifier{pc: pc, t: t, words: t.words, linksLo: lo, links: hi, s: sc, edges: sc.edges[:0]}
 	if t.metered != metered {
 		return v.fail(-1, "a translation that is not as metered as it runs")
 	}
@@ -249,16 +255,18 @@ func (r *regs) join(o *regs) bool {
 }
 
 type verifier struct {
-	links int // link slots there are (CPU.nlinks)
-	pc    uint64
-	t     translation
-	words []uint32
-	stub  []int8  // per word: the stub a branch to a stub goes to, or -1
-	in    []regs  // the registers at each word, joined over its paths
-	has   []bool  // in holds some path's registers
-	succ  [][]int // where control goes after each word
-	edges []edge  // step's result, reused
-	s     *verifyScratch
+	// linksLo, links: the link slots the block may take, from linksLo
+	// to links.
+	linksLo, links int
+	pc             uint64
+	t              translation
+	words          []uint32
+	stub           []int8  // per word: the stub a branch to a stub goes to, or -1
+	in             []regs  // the registers at each word, joined over its paths
+	has            []bool  // in holds some path's registers
+	succ           [][]int // where control goes after each word
+	edges          []edge  // step's result, reused
+	s              *verifyScratch
 }
 
 // verifyScratch is a verifier's working memory, which nothing keeps past
@@ -933,7 +941,7 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	// the unlinked stub keep.
 	if w == wLinkLoad {
 		n := r.get(uint32(t1))
-		if !n.known || n.cval%2 != 0 || n.cval < uint64(linkIndex(0)) || n.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
+		if !n.known || n.cval%2 != 0 || n.cval < uint64(linkIndex(uint32(v.linksLo))) || n.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
 			return nil, v.fail(i, "a link slot of no number the CPU has")
 		}
 		r.set(uint32(t0), value{k: kLinkTarget, ver: -1, last: -1, known: true, cval: n.cval})

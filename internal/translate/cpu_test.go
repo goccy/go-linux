@@ -33,7 +33,7 @@ func newMachine(t *testing.T) *machine {
 // newMachineOf returns a machine of size bytes of memory.
 func newMachineOf(t *testing.T, size int) *machine {
 	t.Helper()
-	c, err := New()
+	c, err := New(0)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -193,13 +193,13 @@ func TestLinkedBlocks(t *testing.T) {
 	}
 	unlinked := uint64(m.cpu.arena.stubs[stubUnlinked])
 	linked := 0
-	for i := range m.cpu.nlinks {
+	for i := range m.cpu.chunks[0].nlinks {
 		if m.cpu.st.links[i][0] != unlinked {
 			linked++
 		}
 	}
 	if linked < 2 {
-		t.Errorf("%d of %d link slots linked", linked, m.cpu.nlinks)
+		t.Errorf("%d of %d link slots linked", linked, m.cpu.chunks[0].nlinks)
 	}
 	if st := m.cpu.Stats(); st.Lookups > 10 {
 		t.Errorf("%d returns to Go for a block: the loop did not run linked", st.Lookups)
@@ -348,10 +348,10 @@ func TestLinksAcrossAnArenaReset(t *testing.T) {
 		}
 	}
 	run(0x00, 2)
-	m.cpu.arena.fill()
+	m.cpu.evictFirstNext()
 	run(0x10, 1)
-	if m.cpu.stats.Resets != 1 {
-		t.Fatalf("%d arena resets; want 1", m.cpu.stats.Resets)
+	if m.cpu.stats.Evictions != 1 {
+		t.Fatalf("%d chunks emptied; want 1", m.cpu.stats.Evictions)
 	}
 	run(0x30, 2)
 	run(0x50, 2)
@@ -797,18 +797,18 @@ func TestRecordsWithoutCodeDoNotPileUp(t *testing.T) {
 
 // Code that runs at ever new addresses and starts with an instruction
 // kwemu runs leaves records without code, which take no arena space:
-// past maxBlocks of them the arena is reset all the same.
+// they count against the budget all the same, and past it, with no chunk
+// to empty, the arena is reset.
 func TestRecordsAreBounded(t *testing.T) {
-	if testing.Short() {
-		t.Skip("makes maxBlocks records")
-	}
-	// Page tables for maxBlocks pages: a leaf table maps 512.
-	m := newMachineOf(t, 8<<20+maxBlocks/512*pageSize)
+	const records = 40000
+	// Page tables for that many pages: a leaf table maps 512.
+	m := newMachineOf(t, 8<<20+records/512*pageSize)
+	m.cpu.budget = m.cpu.used() + records/2*recordBytes
 	p := m.page()
 	m.put(p, 0xd50b7520, 0xd4000001) // ic ivau, x0; svc #0
 	le := binary.LittleEndian
 	const base = 0x10000000
-	for i := range maxBlocks + 10 {
+	for i := range records {
 		va := uint64(base + i*pageSize)
 		m.mapPage(va, p, pteR|pteX)
 		m.hot(va)
@@ -818,8 +818,8 @@ func TestRecordsAreBounded(t *testing.T) {
 			t.Fatalf("at %#x: event %d; want a system call", va, ev)
 		}
 	}
-	if n := len(m.cpu.blocks); n > maxBlocks {
-		t.Errorf("%d block records; want at most %d", n, maxBlocks)
+	if u := m.cpu.used(); u > m.cpu.budget+recordBytes {
+		t.Errorf("the translations take %d bytes; want at most %d", u, m.cpu.budget)
 	}
 	if m.cpu.stats.Resets == 0 {
 		t.Error("no arena reset")
@@ -853,7 +853,7 @@ func TestFreeRecordsAcrossAnArenaReset(t *testing.T) {
 	if len(m.cpu.freeBlocks) == 0 {
 		t.Fatal("no free record: the test does not test what it says")
 	}
-	m.cpu.arena.fill() // the next block resets it
+	m.cpu.resetArena()
 	m.mapPage(vb, c, pteR|pteX)
 	if ev := runAt(vb); ev != evSyscall || m.reg(0) != 3 {
 		t.Fatalf("after the reset: event %d, x0 %d; want a system call with x0 3", ev, m.reg(0))

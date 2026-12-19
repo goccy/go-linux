@@ -40,9 +40,15 @@ import (
 //   - Exits name what Run reads: a block's start for a budget or loop
 //     exit, an access's or a meter's site, a constant reason.
 func x86Verify(pc uint64, t translation, links int, metered bool) error {
+	return x86VerifyIn(pc, t, 0, links, metered)
+}
+
+// x86VerifyIn is x86Verify of a translation whose links may take the
+// slots from lo to hi (those of its chunk the CPU gave out).
+func x86VerifyIn(pc uint64, t translation, lo, hi int, metered bool) error {
 	sc := x86Scratches.Get().(*x86Scratch)
 	defer x86Scratches.Put(sc)
-	v := &x86verifier{pc: pc, t: t, links: links, metered: metered, s: sc, edges: sc.edges[:0]}
+	v := &x86verifier{pc: pc, t: t, linksLo: lo, links: hi, metered: metered, s: sc, edges: sc.edges[:0]}
 	if t.metered != metered {
 		return v.fail(-1, "a translation that is not as metered as it runs")
 	}
@@ -202,18 +208,20 @@ func (a *xregs) join(b *xregs) bool {
 }
 
 type x86verifier struct {
-	pc      uint64
-	t       translation
-	links   int
-	metered bool
-	ins     []xinsn
-	at      []int   // position of each instruction
-	index   []int32 // position -> instruction, -1 for none
-	stub    []int   // per instruction: the stub of a placeholder JMP, or -1
-	site    []int16 // position -> the instruction of a site there, -1 for none
-	tg      []tgts  // each instruction's targets
-	s       *x86Scratch
-	edges   []xedge // step's result, reused
+	pc uint64
+	t  translation
+	// linksLo, links: the link slots the block may take, from linksLo
+	// to links.
+	linksLo, links int
+	metered        bool
+	ins            []xinsn
+	at             []int   // position of each instruction
+	index          []int32 // position -> instruction, -1 for none
+	stub           []int   // per instruction: the stub of a placeholder JMP, or -1
+	site           []int16 // position -> the instruction of a site there, -1 for none
+	tg             []tgts  // each instruction's targets
+	s              *x86Scratch
+	edges          []xedge // step's result, reused
 	// budgetExit: the JMPs to stubBudget a charge's test goes to.
 	budgetExit []bool
 	in         []xregs
@@ -799,7 +807,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if i.m.base != xS || i.m.index != rcx || i.m.scale != 8 || i.m.disp != 0 {
 			return nil, v.fail(k, "an indirect branch that is no link")
 		}
-		if !x.known || x.cval%2 != 0 || x.cval < uint64(linkIndex(0)) || x.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
+		if !x.known || x.cval%2 != 0 || x.cval < uint64(linkIndex(uint32(v.linksLo))) || x.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
 			return nil, v.fail(k, "a link through no slot of the CPU's")
 		}
 		return nil, nil

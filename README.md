@@ -302,7 +302,7 @@ itself. Each field gives it one thing:
 | `Programs` | Go functions of the host that run as processes of the guest |
 | `Process` | the environment, working directory and user of its programs |
 | `Limits` | memory, a time limit and an output limit for `Exec`, the number of host programs at once |
-| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` (arm64 Linux and macOS) or `BasicBlockJIT` (amd64 and arm64 Linux and macOS) |
+| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` (arm64 Linux and macOS) or `BasicBlockJIT` (amd64 and arm64 Linux and macOS); `CodeMemoryBytes`: the memory `BasicBlockJIT`'s translations take at most (256 MiB by default; past it the oldest are dropped) |
 | `System` | how the guest's system boots: `RandomizeAddresses`, the processes' address space layout randomization (off by default) |
 
 `Mounts`, `Network` and `Programs` are the only ways a machine reaches

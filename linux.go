@@ -81,7 +81,25 @@ type CPUConfig struct {
 	// JIT is how the guest's code is compiled to native code of the
 	// host, if at all. The zero value, NoJIT, interprets it.
 	JIT JIT
+	// CodeMemoryBytes bounds the memory BasicBlockJIT's translations of
+	// the guest's code take: the native code and what it needs to find
+	// and link it (block records, link slots, tables). It is reserved as
+	// the machine's address space, used as the guest runs code, and not
+	// counted in Limits.MemoryBytes. When it is full, the oldest
+	// translations (a 32 MiB part of the code) are dropped and their
+	// memory given back, and made again if the guest runs that code
+	// again, so that no guest can make the JIT take more. The zero value
+	// is DefaultCodeMemoryBytes; it is rounded down to 32 MiB, from 64 MiB
+	// to 1 GiB.
+	CodeMemoryBytes int64
 }
+
+// DefaultCodeMemoryBytes is the memory BasicBlockJIT's translations take
+// at most when CPUConfig.CodeMemoryBytes is 0.
+const DefaultCodeMemoryBytes = 256 << 20
+
+// maxCodeMemoryBytes is the most CPUConfig.CodeMemoryBytes takes.
+const maxCodeMemoryBytes = 1 << 30
 
 // JIT is a way of compiling the guest's code to native code of the
 // host while it runs. Either maps executable memory into this process,
@@ -376,10 +394,14 @@ func boot(config Config, snapshot *Snapshot, carrier func(*netrule.Access, egres
 	default:
 		return nil, fmt.Errorf("linux: unknown CPUConfig.JIT %v", config.CPU.JIT)
 	}
+	if b := config.CPU.CodeMemoryBytes; b < 0 || b > maxCodeMemoryBytes {
+		return nil, fmt.Errorf("linux: CPUConfig.CodeMemoryBytes %d is not between 0 and %d", b, maxCodeMemoryBytes)
+	}
 	cfg := kernel.Config{
 		MemoryBytes:        config.Limits.MemoryBytes,
 		JIT:                config.CPU.JIT == RegionJIT,
 		BasicBlockJIT:      config.CPU.JIT == BasicBlockJIT,
+		CodeMemoryBytes:    config.CPU.CodeMemoryBytes,
 		RandomizeAddresses: config.System.RandomizeAddresses,
 	}
 	if cfg.MemoryBytes == 0 && snapshot == nil {

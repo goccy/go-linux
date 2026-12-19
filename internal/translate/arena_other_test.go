@@ -2,4 +2,4 @@
 
 package translate
 
-func (a *arena) fill() {}
+func (c *CPU) evictFirstNext() {}

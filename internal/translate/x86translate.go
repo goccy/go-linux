@@ -602,7 +602,7 @@ var amd64ISA = isa{
 	unit:             1,
 	translateUpTo:    x86TranslateUpTo,
 	translateMetered: x86TranslateMetered,
-	verify:           x86Verify,
+	verify:           x86VerifyIn,
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOV ECX, x: its imm32.
 		binary.LittleEndian.PutUint32(t.code[at:], x)

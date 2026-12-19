@@ -93,3 +93,24 @@ func TestUnknownJITIsRefused(t *testing.T) {
 		t.Fatal("New accepted JIT(3)")
 	}
 }
+
+// CodeMemoryBytes outside 0 to 1 GiB is refused; a small one runs the
+// guest's code all the same, its oldest translations dropped as it
+// goes.
+func TestCodeMemoryBytes(t *testing.T) {
+	for _, b := range []int64{-1, 1<<30 + 1} {
+		if vm, err := linux.New(linux.Config{CPU: linux.CPUConfig{JIT: linux.BasicBlockJIT, CodeMemoryBytes: b}}); err == nil {
+			closeNow(t, vm)
+			t.Errorf("New accepted CodeMemoryBytes %d", b)
+		}
+	}
+	vm, err := linux.New(linux.Config{CPU: linux.CPUConfig{JIT: linux.BasicBlockJIT, CodeMemoryBytes: 64 << 20}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeNow(t, vm)
+	res, err := vm.Exec(context.Background(), "sh", "-c", "i=0; while [ $i -lt 2000 ]; do i=$((i+1)); done; echo $i")
+	if err != nil || string(res.Stdout) != "2000\n" {
+		t.Errorf("Exec: %+v, %v", res, err)
+	}
+}

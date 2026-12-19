@@ -13,7 +13,7 @@ func TestOnlyTheWritingThreadMayWrite(t *testing.T) {
 	if !perThread {
 		t.Skip("threads cannot switch MAP_JIT memory here")
 	}
-	a, err := newArena()
+	a, err := newArena(minChunks)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -27,10 +27,10 @@ func TestOnlyTheWritingThreadMayWrite(t *testing.T) {
 		defer runtime.UnlockOSThread()
 		defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
 		defer func() { faulted <- recover() != nil }()
-		a.mem[a.start] = 0
+		a.mem[a.ring.start] = 0
 	}()
 	f := <-faulted
-	a.mem[a.start+4] = 0 // the writer may
+	a.mem[a.ring.start+4] = 0 // the writer may
 	if err := executable(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestCodeIsNotWritableWithoutPerThreadSwitching(t *testing.T) {
 	defer func(p bool) { perThread = p }(perThread)
 	perThread = false
 	TestCodeIsNotWritable(t)
-	c, err := New()
+	c, err := New(0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,7 +119,9 @@ type isa struct {
 	unit             int // bytes of a position in a translation
 	translateUpTo    func(pc uint64, insns []uint32, start func(pc uint64) bool) translation
 	translateMetered func(pc uint64, insns []uint32) translation
-	verify           func(pc uint64, t translation, links int, metered bool) error
+	// verify checks a translation whose links may take the slots from
+	// lo to hi.
+	verify func(pc uint64, t translation, lo, hi int, metered bool) error
 	// patchLink writes link index x into the link at position at.
 	patchLink func(t *translation, at int, x uint32)
 }
@@ -128,7 +130,7 @@ var arm64ISA = isa{
 	unit:             4,
 	translateUpTo:    translateUpTo,
 	translateMetered: translateMetered,
-	verify:           verifyAs,
+	verify:           verifyIn,
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOVZ x17, #x & 0xffff; MOVK x17, #x >> 16, LSL #16.
 		t.words[at] = t.words[at]&^(0xffff<<5) | (x&0xffff)<<5
