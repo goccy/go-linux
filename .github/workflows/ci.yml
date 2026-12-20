@@ -110,6 +110,29 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+  # A program for an iOS device links against the iPhoneOS SDK, whose
+  # libSystem lacks some of macOS's functions (pthread_jit_write_protect_np
+  # among them): it links only if no code built for ios imports one. ios
+  # builds the files named for darwin too.
+  ios:
+    name: Link (ios/arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go build for an iOS device
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          flags="-isysroot $sdk -arch arm64 -miphoneos-version-min=15.0"
+          export CC="$(xcrun --sdk iphoneos -f clang)" CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags"
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64
+          go build -o "$RUNNER_TEMP/golinux" ./cmd/golinux
+          # The JIT packages' tests are built for ios too, so that a file
+          # named for darwin that ios must not take is caught.
+          go vet ./internal/translate/... ./internal/jit/...
+
   coverage:
     name: Coverage (linux/arm64)
     runs-on: ubuntu-24.04-arm

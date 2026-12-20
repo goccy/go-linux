@@ -1,3 +1,5 @@
+//go:build !ios
+
 #include "textflag.h"
 
 TEXT libc_pthread_jit_write_protect_np_trampoline<>(SB), NOSPLIT, $0-0

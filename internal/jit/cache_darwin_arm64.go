@@ -1,3 +1,5 @@
+//go:build !ios
+
 package jit
 
 // cacheLines gives the line sizes to clean and invalidate by. macOS

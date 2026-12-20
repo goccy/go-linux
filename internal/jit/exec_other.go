@@ -1,4 +1,4 @@
-//go:build !((darwin || linux) && arm64)
+//go:build !(((darwin && !ios) || linux) && arm64)
 
 package jit
 
@@ -6,7 +6,8 @@ package jit
 // this platform.
 type Code struct{}
 
-// Load fails: the code generator targets arm64 only.
+// Load fails: the code runs only on arm64 linux and macOS, which can map
+// executable memory for it.
 func Load(*Program) (*Code, error) { return nil, ErrUnavailable }
 
 // Free does nothing.

@@ -1,4 +1,4 @@
-//go:build (darwin || linux) && arm64 && race
+//go:build ((darwin && !ios) || linux) && arm64 && race
 
 package jit
 
