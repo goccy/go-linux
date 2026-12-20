@@ -117,6 +117,41 @@ const (
 	kwemuDCZID = 4
 )
 
+// kwemuConstReg is the value kwemu gives an MRS of system register (op0
+// 3, op1, CRn, CRm, op2) that has one for EL0 and the same at every read
+// (its sysreg and idReg): TPIDRRO_EL0, CNTFRQ_EL0, MIDR_EL1, MPIDR_EL1,
+// REVIDR_EL1 and the ID space Linux emulates (CRn 0, CRm 2-15), but for
+// ID_AA64ISAR0_EL1, which says what the kernel enabled, and CNTVCT_EL0,
+// the instructions retired so far: kwemu's.
+func kwemuConstReg(op1, crn, crm, op2 uint32) (uint64, bool) {
+	if op1 == 0 && crn == 0 && crm >= 2 {
+		switch [2]uint32{crm, op2} {
+		case [2]uint32{4, 0}: // ID_AA64PFR0_EL1: EL0 and EL1 AArch64 only
+			return 0x11, true
+		case [2]uint32{5, 0}: // ID_AA64DFR0_EL1
+			return 0x6, true
+		case [2]uint32{6, 0}: // ID_AA64ISAR0_EL1
+			return 0, false
+		case [2]uint32{7, 0}: // ID_AA64MMFR0_EL1
+			return 0x0000_0111_ff00_0000, true
+		}
+		return 0, true
+	}
+	switch {
+	case op1 == 3 && crn == 13 && crm == 0 && op2 == 3: // TPIDRRO_EL0
+		return 0, true
+	case op1 == 3 && crn == 14 && crm == 0 && op2 == 0: // CNTFRQ_EL0
+		return 1_000_000_000, true
+	case op1 == 0 && crn == 0 && crm == 0 && op2 == 0: // MIDR_EL1
+		return 0x000f_0000, true
+	case op1 == 0 && crn == 0 && crm == 0 && op2 == 5: // MPIDR_EL1
+		return 0x8000_0000, true
+	case op1 == 0 && crn == 0 && crm == 0 && op2 == 6: // REVIDR_EL1
+		return 0, true
+	}
+	return 0, false
+}
+
 func bits(w uint32, hi, lo uint) uint32 { return w >> lo & (1<<(hi-lo+1) - 1) }
 
 func sext(v uint64, n uint) int64 { return int64(v<<(64-n)) >> (64 - n) }
@@ -598,6 +633,12 @@ func decodeSystem(i *insn) {
 			r, i.constVal = sysConst, kwemuCTR
 		case l == 1 && op1 == 3 && crn == 0 && crm == 0 && op2 == 7:
 			r, i.constVal = sysConst, kwemuDCZID
+		case l == 1:
+			v, ok := kwemuConstReg(op1, crn, crm, op2)
+			if !ok {
+				return
+			}
+			r, i.constVal = sysConst, v
 		default:
 			return
 		}

@@ -374,6 +374,22 @@ body:
 	mrs	x25, dczid_el0
 	DUMP
 
+	// ---- the system registers kwemu gives EL0 a fixed value of ----
+	mrs	x0, tpidrro_el0
+	mrs	x1, cntfrq_el0
+	mrs	x2, midr_el1
+	mrs	x3, mpidr_el1
+	mrs	x4, revidr_el1
+	mrs	x5, id_aa64pfr0_el1
+	mrs	x6, id_aa64dfr0_el1
+	mrs	x7, id_aa64mmfr0_el1
+	mrs	x8, id_aa64isar1_el1
+	mrs	x9, S3_0_C0_C4_4		// ID_AA64ZFR0_EL1
+	mrs	x10, S3_0_C0_C7_2		// ID_AA64MMFR2_EL1
+	mrs	x11, S3_0_C0_C15_7		// the ID space's last
+	mrs	x12, id_aa64isar0_el1		// kwemu's: the features enabled
+	DUMP
+
 	// ---- FPCR and FPSR by MRS and MSR: only the bits kwemu keeps ----
 	mrs	x19, fpcr
 	mrs	x20, fpsr

@@ -702,24 +702,51 @@ func (c *CPU) mayStore(w uint32) bool {
 	return ok
 }
 
-// learnFeatures adds to the features enabled those of the n instructions
-// from pc kwemu retired (in one page: kwemuRun's are up to a branch or
-// one instruction).
-func (c *CPU) learnFeatures(cpu, pc, n uint64) {
-	if n == 0 || c.features == ISAKwemu {
-		return
+// featureWords is the n instructions from pc kwemu is to run (in one
+// page: kwemuRun's are up to a branch or one instruction), nil where
+// none is of a feature not seen yet, or every feature was.
+func (c *CPU) featureWords(cpu, pc uint64, n int) []uint32 {
+	if c.features == ISAKwemu || pc&3 != 0 {
+		return nil
 	}
 	lin, ok := c.fetchPage(cpu, pc)
-	if !ok || pc&3 != 0 {
-		return
+	if !ok {
+		return nil
 	}
-	seen := uint64(0)
-	for k := range n {
+	var words []uint32
+	for k := range uint64(n) {
 		at := pc&0xfff + 4*k
 		if at >= pageSize {
 			break
 		}
-		seen |= needs(decode(c.le32(lin + at)))
+		words = append(words, c.le32(lin+at))
+	}
+	for _, w := range words {
+		if needs(decode(w))&^c.features != 0 {
+			return words
+		}
+	}
+	return nil
+}
+
+// learnFeatures adds to the features enabled those of the instructions
+// kwemu retired, the first n of words (featureWords), that are what it
+// ran: their words the same before and after (a store of one of them may
+// have changed the next).
+func (c *CPU) learnFeatures(cpu, pc uint64, words []uint32, n uint64) {
+	if len(words) == 0 || n == 0 {
+		return
+	}
+	lin, ok := c.fetchPage(cpu, pc)
+	if !ok {
+		return
+	}
+	seen := uint64(0)
+	for k, w := range words[:min(n, uint64(len(words)))] {
+		if c.le32(lin+pc&0xfff+4*uint64(k)) != w {
+			break
+		}
+		seen |= needs(decode(w))
 	}
 	if seen&^c.features == 0 {
 		return
@@ -730,6 +757,7 @@ func (c *CPU) learnFeatures(cpu, pc, n uint64) {
 	// code, so no link goes to them).
 	for id := range c.blocks {
 		if b := &c.blocks[id]; b.n == 0 && b.gen != dead {
+			c.byPC.remove(c.blocks, b.pc)
 			c.forget(uint32(id))
 		}
 	}
@@ -744,6 +772,7 @@ func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n in
 		return 0, true // Run returns the budget's end
 	}
 	pc := c.pc
+	words := c.featureWords(cpu, pc, n)
 	c.storeRegs(regs)
 	c.invalidateStoreTarget(cpu)
 	c.put64(cpu+cpuBudget, uint64(n))
@@ -751,7 +780,7 @@ func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n in
 	retired := uint64(n) - c.le64(cpu+cpuBudget)
 	*left -= retired
 	c.stats.Kwemu += int(retired)
-	c.learnFeatures(cpu, pc, retired)
+	c.learnFeatures(cpu, pc, words, retired)
 	if ev != evBudget || retired != uint64(n) {
 		c.put64(cpu+cpuBudget, *left)
 		return ev, false

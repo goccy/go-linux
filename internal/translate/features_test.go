@@ -34,13 +34,19 @@ func TestFeaturesLearnedFromKwemu(t *testing.T) {
 	m.cpu.features = 0 // nothing seen yet
 	const va, data = 0x400000, 0x500000
 	p := m.page()
-	m.put(p, 0xf8210062, 0xd4000001) // ldadd x1, x2, [x3]; svc #0
+	m.put(p, 0xf8210062, 0xd4000001)       // ldadd x1, x2, [x3]; svc #0
+	m.put(p+0x100, 0xd503201f, 0xd4000001) // nop; svc #0
 	m.mapPage(va, p, pteR|pteX)
 	dp := m.page()
 	m.mapPage(data, dp, pteR|pteW)
 	le := binary.LittleEndian
 	le.PutUint64(m.mem[testRegs+8:], 5)     // x1
 	le.PutUint64(m.mem[testRegs+24:], data) // x3
+	// Translated code in the page too (its record kept with the page's).
+	m.hot(va + 0x100)
+	if ev := m.run(va + 0x100); ev != evSyscall {
+		t.Fatalf("event %d; want a system call", ev)
+	}
 	m.hot(va)
 	// The block is not translated with the LDADD: kwemu, asked, retires
 	// it (stand-in: the pc moves on, x2 is set) and ends the run.
@@ -62,5 +68,32 @@ func TestFeaturesLearnedFromKwemu(t *testing.T) {
 	m.hot(va)
 	if ev := m.run(va); ev != evSyscall || m.reg(2) != 0 || le.Uint64(m.mem[dp:]) != 5 {
 		t.Fatalf("event %d, x2 %#x, memory %#x; want a system call, 0, 5", ev, m.reg(2), le.Uint64(m.mem[dp:]))
+	}
+}
+
+// An instruction a store of the same stretch wrote is not one kwemu was
+// seen to run: its feature stays unknown.
+func TestFeaturesNotLearnedFromAWrittenWord(t *testing.T) {
+	withLSE(t)
+	m := newMachine(t)
+	m.cpu.features = 0
+	const va = 0x400000
+	p := m.page()
+	m.put(p, 0xd503201f, 0xd503201f, 0xd4000001) // nop; nop; svc #0
+	m.mapPage(va, p, pteR|pteW|pteX)
+	le := binary.LittleEndian
+	le.PutUint64(m.mem[testRegs+regsPC:], va)
+	le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+	m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+		// Stand-in: the first instruction stores an LDADD over the second,
+		// then both retire.
+		le.PutUint32(m.mem[p+4:], 0xf8210062)
+		le.PutUint64(m.mem[testRegs+regsPC:], va+8)
+		b := le.Uint64(m.mem[testCPU+cpuBudget:])
+		le.PutUint64(m.mem[testCPU+cpuBudget:], b-2)
+		return evBudget
+	}, func() {})
+	if m.cpu.features != 0 {
+		t.Fatalf("features %#x; want none", m.cpu.features)
 	}
 }
