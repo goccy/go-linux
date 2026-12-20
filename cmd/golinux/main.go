@@ -151,11 +151,49 @@ func save(args []string) int {
 // saveImage gives the new image its name only after it is complete.
 func saveImage(output string, image *oci.Image) error {
 	info, err := os.Lstat(output)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// These links name streams, even when redirected to a regular file.
+		switch output {
+		case "/dev/stdout":
+			_, err := image.WriteTo(os.Stdout)
+			return err
+		case "/dev/stderr":
+			_, err := image.WriteTo(os.Stderr)
+			return err
+		}
+		info, err = os.Stat(output)
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			output, err = filepath.EvalSymlinks(output)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if err == nil && info.Mode()&(os.ModeDevice|os.ModeNamedPipe) != 0 {
+		file, err := os.OpenFile(output, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = image.WriteTo(file)
+		return errors.Join(err, file.Close())
+	}
 	mode := os.FileMode(0o666)
 	switch {
 	case err == nil:
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s: not a regular file", output)
+		}
+		// Rename checks the directory's permissions. Check that the file
+		// itself can be opened for writing, without truncating it.
+		existing, err := os.OpenFile(output, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		if err := existing.Close(); err != nil {
+			return err
 		}
 		mode = 0o600
 	case !errors.Is(err, os.ErrNotExist):
