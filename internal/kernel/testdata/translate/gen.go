@@ -22,7 +22,7 @@ import (
 const (
 	vaddr    = 0x401000
 	offset   = 0x1000
-	outBytes = 2 << 20
+	outBytes = 4 << 20
 )
 
 func main() {

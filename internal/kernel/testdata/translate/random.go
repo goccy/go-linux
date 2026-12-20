@@ -9,14 +9,20 @@ package main
 // one as illegal, which would end the program. No instruction writes
 // sp, x28 (the table), x29 or x30, and the branches skip one instruction
 // forward. Then groups of random scalar floating-point instructions
-// (randomFPInc), each instruction's FPSR and NZCV recorded, and of
-// random AdvSIMD integer instructions (randomAdvInc), each one's FPSR
-// (QC) recorded.
+// (randomFPInc), each instruction's FPSR and NZCV recorded, of random
+// AdvSIMD integer instructions (randomAdvInc), each one's FPSR (QC)
+// recorded, and of random AdvSIMD instructions of every class, integer
+// and floating point (randomSIMDInc), each one's FPSR recorded.
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"log"
 	"math"
 	"math/rand/v2"
+	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -42,6 +48,7 @@ func randomInc() string {
 	}
 	b.WriteString(randomFPInc())
 	b.WriteString(randomAdvInc())
+	b.WriteString(randomSIMDInc())
 	return b.String()
 }
 
@@ -287,14 +294,18 @@ func randomFloat(rng *rand.Rand, eb, mb uint) uint64 {
 	return sign | e<<mb | frac
 }
 
-// floatBits is v (finite, positive) in a format: rounded toward zero
-// where it is not exact.
+// floatBits is v (finite, positive, at least the format's smallest
+// normal) in a format of eb exponent and mb fraction bits: rounded toward
+// zero where it is not exact, infinity above the format's range.
 func floatBits(v float64, eb, mb uint) uint64 {
-	b := math.Float64bits(v)
-	if eb == 11 {
-		return b
+	frac, exp := math.Frexp(v) // v = frac * 2^exp, frac in [0.5, 1)
+	bias := 1<<(eb-1) - 1
+	e := exp - 1 + bias
+	if e >= 1<<eb-1 {
+		return (1<<eb - 1) << mb
 	}
-	return uint64(math.Float32bits(float32(v)))
+	m := uint64(math.Ldexp(frac, int(mb)+1)) & (1<<mb - 1)
+	return uint64(e)<<mb | m
 }
 
 // randomFPInsn is a scalar floating-point instruction of ARMv8.0, single
@@ -493,6 +504,68 @@ func randomAdvInc() string {
 		tss(0, 3, 1, 24, 0, 1),   // sqadd d24, d0, d1
 		tss(0, 2, 5, 25, 4, 5),   // sqsub s25, s4, s5
 	})
+	// The edges of the operations of 64-bit elements, the doubling
+	// multiplies, the estimates, the byte operations and table lookups.
+	edges := [16][2]uint64{
+		{i64max, i64min}, {1, ^uint64(0)}, {63, 64}, {65, 0xc0}, {0xc1, 0xbf}, {0x80, 0x7f},
+		{1<<63 | 1, i64max - 1}, {0x80000000ffffffff, 0x7fffffffc0000000}, {0x4000000040800000, 0x3fffffffbfffffff},
+		{0x0123456789abcdef, 0xff00f00f80017ffe}, {0x00017fff80008000, 0xffff800000018000},
+		{0x8000000080000000, 0x7fffffff80000000}, {i64max, i64min}, {i64min, ^uint64(0)},
+		{0x0102030405060708, 0x090a0b0c0d0e0f10}, {0x7f40302f201f100f, 0x9041011130ff8000},
+	}
+	for k, insns := range [][]string{{
+		"sshl\tv16.2d, v0.2d, v2.2d", "ushl\tv17.2d, v0.2d, v3.2d", "srshl\tv18.2d, v0.2d, v4.2d",
+		"urshl\tv19.2d, v0.2d, v4.2d", "sqshl\tv20.2d, v1.2d, v2.2d", "uqshl\tv21.2d, v6.2d, v2.2d",
+		"sqrshl\tv22.2d, v6.2d, v5.2d", "uqrshl\tv23.2d, v0.2d, v5.2d", "urshl\tv24.2d, v13.2d, v3.2d",
+		"srshl\tv25.2d, v13.2d, v3.2d",
+	}, {
+		"orr\tv20.16b, v0.16b, v0.16b", "suqadd\tv20.2d, v6.2d", "orr\tv21.16b, v13.16b, v13.16b",
+		"suqadd\tv21.2d, v1.2d", "orr\tv22.16b, v1.16b, v1.16b", "usqadd\tv22.2d, v13.2d",
+		"usqadd\tv23.2d, v0.2d", "sqabs\tv24.2d, v0.2d", "sqneg\tv25.2d, v13.2d", "sqshlu\tv26.2d, v6.2d, #63",
+	}, {
+		"sqdmull\tv16.4s, v10.4h, v10.4h", "sqdmull\tv17.2d, v11.2s, v11.2s", "sqdmlal\tv12.2d, v11.2s, v11.2s",
+		"sqdmlsl\tv13.2d, v11.2s, v11.2s", "sqrdmulh\tv18.8h, v10.8h, v10.8h", "sqdmulh\tv19.4s, v11.4s, v11.4s",
+		"sqrshrn\tv20.2s, v0.2d, #32", "uqrshrn\tv21.2s, v0.2d, #1", "sqrshrun\tv22.2s, v0.2d, #32",
+		"uqxtn\tv23.2s, v0.2d",
+	}, {
+		"cnt\tv16.16b, v9.16b", "rbit\tv17.16b, v9.16b", "not\tv18.16b, v9.16b", "cls\tv19.16b, v9.16b",
+		"clz\tv20.8h, v9.8h", "cls\tv21.4s, v0.4s", "urecpe\tv22.4s, v7.4s", "urecpe\tv23.4s, v8.4s",
+		"ursqrte\tv24.4s, v7.4s", "ursqrte\tv25.4s, v8.4s",
+	}, {
+		"sshr\tv16.2d, v0.2d, #64", "ushr\tv17.2d, v0.2d, #64", "srshr\tv18.2d, v0.2d, #64",
+		"urshr\tv19.2d, v0.2d, #64", "srsra\tv20.2d, v13.2d, #64", "sri\tv21.2d, v0.2d, #64",
+		"sli\tv22.2d, v1.2d, #63", "uqshl\tv23.2d, v6.2d, #1", "sqshl\tv24.2d, v6.2d, #1", "uqshl\td25, d0, #63",
+	}, {
+		"tbl\tv16.16b, {v0.16b}, v15.16b", "tbl\tv17.16b, {v0.16b, v1.16b}, v15.16b",
+		"tbl\tv18.8b, {v1.16b, v2.16b, v3.16b}, v15.8b", "tbl\tv19.16b, {v0.16b, v1.16b, v2.16b, v3.16b}, v15.16b",
+		".inst\t0x4e0f73c9 // tbx v9.16b, {v30.16b-v1.16b}, v15.16b: the registers wrap", "tbx\tv8.8b, {v14.16b}, v15.8b",
+		"ext\tv21.16b, v0.16b, v1.16b, #15", "ext\tv22.8b, v9.8b, v1.8b, #7", "pmul\tv23.16b, v9.16b, v15.16b",
+		"pmull2\tv24.8h, v9.16b, v15.16b",
+	}, {
+		"ushl\tv16.2d, v13.2d, v4.2d", "sri\tv17.2d, v13.2d, #63", "zip2\tv18.4s, v9.4s, v14.4s",
+		"uzp2\tv19.8h, v9.8h, v14.8h", "trn2\tv20.16b, v9.16b, v14.16b", "sqxtun2\tv21.16b, v10.8h",
+		"xtn2\tv22.8h, v11.4s", "shll2\tv23.2d, v11.4s, #32", "uaddlp\tv24.2d, v11.4s", "sadalp\tv25.1d, v11.2s",
+	}} {
+		advGroupAsm(&b, fmt.Sprintf("AdvSIMD integer edges %d", k), edges, [9]uint64{}, insns)
+	}
+	// Floating point: FMULX of infinity and zero (of a flushed denormal
+	// under FZ), the "2" forms, large fixed-point conversions, FZ.
+	fpEdges := [16][2]uint64{
+		{0x7ff0000000000000, 0}, {1 << 63, 0xfff0000000000000},
+		{0x800000007f800000, 0x7fc0000000000001}, {0x43d0000000000000, 0xc3c0000000000000},
+		{0x402000003fc00000, 0x000000017f800001}, {0x7f80000000000000, 0x00000002ff800000},
+	}
+	for k, insns := range [][]string{{
+		"fmulx\tv16.2d, v0.2d, v1.2d", "fmulx\tv17.4s, v2.4s, v5.4s", "fcvtl2\tv18.2d, v4.4s", "fcvtl\tv19.2d, v4.2s",
+		"fcvtzs\tv20.2d, v3.2d, #8", "fcvtzu\tv21.2d, v3.2d, #3", "scvtf\tv22.2d, v3.2d, #64", "fmulx\td23, d0, d1",
+		"fcvtn2\tv24.4s, v3.2d", "fmul\tv25.4s, v2.4s, v5.s[1]",
+	}, {
+		"mov\tx9, #0x1000000", "msr\tfpcr, x9", "fmulx\tv16.4s, v2.4s, v5.4s", "fcmeq\tv17.4s, v2.4s, #0.0",
+		"fadd\tv18.4s, v2.4s, v2.4s", "fcvtzs\tv19.4s, v2.4s, #31", "facge\tv20.4s, v2.4s, v5.4s",
+		"fmaxnm\tv21.4s, v2.4s, v4.4s", "fmulx\ts22, s2, v5.s[3]", "msr\tfpcr, xzr",
+	}} {
+		advGroupAsm(&b, fmt.Sprintf("AdvSIMD floating-point edges %d", k), fpEdges, [9]uint64{}, insns)
+	}
 	for g := range advGroups {
 		var v [16][2]uint64
 		var ints [9]uint64
@@ -515,6 +588,15 @@ func randomAdvInc() string {
 // each instruction (at most 10) followed by its FPSR into x10 on, and a
 // record.
 func advGroup(b *strings.Builder, name string, v [16][2]uint64, ints [9]uint64, insns []uint32) {
+	lines := make([]string, len(insns))
+	for k, w := range insns {
+		lines[k] = fmt.Sprintf(".inst\t%#08x", w)
+	}
+	advGroupAsm(b, name, v, ints, lines)
+}
+
+// advGroupAsm is advGroup of instructions in assembly.
+func advGroupAsm(b *strings.Builder, name string, v [16][2]uint64, ints [9]uint64, insns []string) {
 	fmt.Fprintf(b, "\t// %s\n\tadr\tx28, 2f\n", name)
 	for r := range 16 {
 		fmt.Fprintf(b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
@@ -523,8 +605,8 @@ func advGroup(b *strings.Builder, name string, v [16][2]uint64, ints [9]uint64, 
 		fmt.Fprintf(b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 256+8*r)
 	}
 	b.WriteString("\tldr\tx8, [x28, #320]\n\tmsr\tfpsr, xzr\n")
-	for k, w := range insns {
-		fmt.Fprintf(b, "\t.inst\t%#08x\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", w, 10+k)
+	for k, insn := range insns {
+		fmt.Fprintf(b, "\t%s\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", insn, 10+k)
 	}
 	b.WriteString("\tDUMP\n\tb\t3f\n\t.balign 16\n2:\n")
 	for _, x := range v {
@@ -667,4 +749,144 @@ func randomAdvInsn(rng *rand.Rand) uint32 {
 			}
 		}
 	}
+}
+
+const simdGroups = 240
+
+// simdClasses are the AdvSIMD data-processing classes (mask, value of the
+// fixed bits), from which randomSIMDInc draws words.
+var simdClasses = [][2]uint32{
+	{0x9f200400, 0x0e200400}, {0xdf200400, 0x5e200400}, // three same
+	{0x9f200c00, 0x0e200000}, {0xdf200c00, 0x5e200000}, // three different
+	{0x9f3e0c00, 0x0e200800}, {0xdf3e0c00, 0x5e200800}, // two-register miscellaneous
+	{0x9f3e0c00, 0x0e300800}, {0xdf3e0c00, 0x5e300800}, // across lanes, scalar pairwise
+	{0x9f800400, 0x0f000400}, {0xdf800400, 0x5f000400}, // shift by immediate
+	{0x9f000400, 0x0f000000}, {0xdf000400, 0x5f000000}, // by element
+	{0x9fe08400, 0x0e000400}, {0xdfe08400, 0x5e000400}, // copy
+	{0xbf208c00, 0x0e000000}, {0xbf208c00, 0x0e000800}, {0xbf208400, 0x2e000000}, // TBL, permute, EXT
+}
+
+// randomSIMDInc: groups of random AdvSIMD instructions of every class,
+// integer and floating point, under a random FPCR (rounding, FZ, DN,
+// AHP), of v0-v31 (integer elements at their edges, or floating-point
+// lanes of the values where Arm's and other floating point differ) and
+// x0-x8, into v20-v27 (x20-x27 for UMOV, SMOV). Each word is one LLVM's
+// ARMv8.0 disassembler takes (llvm-mc, from PATH or $LLVM_MC): kwemu runs
+// exactly those. After each, x10 on gets FPSR, which is cleared.
+func randomSIMDInc() string {
+	rng := rand.New(rand.NewPCG(0x51, 0xd0))
+	var cands []uint32
+	for range 4 * simdGroups * 10 {
+		c := simdClasses[rng.IntN(len(simdClasses))]
+		w := rng.Uint32()&^c[0] | c[1]
+		w = w&^31 | uint32(20+rng.IntN(8))
+		cands = append(cands, w)
+	}
+	valid := llvmValid(cands)
+	var words []uint32
+	for k, w := range cands {
+		if valid[k] {
+			words = append(words, w)
+		}
+	}
+	if len(words) < simdGroups*10 {
+		log.Fatalf("%d valid AdvSIMD words of %d", len(words), len(cands))
+	}
+	var b strings.Builder
+	for g := range simdGroups {
+		var v [32][2]uint64
+		var ints [9]uint64
+		for r := range v {
+			v[r][0], v[r][1] = randomLanes(rng)
+		}
+		for r := range ints {
+			ints[r] = randomValue(rng)
+		}
+		fpcr := uint64(rng.IntN(4)) << 22
+		if rng.IntN(4) == 0 {
+			fpcr |= fz
+		}
+		if rng.IntN(4) == 0 {
+			fpcr |= dn
+		}
+		if rng.IntN(8) == 0 {
+			fpcr |= 1 << 26 // AHP
+		}
+		fmt.Fprintf(&b, "\t// AdvSIMD, all classes, group %d\n\tadr\tx28, 2f\n", g)
+		for r := range 32 {
+			fmt.Fprintf(&b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
+		}
+		b.WriteString("\tadd\tx28, x28, #512\n")
+		for r := 0; r < 8; r += 2 {
+			fmt.Fprintf(&b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 8*r)
+		}
+		b.WriteString("\tldr\tx8, [x28, #64]\n\tldr\tx9, [x28, #72]\n\tmsr\tfpcr, x9\n\tmsr\tfpsr, xzr\n")
+		for k, w := range words[10*g : 10*g+10] {
+			fmt.Fprintf(&b, "\t.inst\t%#08x\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", w, 10+k)
+		}
+		b.WriteString("\tDUMP\n\tmsr\tfpcr, xzr\n\tb\t3f\n\t.balign 16\n2:\n")
+		for _, x := range v {
+			fmt.Fprintf(&b, "\t.quad\t%#x, %#x\n", x[0], x[1])
+		}
+		for _, x := range ints {
+			fmt.Fprintf(&b, "\t.quad\t%#x\n", x)
+		}
+		fmt.Fprintf(&b, "\t.quad\t%#x\n3:\n", fpcr)
+	}
+	return b.String()
+}
+
+// randomLanes is 128 bits of integer elements (randomVec) or of
+// floating-point lanes of one format.
+func randomLanes(rng *rand.Rand) (uint64, uint64) {
+	var eb, mb uint
+	switch rng.IntN(4) {
+	case 0:
+		return randomVec(rng)
+	case 1:
+		eb, mb = 11, 52
+	case 2:
+		eb, mb = 8, 23
+	default:
+		eb, mb = 5, 10
+	}
+	w := 1 + eb + mb
+	var half [2]uint64
+	for h := range half {
+		for at := uint(0); at < 64; at += w {
+			half[h] |= randomFloat(rng, eb, mb) << at
+		}
+	}
+	return half[0], half[1]
+}
+
+// llvmValid says which of words LLVM's ARMv8.0 disassembler takes.
+func llvmValid(words []uint32) []bool {
+	tool := os.Getenv("LLVM_MC")
+	if tool == "" {
+		tool = "llvm-mc"
+	}
+	var in bytes.Buffer
+	for _, w := range words {
+		fmt.Fprintf(&in, "%#02x %#02x %#02x %#02x\n", byte(w), byte(w>>8), byte(w>>16), byte(w>>24))
+	}
+	cmd := exec.Command(tool, "--disassemble", "-triple=aarch64")
+	cmd.Stdin = &in
+	var errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = io.Discard, &errs
+	if err := cmd.Run(); err != nil {
+		log.Fatalf("%s: %v", tool, err)
+	}
+	valid := make([]bool, len(words))
+	for k := range valid {
+		valid[k] = true
+	}
+	// Each refused word is a warning naming its input line.
+	for _, l := range strings.Split(errs.String(), "\n") {
+		var line, col int
+		if _, err := fmt.Sscanf(l, "<stdin>:%d:%d: warning: invalid instruction encoding", &line, &col); err == nil {
+			valid[line-1] = false
+		}
+	}
+	return valid
 }

@@ -64,13 +64,14 @@ func TestTranslatedCodeMatchesKwemu(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("translated output has %d bytes, kwemu's %d", len(got), len(want))
 	}
-	for i := 0; i < min(len(got), len(want)); i += 8 {
+	shown := 0
+	for i := 0; i < min(len(got), len(want)) && shown < 10; i += 8 {
 		if got[i:min(i+8, len(got))] == want[i:min(i+8, len(want))] {
 			continue
 		}
-		t.Errorf("first difference at byte %d (%s): translated %#x, kwemu %#x", i, recordField(i, len(want)),
+		t.Errorf("difference at byte %d (%s): translated %#x, kwemu %#x", i, recordField(i, len(want)),
 			le64(got[i:]), le64(want[i:]))
-		break
+		shown++
 	}
 }
 

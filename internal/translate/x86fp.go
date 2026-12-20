@@ -69,6 +69,7 @@ type fpSem struct {
 	rnd            int
 	exact          bool
 	unsigned, sf   bool
+	fbits          uint32 // fpToInt, fpFromInt: the fixed-point fraction bits
 }
 
 // decodeFPSem returns the meaning of w if it is an instruction of this
@@ -341,20 +342,26 @@ func (b *xbuilder) fpInsn(s fpSem) {
 			load(r8, s.ra)
 		}
 		b.fpRounded(s)
+		b.fpStore(s.rd, rax)
 	case fpMinMax:
 		load(r10, s.rn)
 		load(r11, s.rm)
 		b.fpMinMax(s, f)
+		b.fpStore(s.rd, rax)
 	case fpCmp, fpCCmp:
 		b.fpCompare(s, f)
 	case fpRound:
 		load(r10, s.rn)
 		b.fpRoundInt(s, f)
+		b.fpStore(s.rd, rax)
 	case fpToInt:
 		load(r10, s.rn)
 		b.fpToInt(s, f)
+		b.set(s.rd, false, s.sf, rax)
 	case fpFromInt:
+		b.get(rax, s.rn, false)
 		b.fpFromInt(s)
+		b.fpStore(s.rd, rax)
 	}
 }
 
@@ -491,8 +498,9 @@ func (b *xbuilder) fpRoundedNaN(s fpSem) {
 	b.nanOf(f, fpOperands(s))
 }
 
-// fpRounded emits an instruction whose result is rounded: FADD ...
-// FNMUL, FSQRT, FMADD ..., FCVT. Its operands' bits are in r10, r11, r8.
+// fpRounded computes an instruction whose result is rounded into rax:
+// FADD ... FNMUL, FSQRT, FMADD ..., FCVT. Its operands' bits are in r10,
+// r11, r8; rsi holds FPCR.
 func (b *xbuilder) fpRounded(s fpSem) {
 	a := &b.a
 	in := formatOf(s.double)
@@ -518,7 +526,6 @@ func (b *xbuilder) fpRounded(s fpSem) {
 	if s.op == fpArith && s.arith == 8 { // FNMUL: the product negated, a NaN too
 		b.negate(out, rax, rcx)
 	}
-	b.fpStore(s.rd, rax)
 }
 
 // jmpTo branches to position p.
@@ -634,7 +641,7 @@ func (b *xbuilder) fpSelect(s fpSem, f fpFormat) {
 	}
 }
 
-// fpMinMax emits FMAX, FMIN, FMAXNM, FMINNM of r10 and r11.
+// fpMinMax computes FMAX, FMIN, FMAXNM, FMINNM of r10 and r11 into rax.
 func (b *xbuilder) fpMinMax(s fpSem, f fpFormat) {
 	a := &b.a
 	var start, done int
@@ -698,7 +705,7 @@ func (b *xbuilder) fpMinMax(s fpSem, f fpFormat) {
 	})
 	b.fpSelect(s, f)
 	done = a.pos()
-	b.fpStore(s.rd, rdx)
+	a.movRR(true, rax, rdx)
 }
 
 // ---- comparisons --------------------------------------------------------
@@ -797,7 +804,7 @@ func (b *xbuilder) tieAway(f fpFormat, d, src, r xreg) {
 	a.patch32(small, a.pos())
 }
 
-// fpRoundInt emits FRINTN, P, M, Z, A, X, I of r10.
+// fpRoundInt computes FRINTN, P, M, Z, A, X, I of r10 into rax.
 func (b *xbuilder) fpRoundInt(s fpSem, f fpFormat) {
 	a := &b.a
 	var start, back int
@@ -822,15 +829,14 @@ func (b *xbuilder) fpRoundInt(s fpSem, f fpFormat) {
 	})
 	back = a.pos()
 	b.fromX(f, rax, 0)
-	b.fpStore(s.rd, rax)
 }
 
 // ---- conversions to and from integers -----------------------------------
 
-// fpToInt emits FCVT{N,P,M,Z,A}{S,U} of r10 to a general register: the
-// value as a double in XMM0, rounded to integral in XMM1 (but toward
-// zero, which CVTTSD2SI does), and out of range (or a NaN) saturated with
-// IOC alone; in range, IXC if inexact.
+// fpToInt computes FCVT{N,P,M,Z,A}{S,U} of r10 into rax: the value as
+// a double in XMM0 (times 2^fbits for a fixed-point one), rounded to
+// integral in XMM1 (but toward zero, which CVTTSD2SI does), and out of
+// range (or a NaN) saturated with IOC alone; in range, IXC if inexact.
 func (b *xbuilder) fpToInt(s fpSem, f fpFormat) {
 	a := &b.a
 	d := formatOf(true)
@@ -843,6 +849,18 @@ func (b *xbuilder) fpToInt(s fpSem, f fpFormat) {
 	b.toX(f, 0, r10)
 	if !s.double {
 		a.arithS(false, sseCvt, 0, 0) // exact
+	}
+	if s.fbits > 0 {
+		// Times 2^fbits, exactly: not of a magnitude of 2^960 or more (out
+		// of range anyway), which the product could overflow.
+		b.fromX(d, rax, 0)
+		a.shiftRI(true, shShl, rax, 1)
+		b.cmpConst(d, rax, scale(d, 960)<<1, rcx)
+		big := a.jcc(ccAE)
+		a.movImm(rax, scale(d, int(s.fbits)))
+		b.toX(d, 1, rax)
+		a.arithS(true, sseMul, 0, 1)
+		a.patch32(big, a.pos())
 	}
 	// XMM1 = the value rounded (XMM0's for rounding toward zero).
 	b.fromX(d, rdi, 0) // the double's bits
@@ -909,7 +927,6 @@ func (b *xbuilder) fpToInt(s fpSem, f fpFormat) {
 		a.cvtts2si(true, true, rax, 1)
 	}
 	back = a.pos()
-	b.set(s.rd, false, s.sf, rax)
 }
 
 // fpSaturate is fpToInt's out-of-line code for a value out of range or
@@ -942,12 +959,12 @@ func (b *xbuilder) fpSaturate(s fpSem, n int, back int) {
 	b.jmpTo(back)
 }
 
-// fpFromInt emits SCVTF, UCVTF of a general register, rounded as FPCR
-// says (MXCSR).
+// fpFromInt computes SCVTF, UCVTF of rax (a 64-bit or, !sf, 32-bit
+// integer) into rax, rounded as FPCR says (MXCSR), divided by 2^fbits for
+// a fixed-point one.
 func (b *xbuilder) fpFromInt(s fpSem) {
 	a := &b.a
 	f := formatOf(s.double)
-	b.get(rax, s.rn, false)
 	switch {
 	case !s.sf && s.unsigned:
 		a.movRR(false, rax, rax)
@@ -973,8 +990,21 @@ func (b *xbuilder) fpFromInt(s fpSem) {
 	} else {
 		a.cvtsi2s(s.double, true, 0, rax)
 	}
+	if s.fbits > 0 {
+		// Exact: the result is normal (at least 2^-64 in magnitude), or 0.
+		a.movImm(rax, scale(f, -int(s.fbits)))
+		b.toX(f, 1, rax)
+		a.arithS(s.double, sseMul, 0, 1)
+	}
 	b.fromX(f, rax, 0)
-	b.fpStore(s.rd, rax)
+}
+
+// scale is the bits of 2^n in format f (a normal number).
+func scale(f fpFormat, n int) uint64 {
+	if f.double {
+		return uint64(1023+n) << 52
+	}
+	return uint64(127+n) << 23
 }
 
 func f64bits(v float64) uint64 { return math.Float64bits(v) }

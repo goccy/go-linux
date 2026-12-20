@@ -55,25 +55,41 @@ func (a *xasm) movdquStore(m mem, x xreg) { a.xmmMem(0xf3, false, []byte{0x7f}, 
 // pmovmskb: r = the top bit of each of x's bytes.
 func (a *xasm) pmovmskb(r, x xreg) { a.xmmOp(0x66, false, []byte{0xd7}, r, x) }
 
-// x86AdvOK says whether the amd64 translator computes instruction s.
+// x86AdvOK says whether the amd64 translator computes instruction s:
+// all but where the host lacks what the SSE forms need.
 func x86AdvOK(s advSem) bool {
-	switch s.op {
-	case advPmul, advSqdmulh, advSqrdmulh, advSshl, advUshl, advSqshl, advUqshl, advSrshl, advUrshl, advSqrshl, advUqrshl:
-		return false
-	case advSmax, advUmax, advSmin, advUmin, advSabd, advUabd, advSaba, advUaba, advMul, advMla, advMls:
-		// SSE4.1's PMAXSB, PMAXUW, PMULLD ... (the rest have no 8- or
-		// 32-bit forms before it).
-		if !x86SSE41 {
-			return false
+	switch {
+	case s.op == advTbl:
+		return x86SSSE3
+	case advSSEForm(s):
+		switch s.op {
+		case advSmax, advUmax, advSmin, advUmin, advSabd, advUabd, advSaba, advUaba, advMul, advMla, advMls:
+			// SSE4.1's PMAXSB, PMAXUW, PMULLD ... (the rest have no 8- or
+			// 32-bit forms before it).
+			if !x86SSE41 {
+				return false
+			}
 		}
-		if s.pair && !x86SSSE3 {
-			return false
-		}
-	}
-	if s.pair && !x86SSSE3 {
-		return false
+		return !s.pair || x86SSSE3
 	}
 	return true
+}
+
+// advSSEForm says whether s runs on SSE (advSSE, or advLanes for some
+// of 32 and 64 bits): the three same operations but the shifts by
+// register, PMUL and the doubling multiplies. The rest run in general
+// registers (x86advgen.go).
+func advSSEForm(s advSem) bool {
+	if s.byElem {
+		return false
+	}
+	switch s.op {
+	case advAdd, advSub, advSqadd, advUqadd, advSqsub, advUqsub, advCmgt, advCmhi, advCmge, advCmhs, advCmeq, advCmtst,
+		advShadd, advUhadd, advSrhadd, advUrhadd, advShsub, advUhsub,
+		advSmax, advUmax, advSmin, advUmin, advSabd, advUabd, advSaba, advUaba, advMul, advMla, advMls:
+		return true
+	}
+	return false
 }
 
 // xconst puts the 128-bit value hi:lo in XMM x. Uses rax and XMM t.
@@ -108,7 +124,13 @@ func (b *xbuilder) advInsn(s advSem) {
 		b.advCopy(s)
 	case advAddv, advAddlv, advMaxv, advMinv:
 		b.advAcross(s)
+	case advTbl:
+		b.advTbl(s)
 	default:
+		if !advSSEForm(s) {
+			b.advGen(s)
+			return
+		}
 		if s.size >= 2 && s.saturates() || s.size == 3 && s.op != advAdd && s.op != advSub {
 			b.advLanes(s)
 			return

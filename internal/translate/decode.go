@@ -342,6 +342,10 @@ func decodeSIMD(i *insn) {
 		}
 		return
 	}
+	if _, ok := decodeAdvFP(w); ok {
+		i.copy()
+		return
+	}
 	switch {
 	case w&0x9f20fc00 == 0x0e201c00: // AdvSIMD logical: AND, BIC, ORR, ORN, EOR, BSL, BIT, BIF
 		i.copy()
@@ -431,9 +435,10 @@ func decodeFP(i *insn) bool {
 
 // fpEnvWord says whether instruction w (one decode accepts) depends on
 // FPCR or sets FPSR's flags: floating-point arithmetic, comparisons,
-// conversions and rounding, MRS and MSR of FPCR and FPSR, and the
-// saturating AdvSIMD integer operations (QC). Moves of bits (FMOV, FABS,
-// FNEG, FCSEL, vector logic) and other integer operations do neither. A block runs
+// conversions and rounding, scalar and vector, MRS and MSR of FPCR and
+// FPSR, and the saturating AdvSIMD integer operations (QC). Moves of bits
+// (FMOV, FABS, FNEG, FCSEL, vector logic) and other integer operations do
+// neither. A block runs
 // such an instruction only with the guest's FPCR and FPSR in the host's
 // (stubFPLoad).
 func fpEnvWord(w uint32) bool {
@@ -451,6 +456,9 @@ func fpEnvWord(w uint32) bool {
 	}
 	if s, ok := decodeAdv(w); ok {
 		return s.saturates() // FPSR.QC
+	}
+	if s, ok := decodeAdvFP(w); ok {
+		return s.envDependent()
 	}
 	return false
 }

@@ -82,9 +82,12 @@ func x86Translatable(i insn) bool {
 			_, ok = decodeFPSem(i.word)
 		}
 		if !ok {
-			var s advSem
-			s, ok = decodeAdv(i.word)
-			ok = ok && x86AdvOK(s)
+			if s, adv := decodeAdv(i.word); adv {
+				return x86AdvOK(s)
+			}
+			var s afSem
+			s, ok = decodeAdvFP(i.word)
+			ok = ok && x86AdvFPOK(s)
 		}
 		return ok
 	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
@@ -517,9 +520,11 @@ func (b *xbuilder) insn(i insn) bool {
 			b.vecInsn(v)
 		} else if f, ok := decodeFPSem(i.word); ok {
 			b.fpInsn(f)
-		} else {
-			s, _ := decodeAdv(i.word)
+		} else if s, ok := decodeAdv(i.word); ok {
 			b.advInsn(s)
+		} else {
+			s, _ := decodeAdvFP(i.word)
+			b.afInsn(s)
 		}
 	case opNOP:
 	case opADR:
