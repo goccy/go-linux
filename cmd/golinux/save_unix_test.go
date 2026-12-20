@@ -4,8 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-linux/internal/ocitest"
 	"github.com/goccy/go-linux/oci"
@@ -177,46 +178,27 @@ func TestSaveWritesToSpecialFiles(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
+	// Open both ends in blocking mode, in separate processes so either
+	// open can be interrupted if the other process fails to reach it.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	reader := exec.CommandContext(ctx, "cat", fifo)
+	var data, readLog bytes.Buffer
+	reader.Stdout, reader.Stderr = &data, &readLog
+	if err := reader.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer closing(reader)
-	// Keep a writer open until the command exits so the reader cannot see EOF early.
-	writer, err := os.OpenFile(fifo, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if writer != nil {
-			closing(writer)
-		}
-	}()
-	type result struct {
-		data []byte
-		err  error
-	}
-	read := make(chan result, 1)
-	go func() {
-		data, err := io.ReadAll(reader)
-		read <- result{data, err}
-	}()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "save", "-o", fifo, layout)
+	cmd := exec.CommandContext(ctx, os.Args[0], "save", "-o", fifo, layout)
 	cmd.Env = append(os.Environ(), asCommand+"=1")
-	log, runErr := cmd.CombinedOutput()
-	closeErr := writer.Close()
-	writer = nil
-	if closeErr != nil {
-		t.Fatal(closeErr)
+	log, writeErr := cmd.CombinedOutput()
+	if writeErr != nil {
+		cancel()
 	}
-	if runErr != nil {
-		t.Fatalf("save to FIFO: %v: %s", runErr, log)
+	readErr := reader.Wait()
+	if writeErr != nil || readErr != nil {
+		t.Fatalf("save to FIFO: writer: %v: %s; reader: %v: %s", writeErr, log, readErr, readLog.String())
 	}
-	got := <-read
-	if got.err != nil {
-		t.Fatal(got.err)
-	}
-	if got := string(got.data); got != stdout {
+	if data.String() != stdout {
 		t.Error("the FIFO did not receive the same image as standard output")
 	}
 	if info, err := os.Lstat(fifo); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
