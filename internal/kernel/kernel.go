@@ -154,7 +154,7 @@ func New(cfg Config) (*Kernel, error) {
 	if k.cpu, err = takeGuestCPU(k, mod); err != nil {
 		return nil, err
 	}
-	if grow := (size - linuxwasm2go.InitialMemoryBytes) / pageSize; linuxwasm2go.GrowMemory(mod, int32(grow)) < 0 {
+	if grow := (size - linuxwasm2go.InitialMemoryBytes) / pageSize; linuxwasm2go.GrowMemory(mod, int64(grow)) < 0 {
 		k.cpu.release()
 		return nil, fmt.Errorf("kernel: cannot give the guest %d bytes of memory", size)
 	}
@@ -162,9 +162,21 @@ func New(cfg Config) (*Kernel, error) {
 	return k, nil
 }
 
+// maxMemoryBytes is the most memory the kernel can be given: the maximum
+// its memory declares (64 GiB, which linux-wasm's build sets in place of
+// the 16 GiB unkernel's link gives a wasm64 kernel), which the module
+// states only once made (base.Module.MaxMem,
+// checked by a test). Asked for more, New refuses before it makes the
+// module, whose memory a host without a guarded reservation (Windows)
+// would allocate at the size asked.
+const maxMemoryBytes = 64 << 30
+
 func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 	if cfg.MemoryBytes < linuxwasm2go.InitialMemoryBytes {
 		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is below the kernel image size %d", cfg.MemoryBytes, uint64(linuxwasm2go.InitialMemoryBytes))
+	}
+	if cfg.MemoryBytes > maxMemoryBytes {
+		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is more than the kernel's memory can have, %d", cfg.MemoryBytes, uint64(maxMemoryBytes))
 	}
 	size := (cfg.MemoryBytes + pageSize - 1) / pageSize * pageSize
 	if len(cfg.Disks) > maxDisks {

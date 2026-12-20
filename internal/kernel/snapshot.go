@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/goccy/linuxwasm2go"
@@ -47,6 +49,13 @@ type Snapshot struct {
 	// Network says whether the kernel had a network device. A restore
 	// needs the same: the kernel keeps the drivers it booted with.
 	Network bool
+
+	// image is the memory as a file, which the first Restore writes and
+	// every restored kernel maps copy-on-write: the kernels share the
+	// pages none of them has written. A snapshot's fields are not changed
+	// once it has been restored.
+	image     *base.SharedImage
+	imageOnce sync.Once
 }
 
 // PageRun is a run of consecutive guest pages of a Snapshot.
@@ -244,7 +253,7 @@ func (s *Snapshot) Validate() error {
 	if s.Kernel != linuxwasm2go.KernelDigest {
 		return fmt.Errorf("kernel: the snapshot was saved by another kernel build (%.12s, this one is %.12s)", s.Kernel, linuxwasm2go.KernelDigest)
 	}
-	if s.MemoryBytes < linuxwasm2go.InitialMemoryBytes || s.MemoryBytes%pageSize != 0 {
+	if s.MemoryBytes < linuxwasm2go.InitialMemoryBytes || s.MemoryBytes > maxMemoryBytes || s.MemoryBytes%pageSize != 0 {
 		return fmt.Errorf("kernel: the snapshot's memory size %d is not one of this kernel", s.MemoryBytes)
 	}
 	end := uint64(0)
@@ -271,6 +280,10 @@ func (s *Snapshot) Validate() error {
 // The restored kernel sets its wall clock to the host's, continues its
 // monotonic clock from the snapshot, reseeds its random number
 // generator, and resets every AF_VSOCK connection the saved kernel had.
+//
+// Kernels restored from one snapshot share its memory copy-on-write: each
+// holds only the pages it writes. (Where the host cannot make or map an
+// image of the memory, Windows among them, each has a copy.)
 func Restore(cfg Config, s *Snapshot) (*Kernel, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
@@ -289,7 +302,7 @@ func Restore(cfg Config, s *Snapshot) (*Kernel, error) {
 	}
 	var k *Kernel
 	var mem []byte
-	mapped, err := base.MapMemory(int(s.MemoryBytes))
+	mapped, holdsPages, err := s.memory()
 	if err == nil {
 		var size uint64
 		k, size, err = newKernelBase(cfg)
@@ -297,8 +310,10 @@ func Restore(cfg Config, s *Snapshot) (*Kernel, error) {
 			base.UnmapMemory(mapped) //nolint:errcheck // returning the setup error
 			return nil, err
 		}
-		for _, run := range s.Pages {
-			copy(mapped[run.Offset:], run.Data)
+		if !holdsPages {
+			for _, run := range s.Pages {
+				copy(mapped[run.Offset:], run.Data)
+			}
 		}
 		mod, err := instantiateFromSnapshot(k, mapped, size)
 		if err != nil {
@@ -329,11 +344,39 @@ func Restore(cfg Config, s *Snapshot) (*Kernel, error) {
 		return nil, fmt.Errorf("kernel: cannot make the guest's memory: %w", err)
 	}
 	// Interrupts raised for the saved kernel are gone with their host.
-	clear(mem[uint32(linuxwasm2go.WasmHostIrqs(k.mod)):][:4])
+	clear(mem[uint64(linuxwasm2go.WasmHostIrqs(k.mod)):][:4])
 	if s.Vsock.Ready {
 		k.vsock.host.GuestReady(s.Vsock.GuestCID, s.Vsock.MaxPacket)
 	}
 	k.start = time.Now().Add(-time.Duration(s.MonotonicNs))
 	k.entry = linuxwasm2go.KwResume
 	return k, nil
+}
+
+// memory returns the memory of a kernel restored from s, a mapping of
+// the runtime's: a copy-on-write mapping of s's image, which already
+// holds s's pages, or, where no image can be made (no room for its file)
+// or mapped, zeros for the caller to write them in (holdsPages false).
+// Where the host has no mappings, the error wraps errors.ErrUnsupported.
+func (s *Snapshot) memory() (mem []byte, holdsPages bool, err error) {
+	s.imageOnce.Do(func() { s.image = s.newImage() })
+	if s.image.Err() == nil {
+		if mem, err := s.image.Memory(int(s.MemoryBytes)); err == nil {
+			return mem, true, nil
+		}
+	}
+	mem, err = base.MapMemory(int(s.MemoryBytes))
+	return mem, false, err
+}
+
+// newImage writes s's memory to a new image.
+func (s *Snapshot) newImage() *base.SharedImage {
+	return base.NewSharedMemoryImage(int(s.MemoryBytes), func(w io.WriterAt) error {
+		for _, run := range s.Pages {
+			if _, err := w.WriteAt(run.Data, int64(run.Offset)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

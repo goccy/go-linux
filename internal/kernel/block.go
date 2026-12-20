@@ -113,7 +113,7 @@ func (d *devices) Wasm_driver_block_submit(m *base.Module, reqPtr int64) int32 {
 		return eio
 	}
 	offset := int64(sector * blockSectorSize)
-	for i := uint32(0); i < segs; i++ {
+	for i := range uint64(segs) {
 		seg := list[i*blockSegSize:]
 		buf, ok := guestBytes(mem, binary.LittleEndian.Uint64(seg), binary.LittleEndian.Uint64(seg[8:]))
 		if !ok {

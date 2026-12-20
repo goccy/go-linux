@@ -296,6 +296,15 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 		c.FlushAll()
 	}
 	c.mem = mem
+	if regs+regsV+512 > uint64(len(mem)) || regs&15 != 0 {
+		panic(fmt.Sprintf("translate: struct kw_regs at %#x is outside the memory", regs))
+	}
+	// Entry reads the pc as a branch does, kwemu's also before it stops
+	// at once for the budget or an interrupt: struct kw_regs never holds
+	// a tagged pc after kw_run.
+	if pc := c.le64(regs + regsPC); untag(pc) != pc {
+		c.put64(regs+regsPC, untag(pc))
+	}
 	left := c.le64(cpu + cpuBudget)
 	if left == 0 {
 		return c.event(cpu, evBudget, left)
@@ -305,9 +314,6 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 		return c.event(cpu, evInterrupt, left)
 	}
 	c.st.misc[miscIRQ] = uint64(irq)
-	if regs+regsV+512 > uint64(len(mem)) || regs&15 != 0 {
-		panic(fmt.Sprintf("translate: struct kw_regs at %#x is outside the memory", regs))
-	}
 	c.st.misc[miscVRegs] = uint64(c.base) + regs + regsV
 	c.loadRegs(regs)
 	// The kernel closes the exclusive monitor before it returns to the
@@ -463,11 +469,17 @@ func bytesOf[T any](p *T) []byte {
 
 func (c *CPU) loadRegs(regs uint64) {
 	copy(bytesOf(&c.st.regs), c.mem[regs:]) // x0-x30, sp
-	c.pc = c.le64(regs + regsPC)
+	c.pc = c.le64(regs + regsPC)            // untagged on entry (Run)
 	c.nzcv = uint64(c.le32(regs + regsNZCV))
 	c.st.misc[miscNZCV] = c.nzcv
 	c.st.misc[miscTPIDR] = c.le64(regs + regsTPIDR)
 }
+
+// untag is the address a branch to target reaches, as kwemu's BR, BLR,
+// RET and kw_run's entry read it (include/kw_emu.h): Linux sets
+// TCR_EL1.TBI0 and clears TBI1, so the top byte of an address whose bit
+// 55 is clear reads as zero, and one whose bit 55 is set is kept whole.
+func untag(target uint64) uint64 { return target & uint64(int64(target<<8)>>8) }
 
 func (c *CPU) storeRegs(regs uint64) {
 	copy(c.mem[regs:], bytesOf(&c.st.regs))

@@ -217,9 +217,14 @@ type ProcessConfig struct {
 
 // Limits bounds a machine.
 type Limits struct {
-	// MemoryBytes is the machine's RAM. Zero is DefaultMemoryBytes. The
-	// kernel never gets more, and the host commits it only as the guest
-	// touches it.
+	// MemoryBytes is the machine's RAM, at most 64 GiB (the maximum the
+	// kernel's 64-bit memory declares). Zero is
+	// DefaultMemoryBytes. The kernel never gets more, and the host
+	// commits it only as the guest touches it, except on Windows, where
+	// the host commits all of it when the machine is made: there a size
+	// the system cannot commit ends the process. On Linux, under its
+	// default overcommit policy, New refuses a size above the host's RAM
+	// and swap.
 	MemoryBytes uint64
 	// ExecTimeout, if non-zero, bounds the wall-clock time of one Exec or
 	// Cmd.Run: a program still running at the deadline is hung up.

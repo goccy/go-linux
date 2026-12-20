@@ -29,7 +29,7 @@ func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if before, ok := addressSpace(t); ok {
 		// Where the process's address space can be read (Linux), it
-		// is: a kernel that keeps its reservation (4 GiB and more) after
+		// is: a kernel that keeps its reservation (its memory and a guard) after
 		// Close shows in it at once, whatever the address space holds
 		// (256 TiB of 64-bit ARM's, 128 TiB of x86-64's).
 		const count = 50
@@ -43,16 +43,18 @@ func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
 			}
 		}
 		after, _ := addressSpace(t)
-		// A GiB a kernel at most, a fourth of a reservation that stays.
+		// A GiB a kernel at most, about a quarter of a reservation that
+		// stays.
 		if grown := int64(after) - int64(before); grown > count<<30 {
 			t.Errorf("the address space grew by %d GiB over %d kernels made and closed", grown>>30, count)
 		}
 		return
 	}
 	// Elsewhere it runs out: the address space of a 64-bit host (128
-	// TiB at most for a process there) holds fewer reservations of 8 GiB
-	// than this.
-	for range 17000 {
+	// TiB at most for a process there) holds fewer reservations of 128
+	// MiB and a guard than this.
+	const reservation = 128<<20 + 1<<32 + 1<<16
+	for range 128<<40/reservation + 1000 {
 		k, err := kernel.New(kernel.Config{MemoryBytes: 128 << 20})
 		if err != nil {
 			t.Fatal(err)

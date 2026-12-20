@@ -127,6 +127,15 @@ func (a *asm) ubfx(d, n reg, lsb, width uint32) {
 	a.emit(0xd3400000 | lsb<<16 | (lsb+width-1)<<10 | uint32(n)<<5 | uint32(d))
 }
 
+// sbfx emits SBFX Xd, Xn, #lsb, #width.
+func (a *asm) sbfx(d, n reg, lsb, width uint32) {
+	// SBFM Xd, Xn, #lsb, #(lsb+width-1)
+	a.emit(0x93400000 | lsb<<16 | (lsb+width-1)<<10 | uint32(n)<<5 | uint32(d))
+}
+
+// andReg emits AND Xd, Xn, Xm.
+func (a *asm) andReg(d, n, m reg) { a.emit(0x8a000000 | uint32(m)<<16 | uint32(n)<<5 | uint32(d)) }
+
 // movz emits MOVZ Xd, #imm16, LSL #(16*hw).
 func (a *asm) movz(d reg, imm16 uint32, hw uint32) {
 	a.emit(0xd2800000 | hw<<21 | imm16<<5 | uint32(d))

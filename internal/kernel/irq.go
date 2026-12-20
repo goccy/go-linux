@@ -42,6 +42,6 @@ func (k *Kernel) deliverIRQs() {
 	if bits == 0 {
 		return
 	}
-	word := k.mod.Memory[uint32(linuxwasm2go.WasmHostIrqs(k.mod)):]
+	word := k.mod.Memory[uint64(linuxwasm2go.WasmHostIrqs(k.mod)):]
 	binary.LittleEndian.PutUint32(word, binary.LittleEndian.Uint32(word)|bits)
 }

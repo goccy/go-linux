@@ -147,6 +147,20 @@ func (s *Snapshot) MemoryBytes() uint64 { return s.kernel.MemoryBytes }
 // The restored guest's wall clock is the host's and its random number
 // generator is reseeded, so two machines restored from one Snapshot do
 // not share their random numbers.
+//
+// Machines restored from one Snapshot share its memory: a page stays
+// shared until the machine writes it, so a restored machine costs the
+// memory it changes, not the memory it saved. The first Restore of a
+// Snapshot writes the memory to a temporary file for this (in the
+// directory os.TempDir names, removed from it at once), which lives as
+// long as the Snapshot or a machine restored from it: a Snapshot kept
+// after a Restore holds its memory twice, in itself and in the file
+// (which is RAM where that directory is a tmpfs). Machines restored from
+// different Snapshots share nothing. Where the file cannot be written
+// (the directory has no room), where the host cannot map it (Windows;
+// Linux other than on amd64, arm64, riscv64 and loong64), and for a
+// Snapshot whose memory is in use in more than a few places far apart,
+// each machine has a copy of its own.
 func Restore(s *Snapshot, config Config) (*Machine, error) {
 	return boot(config, s, hostEgress)
 }

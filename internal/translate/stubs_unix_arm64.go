@@ -16,7 +16,9 @@ package translate
 // dispatch (x17 = guest pc): exit with exitIRQ if the interrupt word
 // is set; branch to pc's translation if pc is word-aligned and below
 // 2^48 and the jump cache has it in the current epoch, else exit with
-// exitLookup.
+// exitLookup. The pc it exits with, or looks up again, is the address
+// the branch reaches (untag: a top byte under a clear bit 55 reads as
+// zero, as kwemu's BR, BLR and RET read it).
 //
 // unlinked (x17 = a link slot's number): what a link slot holds until
 // its block is linked: dispatch to the slot's pc, and on a hit link the
@@ -39,6 +41,12 @@ var homeSingles = []uint32{23, 30}
 func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	var a asm
 	regs := func() { a.subImm(t0, regS, 256) }
+	// untag sets d to the address a branch to n reaches (untag); d may
+	// be n. Uses t3.
+	untag := func(d, n reg) {
+		a.sbfx(t3, n, 0, 56)
+		a.andReg(d, n, t3)
+	}
 
 	// entry
 	entry = a.pos()
@@ -125,7 +133,9 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		// and its tag (state.go, jumpTag) could be another's: bits 48-63
 		// mix with the epoch's (an old epoch's entry would match), and
 		// an aligned pc's tag has bits 0-1 clear, so that none is
-		// invalidTag. Go looks it up (and kwemu faults).
+		// invalidTag. Such a pc is looked up again untagged, and if
+		// untagging changes nothing Go looks it up (and kwemu faults).
+		lookup := a.pos()
 		a.andHighOrLow(t0, t1)
 		high := a.pos()
 		a.cbnz(true, t0, 0)
@@ -175,10 +185,24 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		a.cbnz(true, t3, 0)
 		hit()
 		a.patch(miss, a.pos())
+		toLookup := a.pos()
+		a.b(0)
+		// A pc of 2^48 or more, or not word-aligned: a tagged one (rare:
+		// OCaml 5 marks return addresses with bit 60) is looked up again
+		// untagged, any other exits.
 		a.patch(high, a.pos())
+		untag(t0, t1)
+		a.eorLSR(t2, t0, t1, 0)
+		same := a.pos()
+		a.cbz(true, t2, 0)
+		a.movReg(t1, t0)
+		a.b(lookup - a.pos())
+		a.patch(same, a.pos())
+		a.patch(toLookup, a.pos())
 		a.movz(t0, exitLookup, 0)
 		a.b(offs[stubExit] - a.pos())
 		a.patch(irq, a.pos())
+		untag(t1, t1)
 		a.movz(t0, exitIRQ, 0)
 		a.b(offs[stubExit] - a.pos())
 	}

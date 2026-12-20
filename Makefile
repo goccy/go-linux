@@ -1,8 +1,8 @@
 # The unkernel release the test images come from; it matches the kernel
 # bundle github.com/goccy/linuxwasm2go carries.
-UNKERNEL_RELEASE ?= v0.3.0-261207-8a09fc1
+UNKERNEL_RELEASE ?= v0.3.0-261211-8c60aa6
 UNKERNEL_URL     := https://github.com/pithings/unkernel/releases/download/$(UNKERNEL_RELEASE)
-ALPINE_SHA256    := 8ed3ab20d0e2124f5e77d530c72688c4d2bdd0e092e1febac06e3379dff5cc23
+ALPINE_SHA256    := 562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc
 
 # Project tools run through tools/go.mod, so that a contributor and a CI
 # runner use the same version; never through an ambient PATH.
