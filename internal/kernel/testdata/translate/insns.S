@@ -396,15 +396,24 @@ body:
 	DUMP
 
 	// ---- exclusive loads and stores of one register, and CLREX ----
+	// A store-exclusive may fail with nothing in the way (an interrupt
+	// between it and its load closes the monitor, in kwemu as in
+	// translated code, at times that differ): those that pass retry, up
+	// to RETRY times (x28 counts), from the same state.
+	.equ	RETRY, 1000
 	adr	x0, data
 	add	x0, x0, #256
 	movz	x1, #0x1122
-	str	x1, [x0]
 	add	x6, x0, #8
+	mov	x28, #RETRY
+1:	str	x1, [x0]
 	ldaxr	x2, [x0]
 	add	x2, x2, #1
 	stlxr	w3, x2, [x0]		// passes: w3 = 0
-	ldxr	w4, [x0]
+	cbz	w3, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldxr	w4, [x0]
 	stxr	w5, w1, [x6]		// another address: fails
 	stxr	w7, w1, [x0]		// the monitor closed by the failure: fails
 	ldxrh	w8, [x0]
@@ -412,16 +421,28 @@ body:
 	ldxrb	w10, [x0]
 	clrex
 	stxrb	w11, w10, [x0]		// closed by CLREX: fails
-	ldxr	x12, [x0]
+	mov	x28, #RETRY
+1:	ldxr	x12, [x0]
 	stxr	w13, xzr, [x0]		// passes: stores 0
-	ldr	x14, [x0]
-	ldaxrh	w15, [x6]
+	cbz	w13, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldr	x14, [x0]
+	mov	x28, #RETRY
+1:	ldaxrh	w15, [x6]
 	stlxrh	w16, w1, [x6]		// passes
-	ldr	x17, [x6]
-	mov	x20, x0
+	cbz	w16, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldr	x17, [x6]
+	mov	x28, #RETRY
+1:	mov	x20, x0
 	ldxr	x20, [x20]		// Rt = Rn: the monitor keeps the address
 	stxr	w21, x1, [x0]		// passes
-	DUMP
+	cbz	w21, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	DUMP
 
 	// ---- ordered loads and stores (LDAR, STLR), every size ----
 	adr	x0, data
@@ -447,10 +468,14 @@ body:
 	stlr	x1, [sp]		// sp as the base
 	ldar	x11, [sp]
 	mov	sp, x10
-	ldxr	x12, [x0]		// an ordered store leaves the monitor open
+	mov	x28, #RETRY
+1:	ldxr	x12, [x0]		// an ordered store leaves the monitor open
 	stlr	xzr, [x6]
 	stxr	w13, x1, [x0]		// passes
-	ldar	x14, [x6]
+	cbz	w13, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldar	x14, [x6]
 	DUMP
 
 	// pairs, and mixed sizes
@@ -458,19 +483,39 @@ body:
 	add	x0, x0, #512
 	movz	x1, #0x3344
 	movk	x1, #0x5566, lsl #48
-	stp	x1, x1, [x0]
+	mov	x28, #RETRY
+1:	stp	x1, x1, [x0]
 	ldxp	x2, x3, [x0]
 	add	x2, x2, #1
 	stxp	w4, x3, x2, [x0]	// passes
-	ldaxp	w5, w6, [x0]
+	cbz	w4, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	mov	x28, #RETRY
+1:	ldaxp	w5, w6, [x0]
 	stlxp	w7, w6, w5, [x0]	// passes: one word
-	ldxr	x8, [x0]
+	cbz	w7, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	mov	x28, #RETRY
+1:	ldxr	x8, [x0]
 	stxp	w9, w1, w8, [x0]	// the same 8 bytes: passes
-	ldxp	w10, w11, [x0]
+	cbz	w9, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	mov	x28, #RETRY
+1:	ldxp	w10, w11, [x0]
 	stxr	w12, x1, [x0]		// the same 8 bytes: passes
-	ldxp	x13, x14, [x0]
+	cbz	w12, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	mov	x28, #RETRY
+1:	ldxp	x13, x14, [x0]
 	stxp	w15, w1, w1, [x0, #0]	// 16 bytes: passes
-	ldxr	w16, [x0]
+	cbz	w15, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldxr	w16, [x0]
 	stxp	w17, w1, w1, [x0]	// another size: fails
 	ldxp	x19, x19, [x0]		// Rt = Rt2: Rt2 wins
 	ldp	x20, x21, [x0]
@@ -479,12 +524,20 @@ body:
 	mov	x6, sp
 	sub	sp, sp, #32
 	stp	x1, x1, [sp]
-	ldxr	x1, [sp]
+	mov	x28, #RETRY
+1:	ldxr	x1, [sp]
 	add	x1, x1, #2
 	stxr	w2, x1, [sp]
-	ldaxp	x3, x4, [sp]
+	cbz	w2, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	mov	x28, #RETRY
+1:	ldaxp	x3, x4, [sp]
 	stlxp	w5, x4, x3, [sp]
-	ldp	x7, x8, [sp]
+	cbz	w5, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldp	x7, x8, [sp]
 	mov	sp, x6
 	DUMP
 
@@ -572,10 +625,15 @@ body:
 	mov	sp, x10
 	ldar	x12, [x0]
 	ldarb	w13, [x6]
+	mov	x28, #RETRY
+1:	str	x12, [x0]
 	ldxr	x14, [x0]		// an atomic store leaves the monitor open
 	stadd	x2, [x0]
 	stxr	w15, x1, [x0]		// passes
-	ldr	x16, [x0]
+	cbz	w15, 2f
+	subs	x28, x28, #1
+	b.ne	1b
+2:	ldr	x16, [x0]
 	DUMP
 
 	// ---- SIMD&FP loads and stores of every size and mode ----

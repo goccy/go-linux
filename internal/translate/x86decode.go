@@ -366,7 +366,8 @@ var sse38 = map[byte]uint8{
 	0x00: 0,                            // PSHUFB
 	0x3c: 1, 0x3e: 1, 0x3d: 1, 0x3f: 1, // PMAXSB, UW, SD, UD
 	0x38: 1, 0x3a: 1, 0x39: 1, 0x3b: 1, // PMINSB, UW, SD, UD
-	0x40: 1, // PMULLD
+	0x40: 1,                            // PMULLD
+	0xdb: 2, 0xdc: 2, 0xdd: 2, 0xdf: 2, // AESIMC, AESENC, AESENCLAST, AESDECLAST (AES-NI)
 }
 
 // decodeSSE decodes the SSE and FMA instructions x86asm.go makes for
@@ -469,6 +470,7 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	)
 	gen := none
 	shiftImm := false
+	var op3a byte // 66 0F 3A's opcode
 	switch {
 	case prefix == 0x66 && (sseInt[op] || op == 0x6f): // 6F: MOVDQA xmm, xmm
 		i.op = xSSE
@@ -477,7 +479,7 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 			return xinsn{}, false, true
 		}
 		need, ok := sse38[code[q]]
-		if !ok || need == 0 && !x86SSSE3 || need == 1 && !x86SSE41 {
+		if !ok || need == 0 && !x86SSSE3 || need == 1 && !x86SSE41 || need == 2 && !x86AES {
 			return xinsn{}, false, true
 		}
 		q++
@@ -500,9 +502,22 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	case (prefix == 0 || prefix == 0x66) && (op == 0x2e || op == 0x2f):
 		i.op = xSSEFlags
 	case prefix == 0x66 && op == 0x3a:
-		if !x86SSE41 || !at(1) || (code[q] != 0x0a && code[q] != 0x0b) {
+		// ROUNDSS, ROUNDSD (SSE4.1); PCLMULQDQ of the low or high halves.
+		switch {
+		case !at(1):
+			return i, false, true
+		case code[q] == 0x0a || code[q] == 0x0b:
+			if !x86SSE41 {
+				return i, false, true
+			}
+		case code[q] == 0x44:
+			if !x86PCLMUL {
+				return i, false, true
+			}
+		default:
 			return i, false, true
 		}
+		op3a = code[q]
 		q++
 		i.op = xSSE
 	case prefix == 0:
@@ -561,14 +576,16 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	if i.op == xSSEToGen && gen == genRM {
 		i.reg = i.rm // the general register written
 	}
+	rounds := false
 	if op == 0x3a {
-		if !at(1) || code[q] > 15 {
+		rounds = op3a != 0x44
+		if !at(1) || rounds && code[q] > 15 || !rounds && code[q] != 0x00 && code[q] != 0x11 {
 			return xinsn{}, false, true
 		}
 		q++
 	}
 	// Floating point: arithmetic, conversions, compares, ROUNDS.
-	i.mxcsr = prefix == 0xf2 || prefix == 0xf3 || op == 0x2e || op == 0x2f || op == 0x3a
+	i.mxcsr = prefix == 0xf2 || prefix == 0xf3 || op == 0x2e || op == 0x2f || rounds
 	i.len = q - p
 	return i, true, true
 }

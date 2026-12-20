@@ -115,8 +115,8 @@ var templates = []struct{ fixed, mask uint32 }{
 	{0xd50b7420, 0xffffffe0}, // DC ZVA
 	{0x10000000, 0x1f000000}, // ADR, ADRP
 	{0x0e000c00, 0xbfe0fc00}, // DUP (general)
-	{0x38200000, 0x3f200c00}, // LSE atomic memory operations (with lseHost)
-	{0x08a07c00, 0x3fa07c00}, // CAS (with lseHost)
+	{0x38200000, 0x3f200c00}, // LSE atomic memory operations (with the host's LSE)
+	{0x08a07c00, 0x3fa07c00}, // CAS (with the host's LSE)
 	{0x089ffc00, 0x3fbffc00}, // LDAR, STLR
 }
 
@@ -940,9 +940,9 @@ func TestVerifyExitsOnTheirTestsBranch(t *testing.T) {
 // host with them: verify needs no host support.
 func withLSE(t *testing.T) {
 	t.Helper()
-	old := lseHost
-	lseHost = true
-	t.Cleanup(func() { lseHost = old })
+	old := hostISA
+	hostISA |= ISALSE
+	t.Cleanup(func() { hostISA = old })
 }
 
 // TestVerifyRefusesAtomics: verify refuses an LSE atomic access that is

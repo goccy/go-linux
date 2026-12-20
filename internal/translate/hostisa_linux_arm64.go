@@ -5,18 +5,23 @@ import (
 	"os"
 )
 
-// The auxiliary vector's AT_HWCAP and its FEAT_LSE bit (Linux's
-// arch/arm64/include/uapi/asm/hwcap.h).
-const (
-	atHWCAP      = 16
-	hwcapCRC32   = 1 << 7
-	hwcapAtomics = 1 << 8
-)
+// The auxiliary vector's AT_HWCAP and its bits of the optional features
+// (Linux's arch/arm64/include/uapi/asm/hwcap.h).
+const atHWCAP = 16
 
+var hwcapBits = map[uint64]uint64{
+	1 << 3: ISAAES, 1 << 4: ISAPMULL, 1 << 5: ISASHA1, 1 << 6: ISASHA2, 1 << 7: ISACRC32, 1 << 8: ISALSE,
+	1 << 17: ISASHA3, 1 << 21: ISASHA512,
+}
+
+// The host's optional features.
 func init() {
 	h := hwcap()
-	lseHost = h&hwcapAtomics != 0
-	crcHost = h&hwcapCRC32 != 0
+	for b, bit := range hwcapBits {
+		if h&b != 0 {
+			hostISA |= bit
+		}
+	}
 }
 
 // hwcap is the process's AT_HWCAP, or 0 if it cannot be read.

@@ -28,6 +28,10 @@ func needs(i insn) uint64 {
 		return ISALSE
 	case i.op == opCopy && i.word&0x7fe0e000 == 0x1ac04000: // CRC32B ... CRC32CX
 		return ISACRC32
+	case i.op == opCopy:
+		if s, ok := decodeCrypto(i.word); ok {
+			return s.feature
+		}
 	}
 	return 0
 }

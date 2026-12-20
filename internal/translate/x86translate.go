@@ -36,6 +36,11 @@ var x86SSE41, x86FMA bool
 // pairwise operations need (x86adv.go).
 var x86SSSE3 bool
 
+// x86AES, x86PCLMUL: the host has AES-NI and PCLMULQDQ (host_amd64.go),
+// which AESE ... AESIMC and PMULL of 64-bit elements are computed with
+// (crypto.go).
+var x86AES, x86PCLMUL bool
+
 // x86Ref is a JMP or Jcc to a stub: the rel32 at at.
 type x86Ref struct {
 	at   int
@@ -82,6 +87,9 @@ func x86Translatable(i insn) bool {
 			_, ok = decodeFPSem(i.word)
 		}
 		if !ok {
+			if s, cr := decodeCrypto(i.word); cr {
+				return x86CryptoOK(s)
+			}
 			if s, adv := decodeAdv(i.word); adv {
 				return x86AdvOK(s)
 			}
@@ -520,6 +528,8 @@ func (b *xbuilder) insn(i insn) bool {
 			b.vecInsn(v)
 		} else if f, ok := decodeFPSem(i.word); ok {
 			b.fpInsn(f)
+		} else if s, ok := decodeCrypto(i.word); ok {
+			b.cryptoInsn(s)
 		} else if s, ok := decodeAdv(i.word); ok {
 			b.advInsn(s)
 		} else {

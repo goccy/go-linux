@@ -433,21 +433,26 @@ func TestX86FMAVerifies(t *testing.T) {
 
 // FMA and ROUNDSD fault on hosts without them: refused there.
 func TestX86VerifyRefusesMissingFeatures(t *testing.T) {
-	defer func(fma, sse41 bool) { x86FMA, x86SSE41 = fma, sse41 }(x86FMA, x86SSE41)
+	defer func(fma, sse41, aes, pclmul bool) {
+		x86FMA, x86SSE41, x86AES, x86PCLMUL = fma, sse41, aes, pclmul
+	}(x86FMA, x86SSE41, x86AES, x86PCLMUL)
 	for _, c := range []struct {
 		name string
 		emit func(a *xasm)
 	}{
 		{"VFMADD231SD without FMA", func(a *xasm) { a.fma231(true, fmaAdd, 0, 1, 2) }},
 		{"ROUNDSD without SSE4.1", func(a *xasm) { a.rounds(true, 0, 1, 3) }},
+		{"AESENCLAST without AES-NI", func(a *xasm) { a.p38(aesENCLAST, 0, 2) }},
+		{"AESIMC without AES-NI", func(a *xasm) { a.p38(aesIMC, 0, 1) }},
+		{"PCLMULQDQ without PCLMULQDQ", func(a *xasm) { a.pclmulqdq(0, 1, 0x11) }},
 	} {
 		var a xasm
 		c.emit(&a)
-		x86FMA, x86SSE41 = true, true
+		x86FMA, x86SSE41, x86AES, x86PCLMUL = true, true, true, true
 		if _, ok := decodeX86(a.b, 0); !ok {
 			t.Fatalf("%s: undecodable with the feature", c.name)
 		}
-		x86FMA, x86SSE41 = false, false
+		x86FMA, x86SSE41, x86AES, x86PCLMUL = false, false, false, false
 		if _, ok := decodeX86(a.b, 0); ok {
 			t.Errorf("%s: decoded", c.name)
 		}
@@ -546,5 +551,23 @@ func TestHoleDisplacementWrap(t *testing.T) {
 		c.a.store(true, memOf(r9, 0x7ffffffc), rax)
 		c.end()
 		expectRefusedHole(t, "an 8-byte store at [V registers + 0x7ffffffc]", c.tr(1), false)
+	}
+}
+
+// PCLMULQDQ: of the low or high halves only (immediates 0x00, 0x11), on
+// XMM registers, and no MXCSR of the guest's.
+func TestX86DecodePCLMULQDQ(t *testing.T) {
+	defer func(v bool) { x86PCLMUL = v }(x86PCLMUL)
+	x86PCLMUL = true
+	for imm, want := range map[byte]bool{0x00: true, 0x11: true, 0x01: false, 0x10: false, 0x0b: false} {
+		var a xasm
+		a.pclmulqdq(0, 1, imm)
+		i, ok := decodeX86(a.b, 0)
+		if ok != want {
+			t.Errorf("PCLMULQDQ imm %#x: decoded %v", imm, ok)
+		}
+		if ok && (i.mxcsr || i.xwrite != 1 || i.xread != 3) {
+			t.Errorf("PCLMULQDQ imm %#x: %+v", imm, i)
+		}
 	}
 }

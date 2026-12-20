@@ -295,7 +295,7 @@ func decodeDPReg(i *insn) {
 			switch {
 			case opcode == 2, opcode == 3, opcode >= 8 && opcode <= 11: // UDIV, SDIV, LSLV, LSRV, ASRV, RORV
 				i.copy(fRd, fRn, fRm)
-			case opcode >= 16 && opcode <= 23 && (sf == 1) == (opcode&3 == 3) && crcHost: // CRC32B ... CRC32CX
+			case opcode >= 16 && opcode <= 23 && (sf == 1) == (opcode&3 == 3) && hostISA&ISACRC32 != 0: // CRC32B ... CRC32CX
 				i.copy(fRd, fRn, fRm)
 			}
 			return
@@ -332,6 +332,12 @@ func decodeDPReg(i *insn) {
 func decodeSIMD(i *insn) {
 	w := i.word
 	if decodeFP(i) {
+		return
+	}
+	if s, ok := decodeCrypto(w); ok {
+		if hostISA&s.feature != 0 {
+			i.copy()
+		}
 		return
 	}
 	if s, ok := decodeAdv(w); ok {
@@ -484,17 +490,13 @@ func fpEnvWord(w uint32) bool {
 	return false
 }
 
-// crcHost says whether the translator takes the guest's CRC32
-// instructions: on an arm64 host with FEAT_CRC32, which runs them, and
-// on an amd64 host, which computes them (x86dp.go). Set at start.
-var crcHost bool
-
-// lseHost says whether the translator takes the guest's LSE atomics
-// (opAtomic): on an arm64 host with FEAT_LSE, which runs them as its
-// own instructions (lse_*_arm64.go), and on an amd64 host, which reads,
-// changes and writes the memory (x86translate.go); else they are
-// kwemu's. Set at start.
-var lseHost bool
+// hostISA is the optional features (ISAAES ...) whose instructions the
+// translator takes on this host: an arm64 host's own (hostisa_*_arm64.go),
+// which run them, and on an amd64 host those it computes (host_amd64.go):
+// the LSE atomics (reading, changing and writing the memory,
+// x86translate.go), CRC32 (x86dp.go) and the crypto instructions
+// (crypto.go). Set at start.
+var hostISA uint64
 
 // isExclusive says whether w is an instruction translated code and Go
 // run against the translator's exclusive monitor (opExclusive, opCLREX),
@@ -624,7 +626,7 @@ func decodeLoadStore(i *insn) {
 		o2, l, o1 := bits(w, 23, 23), bits(w, 22, 22), bits(w, 21, 21)
 		size, rs, rt2 := bits(w, 31, 30), bits(w, 20, 16), bits(w, 14, 10)
 		if w&0x3fa07c00 == 0x08a07c00 { // CAS: size 001000 1 L 1 Rs o0 11111 Rn Rt
-			if lseHost {
+			if hostISA&ISALSE != 0 {
 				i.op = opAtomic
 				i.cas = true
 				i.size = size
@@ -703,7 +705,7 @@ func decodeLoadStore(i *insn) {
 		// LD<op> and SWP (o3 = 1, opc = 000); the rest of the o3 = 1
 		// space (LDAPR, which the kernel's kwemu raises SIGILL on, ST64B,
 		// the RCW forms) is kwemu's.
-		if !lseHost || bits(w, 15, 15) == 1 && bits(w, 14, 12) != 0 {
+		if hostISA&ISALSE == 0 || bits(w, 15, 15) == 1 && bits(w, 14, 12) != 0 {
 			return
 		}
 		i.op = opAtomic

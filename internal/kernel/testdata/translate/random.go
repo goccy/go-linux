@@ -637,6 +637,29 @@ func randomAdvInc() string {
 			"crc32" + c + "w\tw26, w0, w1", "crc32" + c + "h\tw27, w1, w0",
 		})
 	}
+	// The cryptographic instructions, of random values, some with their
+	// destination a source too.
+	for g, insns := range [][]string{{
+		"aese\tv16.16b, v0.16b", "aesd\tv17.16b, v1.16b", "aesmc\tv18.16b, v2.16b", "aesimc\tv19.16b, v3.16b",
+		"sha1c\tq20, s4, v5.4s", "sha1p\tq21, s6, v7.4s", "sha1m\tq22, s8, v9.4s", "sha1su0\tv23.4s, v10.4s, v11.4s",
+		"sha1h\ts24, s12", "sha1su1\tv25.4s, v13.4s",
+	}, {
+		"sha256h\tq16, q0, v1.4s", "sha256h2\tq17, q2, v3.4s", "sha256su0\tv18.4s, v4.4s", "sha256su1\tv19.4s, v5.4s, v6.4s",
+		"sha512h\tq20, q7, v8.2d", "sha512h2\tq21, q9, v10.2d", "sha512su0\tv22.2d, v11.2d", "sha512su1\tv23.2d, v12.2d, v13.2d",
+		"pmull\tv24.1q, v14.1d, v15.1d", "pmull2\tv25.1q, v0.2d, v1.2d",
+	}, {
+		"eor3\tv16.16b, v0.16b, v1.16b, v2.16b", "bcax\tv17.16b, v3.16b, v4.16b, v5.16b", "rax1\tv18.2d, v6.2d, v7.2d",
+		"xar\tv19.2d, v8.2d, v9.2d, #13", "xar\tv20.2d, v10.2d, v11.2d, #0", "sha256h2\tq13, q13, v14.4s",
+		"sha1c\tq14, s14, v14.4s", "aese\tv15.16b, v15.16b", "pmull2\tv0.1q, v0.2d, v0.2d", "sha512h\tq1, q1, v1.2d",
+	}} {
+		for k := range 3 {
+			var v [16][2]uint64
+			for r := range v {
+				v[r][0], v[r][1] = rng.Uint64(), rng.Uint64()
+			}
+			advGroupAsm(&b, fmt.Sprintf("crypto %d.%d", g, k), v, [9]uint64{}, insns)
+		}
+	}
 	for g := range advGroups {
 		var v [16][2]uint64
 		var ints [9]uint64

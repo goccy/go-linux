@@ -13410,6 +13410,762 @@
 	.quad	0x0
 	.quad	0x9cc3395714d012d
 3:
+	// crypto 0.0
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	aese	v16.16b, v0.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	aesd	v17.16b, v1.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	aesmc	v18.16b, v2.16b
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	aesimc	v19.16b, v3.16b
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha1c	q20, s4, v5.4s
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha1p	q21, s6, v7.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1m	q22, s8, v9.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha1su0	v23.4s, v10.4s, v11.4s
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	sha1h	s24, s12
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha1su1	v25.4s, v13.4s
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x4d8b7564c5677a5a, 0xdef2c035ae1ca88
+	.quad	0x6d5f50935ce99bdd, 0xb6501f1116f0e27f
+	.quad	0x9275902838a39bb6, 0xf062b53496d64e7
+	.quad	0x464a07f5593fdba1, 0x2ab495983b8eb00f
+	.quad	0x533be7907ef4afb8, 0x28a3dcc11a680d50
+	.quad	0x54ff9f424b53c595, 0xa716c64f65fb36b5
+	.quad	0x2062dc6e028c4682, 0xa866ab11acc5bca5
+	.quad	0x4add6853ec16e7d8, 0xf93f645d538dbd8f
+	.quad	0xfe1b7aee1efd43f1, 0xcd8624731517ee3e
+	.quad	0xfea5019f07849a6, 0x5724ffb27a84cc8e
+	.quad	0xe3a81ee1522bff0d, 0xef1fe6395c3f9db7
+	.quad	0x5376cd979ff81980, 0x50de44bdcf547aeb
+	.quad	0xdc3f5b7d69d55b5e, 0x421de4309cbb73d5
+	.quad	0xb4408d6380ec53ac, 0x4b6871589c1e1d5e
+	.quad	0x1349c73c2c7f78c4, 0x444640b76450b7e0
+	.quad	0xca3252775b0aa6a8, 0x91832e2f22953bea
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 0.1
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	aese	v16.16b, v0.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	aesd	v17.16b, v1.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	aesmc	v18.16b, v2.16b
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	aesimc	v19.16b, v3.16b
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha1c	q20, s4, v5.4s
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha1p	q21, s6, v7.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1m	q22, s8, v9.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha1su0	v23.4s, v10.4s, v11.4s
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	sha1h	s24, s12
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha1su1	v25.4s, v13.4s
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0xe94b2c6823bd525f, 0xb65495db74de6346
+	.quad	0x6d344baff200046d, 0x1b12b6b140dfa705
+	.quad	0xdca53e822562ab65, 0xcb78cd313c855913
+	.quad	0x85b235bae5de26bb, 0x1b0f62f5dfa19297
+	.quad	0xd3821b250b115823, 0x4bfc4b6694a821c7
+	.quad	0xd58b5740431c371f, 0xa137466e8cca87ec
+	.quad	0x713d4b424f1c3dfd, 0x1cc682002d4241b9
+	.quad	0xe0ecf1db2e10b428, 0xf79cc1c06d379823
+	.quad	0xb01d30319fd34736, 0x5c7b861a21f5a261
+	.quad	0x765858d127a477cd, 0xe9e84f4ec1102471
+	.quad	0x5f0eefd240d56ab3, 0x61aaae2ec4085acb
+	.quad	0xd409fc8457950133, 0x304f0e3082aaf4a0
+	.quad	0x158f31e44ea97643, 0x22e3d74919020811
+	.quad	0x5e5f07e894b366, 0x81b45cadcf561ef3
+	.quad	0x4fd88f71486d33ca, 0x51699d9103457164
+	.quad	0x609688e20259a022, 0x8aaeda16aa1fed72
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 0.2
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	aese	v16.16b, v0.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	aesd	v17.16b, v1.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	aesmc	v18.16b, v2.16b
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	aesimc	v19.16b, v3.16b
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha1c	q20, s4, v5.4s
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha1p	q21, s6, v7.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1m	q22, s8, v9.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha1su0	v23.4s, v10.4s, v11.4s
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	sha1h	s24, s12
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha1su1	v25.4s, v13.4s
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x513912165fa5433, 0xca459ae9900b15b7
+	.quad	0xd02be6dc9ab27ef6, 0x52d66cb3f416db8c
+	.quad	0x29e8f1bd9ba09c3b, 0xdb663e13946b4265
+	.quad	0x3c8a41fae683cb65, 0x460d2011d5c2bc54
+	.quad	0x3e87b93fe9c1e627, 0xd9fbda204faf13c4
+	.quad	0x70f50f4490facdd6, 0xa017f252a5c8f66b
+	.quad	0xbfb3cfd8278e83e3, 0xb3b3b3ad607d5f9e
+	.quad	0xfc78ce76dc2277e8, 0x237cac5f250583ca
+	.quad	0x87de3526d71c9a2d, 0x9f768aa8eaafca94
+	.quad	0xfd110653a894f3a6, 0x44678ba322a4e5f3
+	.quad	0x9f5c304ea21904fc, 0x5b5ab068ffbde63
+	.quad	0xbc2d96afa073cee1, 0x304a9947eade6b7e
+	.quad	0x8f11e5c0ee20cf56, 0x7a35fd71fc8f84
+	.quad	0x888450a00f797115, 0x5d778fe478901579
+	.quad	0xf684870206ae2461, 0x475e481edd3837b7
+	.quad	0xf5bc645d28ca3510, 0xfb841a8854ac3dcd
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 1.0
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	sha256h	q16, q0, v1.4s
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	sha256h2	q17, q2, v3.4s
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	sha256su0	v18.4s, v4.4s
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	sha256su1	v19.4s, v5.4s, v6.4s
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha512h	q20, q7, v8.2d
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha512h2	q21, q9, v10.2d
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha512su0	v22.2d, v11.2d
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha512su1	v23.2d, v12.2d, v13.2d
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull	v24.1q, v14.1d, v15.1d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	pmull2	v25.1q, v0.2d, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x60065eda2a099728, 0xda40b343a9069e91
+	.quad	0x89b7e5043bf19887, 0x586db79baa2844e9
+	.quad	0x1fe52989377c1709, 0xd385e1213711c8c6
+	.quad	0xbfce7ce26df5489b, 0x8931c951325f4e6c
+	.quad	0x203a1fc6f71a892e, 0xc51efc662d22b3dd
+	.quad	0xd4664a6754cc401e, 0x5a50cea6234f5d38
+	.quad	0xfafe09f4827aa942, 0x655c3f805cc9ae67
+	.quad	0xf34b85e14e3098e9, 0x64ac9271f7140e8a
+	.quad	0x44963559f067dc5, 0x7ed937d0ecbb6f9e
+	.quad	0x81e68627f4afe30a, 0x1120597c65f601d8
+	.quad	0xffc11cb13db1a009, 0xcd51023bd41c8bd0
+	.quad	0xa1eb4fa67cc83d13, 0x6450ded211ce2bb9
+	.quad	0x713bfe9916512ce0, 0x22af064d16ab51a7
+	.quad	0xfdc24b735b4c69f4, 0xa38da2a57861d2c5
+	.quad	0x2384a72f383ca762, 0x7504eaaa1e47ed64
+	.quad	0x7bca5fa1f5c556f, 0x7ac751f8c3d25866
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 1.1
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	sha256h	q16, q0, v1.4s
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	sha256h2	q17, q2, v3.4s
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	sha256su0	v18.4s, v4.4s
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	sha256su1	v19.4s, v5.4s, v6.4s
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha512h	q20, q7, v8.2d
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha512h2	q21, q9, v10.2d
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha512su0	v22.2d, v11.2d
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha512su1	v23.2d, v12.2d, v13.2d
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull	v24.1q, v14.1d, v15.1d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	pmull2	v25.1q, v0.2d, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0xd8775d92a2e213ce, 0x727611a9ec5c2791
+	.quad	0x796c2d32bf0abc52, 0x79fe533420afa96
+	.quad	0xe76189790cd9854c, 0xa7d0a92e94bf1bec
+	.quad	0x6ec9ad81f663defc, 0x96b3f8660c29ae4a
+	.quad	0xa0c66bf6ad88c631, 0xcb0c4569ad074641
+	.quad	0xb92eee49c216c83b, 0x3f726901e2fa74b9
+	.quad	0x7dbb9ad45866f26b, 0xc5d9134d2261f0e8
+	.quad	0x34723122082f8a6f, 0xd586081ce7777cee
+	.quad	0xab713c41d94c0d1b, 0xa088fc7a58bf0d0f
+	.quad	0xbd33ea674e2c1006, 0x6607deb671f429ba
+	.quad	0x5abd017a17455314, 0x2a5ba9220a879a7a
+	.quad	0xbc022d895b4fa36d, 0xa5d5603ad28b10b9
+	.quad	0xdf66aeab41e441f9, 0x8e5027c24332088f
+	.quad	0xa5e526043114cd29, 0xecf020d4f41244f0
+	.quad	0x4eda50c777dcc282, 0x86fd86f023a39519
+	.quad	0x7a83c6f73b954b28, 0xfcb42952523a1a6f
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 1.2
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	sha256h	q16, q0, v1.4s
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	sha256h2	q17, q2, v3.4s
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	sha256su0	v18.4s, v4.4s
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	sha256su1	v19.4s, v5.4s, v6.4s
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	sha512h	q20, q7, v8.2d
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha512h2	q21, q9, v10.2d
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha512su0	v22.2d, v11.2d
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	sha512su1	v23.2d, v12.2d, v13.2d
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull	v24.1q, v14.1d, v15.1d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	pmull2	v25.1q, v0.2d, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0xf85eead074a3dbae, 0xdd72abaf10fb8cf3
+	.quad	0x918d485d89f902b9, 0x6f0ae1aa07969518
+	.quad	0xdee8bce9f7303f58, 0x738e9d734fbabdb9
+	.quad	0x15a8d8638a107bc0, 0xd2249e4f3d8a45d0
+	.quad	0x5b6ada2749e04abc, 0xab5ad40a5002f913
+	.quad	0x1f716a5354f82c29, 0x5e79859a2551c4cd
+	.quad	0x6583404354a73757, 0xf8ee93d39c34eab1
+	.quad	0xce7d5c7abd0c21d3, 0x1a69c53ae8215625
+	.quad	0x63757b5282d97078, 0xff681cc0413f6c2e
+	.quad	0x89f2dbe14f40a23f, 0x4d93e409d8aabd01
+	.quad	0xc68e8425d5980a88, 0xce2b6d6b3ab1c4a0
+	.quad	0x4c19053375a85400, 0xd7d4eef18857fd45
+	.quad	0x2cde1dff04f3d6de, 0x867915b516d848b1
+	.quad	0xa9167e61598017f3, 0xb85a74ef4c2516c6
+	.quad	0x4ee0d657ce0017bc, 0xfc3fc3500e8f8466
+	.quad	0x46f4713b90cac6f4, 0xa8d2d4ebcaa13113
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 2.0
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	eor3	v16.16b, v0.16b, v1.16b, v2.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	bcax	v17.16b, v3.16b, v4.16b, v5.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	rax1	v18.2d, v6.2d, v7.2d
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	xar	v19.2d, v8.2d, v9.2d, #13
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	xar	v20.2d, v10.2d, v11.2d, #0
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha256h2	q13, q13, v14.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1c	q14, s14, v14.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	aese	v15.16b, v15.16b
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull2	v0.1q, v0.2d, v0.2d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha512h	q1, q1, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x65793785ddac56c9, 0xc14cf8cff45a811
+	.quad	0x7982d87495267e03, 0x694e6ac97b4c3e6c
+	.quad	0x74cdb2359365da69, 0x1165ddf89e05aecd
+	.quad	0x655732e31ab7aff1, 0x6f6e339c5d885926
+	.quad	0x996f48615f1104cf, 0x75892b549fd67c1b
+	.quad	0x6f8beca25866ad8a, 0xf9b71b65c0dcc2ce
+	.quad	0x47054b4a51d55a77, 0x877e069c4ab7abb7
+	.quad	0xc85b0613185a8851, 0x306a14d7229667a3
+	.quad	0x9ce9fbf3abaabd73, 0x8772dd300839d4ab
+	.quad	0x3710fc2d6d208b00, 0xbd755bb92fa570a5
+	.quad	0x3665cccd49307609, 0x6b2cbc6ac57f7f4d
+	.quad	0x34dd77af0197da0e, 0xfa886f03019d5e9d
+	.quad	0x81ac8d7e20855a7d, 0x41f4181fae366a46
+	.quad	0x60b43148dbee0853, 0xf102d9fc89c1e162
+	.quad	0x21671129037a5198, 0x3112aecdf68d0d9a
+	.quad	0xf5514224d7b57841, 0xce0de6ba2a5b9e32
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 2.1
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	eor3	v16.16b, v0.16b, v1.16b, v2.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	bcax	v17.16b, v3.16b, v4.16b, v5.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	rax1	v18.2d, v6.2d, v7.2d
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	xar	v19.2d, v8.2d, v9.2d, #13
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	xar	v20.2d, v10.2d, v11.2d, #0
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha256h2	q13, q13, v14.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1c	q14, s14, v14.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	aese	v15.16b, v15.16b
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull2	v0.1q, v0.2d, v0.2d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha512h	q1, q1, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x9e53508df25c3d6d, 0xfd320190f8bc497d
+	.quad	0x60611b9f8aaaa501, 0xb214ff2a63747184
+	.quad	0x104946f10d8b2948, 0xfce0205af9905b1b
+	.quad	0x466786216ca78cae, 0x801785bc4744e5bc
+	.quad	0x69abfffbac776ae4, 0xf3cd62c12a4b6083
+	.quad	0xf16e3a6c2ff4ddf9, 0x5c25df6ffe9b7a22
+	.quad	0x69bb7b5102e4ec6d, 0x5e20d66df5ae462e
+	.quad	0x24e58735f359fc12, 0x360acab8e6a7a65b
+	.quad	0xe7e4a1d614580dc9, 0xece5a78cf874bd66
+	.quad	0xa70a990941a0d2b7, 0xd5911d55c102a1e8
+	.quad	0xdaec0bbe53135c45, 0x9a802adb64bedca1
+	.quad	0xcaea6c01b379c16e, 0x94ae5e6e25748153
+	.quad	0x6ad5ff3a8b0c165d, 0x940765bc400fb448
+	.quad	0x92763cd4acbc5da8, 0xb2b30b3727650cf7
+	.quad	0xbf5d40cc92fded41, 0x84663c1d26c6d39f
+	.quad	0x52db47844b9d964f, 0xfd8a1d1a70a740bb
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
+	// crypto 2.2
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	eor3	v16.16b, v0.16b, v1.16b, v2.16b
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	bcax	v17.16b, v3.16b, v4.16b, v5.16b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	rax1	v18.2d, v6.2d, v7.2d
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	xar	v19.2d, v8.2d, v9.2d, #13
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	xar	v20.2d, v10.2d, v11.2d, #0
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	sha256h2	q13, q13, v14.4s
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	sha1c	q14, s14, v14.4s
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	aese	v15.16b, v15.16b
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	pmull2	v0.1q, v0.2d, v0.2d
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	sha512h	q1, q1, v1.2d
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x16fee790ccc37280, 0xa5c0d20ea7cb9fc1
+	.quad	0xf4993edab8edb98b, 0xd7a3a37bef922cde
+	.quad	0x800f989ee605668, 0xc0288fc98f73d051
+	.quad	0x8b8d72c7147dc5a5, 0x1b30c02299f5e643
+	.quad	0x1ddbc6867ccb81e, 0x6fb1830c07799508
+	.quad	0xd1f67ea9e1c41be0, 0xc9671171fe267b3e
+	.quad	0x92c77002d43d6e6, 0xd374b17cd97e12ff
+	.quad	0xc97d391db81fba12, 0xf2dcbcf4ea49e12a
+	.quad	0xb47eb6da083df779, 0x1441b7857fececd0
+	.quad	0x3d60fa9d169c2ada, 0xb722ee2648ac153c
+	.quad	0x6353f2f568a8847c, 0x355f0f313a9d3e61
+	.quad	0x846113dd75f2ab2f, 0x2da15fa4b472594d
+	.quad	0xd08ffcc46c85fb5b, 0xd7bc143204933a6a
+	.quad	0x1c4ccd99cbbb7aac, 0x6c7f5cd5387dcec5
+	.quad	0x887b24c3933acf9f, 0xa0410f3129b1c273
+	.quad	0x41f478494e015d8d, 0xb9562281debe1735
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+	.quad	0x0
+3:
 	// AdvSIMD group 0
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
@@ -13434,65 +14190,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x2eab65fa
+	.inst	0x0e71b8b3
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e16547b
+	.inst	0x4ea0743d
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e662db3
+	.inst	0x2ead1430
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e30385d
+	.inst	0x2e6d04d4
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x4ea45593
+	.inst	0x0e613cf6
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e703859
+	.inst	0x6e70395c
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x7ee385dd
+	.inst	0x0e1c0579
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e31a9fb
+	.inst	0x6ee73d3b
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x0ea59c33
+	.inst	0x6eef557c
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e153cd8
+	.inst	0x6e67a535
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0x80fb00b8ffe7f9, 0x6d57f800da6f1
-	.quad	0x91832e2f22953bea, 0xe94b2c6823bd525f
-	.quad	0x58237fff7ffffffb, 0xffff0005371f
-	.quad	0xffffffffffffffff, 0x7fffffff7fffffff
-	.quad	0xf67f800280f3ff7f, 0x80e87f7f0607fb03
-	.quad	0x10ffff0556ff03f3, 0xfa069bffe9ff00
+	.quad	0x2000000007fff, 0x8800800000051b0f
 	.quad	0xffffffffffffffff, 0x8000000000000000
-	.quad	0x80000000, 0xffffffff
-	.quad	0x7fffe69f40000, 0x854c8000ffff13ce
-	.quad	0x6ec9ad81f663defc, 0x96b3f8660c29ae4a
-	.quad	0x7fffffff7fff, 0x800010067fff7cee
-	.quad	0x2a5ba9220a879a7a, 0xbc022d895b4fa36d
-	.quad	0xffff80000000cd29, 0xffff7fffdbae0000
-	.quad	0xdee8bce9f7303f58, 0x738e9d734fbabdb9
-	.quad	0xd2249e4f3d8a45d0, 0x5b6ada2749e04abc
-	.quad	0x7ffffffffff9, 0xffffa23f
-	.quad	0x5
-	.quad	0x31
-	.quad	0xb85a74ef4c2516c6
-	.quad	0x26
-	.quad	0x13
-	.quad	0xfffffffffffffff1
-	.quad	0xc
-	.quad	0xffffffffffffffed
-	.quad	0x6
+	.quad	0x608b1fa7, 0xffffffff
+	.quad	0x7fffffffffffffff, 0xffffffffac8d664b
+	.quad	0x740680ffff0003fa, 0xff3403ff003b9f80
+	.quad	0xea69ffcfeb7ca665, 0x1f49c880d2a64d67
+	.quad	0xaa6c52f81b1168f2, 0xdb0b5b8cffe86a7c
+	.quad	0xfffffffc00000002, 0xfffffffc80000000
+	.quad	0x7fffffffffffffff, 0x7fffffffffffffff
+	.quad	0xffff0007ffff, 0xffff06b17fff0000
+	.quad	0xa0f6ceb97fffffff, 0x8000000000000005
+	.quad	0x2458586413b2acf1, 0x6b9b55f5ea99e6cc
+	.quad	0x366df1161a30a56a, 0x33608ba7ac19d315
+	.quad	0x75512c66b604eb1, 0x27634ff104abcf69
+	.quad	0x7ffffff934397ced, 0xfff9f5b100070000
+	.quad	0x586e9793b1d57857, 0x584baa263e717285
+	.quad	0x832d4a3b78c44852
+	.quad	0xc9636d6927b5490b
+	.quad	0x2c731b62f1097233
+	.quad	0x21
+	.quad	0xffffffffffffffff
+	.quad	0xffffffffffffffff
+	.quad	0x3b57c6046315c236
+	.quad	0xfbb83eeb090c82f
+	.quad	0x1
 3:
 	// AdvSIMD group 1
 	adr	x28, 2f
@@ -13518,65 +14274,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x6e1c24b2
+	.inst	0x6e04257f
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x5ee13576
+	.inst	0x5e0f0578
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e083df9
+	.inst	0x5e1b04d6
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x0eaa7451
+	.inst	0x6eab2c34
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x2ead1430
+	.inst	0x0e122d98
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e6d04d4
+	.inst	0x0eac64f8
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e613cf6
+	.inst	0x4eb1a8df
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e70395c
+	.inst	0x4e31a917
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e1c0579
+	.inst	0x0e0c3dd6
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x6ee73d3b
+	.inst	0x6e080535
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xfffffffffffffffd, 0x8000000000000000
-	.quad	0x6c7f5cd5387dcec5, 0x887b24c3933acf9f
-	.quad	0xfffdfffd, 0x800000051b0f0002
-	.quad	0xff00a7fa80ff7fff, 0xfafcff4b7f597f00
-	.quad	0xf18ab1da2d113f53, 0xb3247cd567ef5c80
-	.quad	0x8000b47400068000, 0xffff00001c3ba89f
-	.quad	0x769fc88802ca4d1b, 0xc896096e2231240e
-	.quad	0x11c9147f08370c01, 0x9eaed8302bba419c
-	.quad	0x0, 0x8000000000000000
-	.quad	0xb8f1355bf1072715, 0xfc8a5b1704f1cd42
-	.quad	0x5e73e41456c6a782, 0xed15e0693fd347c5
-	.quad	0x9dcac6de5ebefbfa, 0xeeb9081003ef985
-	.quad	0xe421393f53c22cf3, 0x7e22e1efa71b7707
-	.quad	0xffffffffffffffff, 0xffffffffffffffff
-	.quad	0xbb899c4b3ee4fe6f, 0x24b7e0f9dfe00ab1
-	.quad	0x5b97f7affb17f00, 0xffff008004ff0080
+	.quad	0x736bde9f9c0b742f, 0x17ea94960cd2b229
+	.quad	0x7aa9fff90006, 0x800000010000ffff
+	.quad	0x8000000000000000, 0x8000000000000000
+	.quad	0x8000000000000000, 0x6b73c0022c582c3e
+	.quad	0x7f0a98498cdbb091, 0x156720e05797abca
+	.quad	0xfa1e7f8000ff7f32, 0xfffbfa554e7f7f00
+	.quad	0x8000000000000000, 0x6
+	.quad	0x7fffffffc7c7461f, 0xffffffff80000000
+	.quad	0x8000000000000000, 0x52ea033c700b40c2
+	.quad	0x46aa5dbdbf12c1c4, 0x8871f0852757ad67
+	.quad	0xea03ffff00028000, 0xa1667ffffffffffe
+	.quad	0x60036a3cf3787601, 0x380b710a6a3a5d08
+	.quad	0xf6798513f496a2ba, 0x5686cafe51142123
+	.quad	0x0, 0x80000000a7f5e21e
+	.quad	0xffffffffffffffff, 0x0
+	.quad	0x8000000000000002, 0x404174c37fffffff
 	.quad	0x15
-	.quad	0x8686cefc16b07ced
-	.quad	0x70025e620b3a3439
-	.quad	0x7
-	.quad	0xae7600411b3cee18
-	.quad	0xffffffffffffffef
-	.quad	0x5b00073a1a26f5b1
-	.quad	0xffffffff
-	.quad	0x586e9793b1d57857
+	.quad	0x64d896dca3365f6a
+	.quad	0xa8707c7b63a5069
+	.quad	0x33
+	.quad	0x7fffffffffffffff
+	.quad	0x688416b4a8ba0fe7
+	.quad	0x80000000ffffffff
+	.quad	0x73c9db93f871e310
+	.quad	0x17
 3:
 	// AdvSIMD group 2
 	adr	x28, 2f
@@ -13602,65 +14358,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x6e64ad33
+	.inst	0x4ea855b3
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e68a476
+	.inst	0x4e041d11
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e2f2cf0
+	.inst	0x4e1b1c99
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e2bbd34
+	.inst	0x7ee88419
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e1844f6
+	.inst	0x6e08053e
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e21159b
+	.inst	0x6e056433
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eac9558
+	.inst	0x4ee18cdc
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x7ee38d9c
+	.inst	0x0e073d7b
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x2ea664f7
+	.inst	0x6e68a514
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eebbc5c
+	.inst	0x0eaa7d1e
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0x4, 0x6fa0fe4801590aa5
-	.quad	0xffff0000ffffd465, 0x67d01b2290000
-	.quad	0x12c66ea4c8bf7aa9, 0x0
-	.quad	0x807f7f80127f8001, 0xff7f325080ff003e
-	.quad	0x5c67e54b92905090, 0xad0e4a94deb35d62
-	.quad	0xdcd29c54cc67ecdd, 0xad5945b4e5d37e8
-	.quad	0xdecf0ef64d29c94e, 0x4556300442f68855
-	.quad	0xfffffffffffffffb, 0x80000000862cc44b
-	.quad	0x8e939aa13623f376, 0xb4539fea2ae72e63
-	.quad	0xb2914c9344c1b2eb, 0x8000000000000000
-	.quad	0xa38d96251fc2562a, 0x52ea033c700b40c2
-	.quad	0x46aa5dbdbf12c1c4, 0x8871f0852757ad67
-	.quad	0xea03ffff00028000, 0xa1667ffffffffffe
-	.quad	0x60036a3cf3787601, 0x380b710a6a3a5d08
-	.quad	0xf6798513f496a2ba, 0x5686cafe51142123
-	.quad	0x0, 0x80000000a7f5e21e
-	.quad	0x564259d429cada77
-	.quad	0xb3fd58c258fbce6d
-	.quad	0x1
-	.quad	0xc
-	.quad	0x2abd8b70a7c56baa
-	.quad	0xffffffffffffffee
-	.quad	0x73bdbbaab7f4a85c
-	.quad	0xbbaa4b3a795ddc3d
-	.quad	0x8
+	.quad	0x7fffffff8000bf5d, 0xffffbdda4c71d8d9
+	.quad	0x1f7f00fffffffffb, 0xc4ff04f0fe7fff7f
+	.quad	0xff0f13008002d380, 0x10000fdfd000000
+	.quad	0xffffffffffffffff, 0xfffffffffffffffe
+	.quad	0xffffffffffffffff, 0xfffffffffffffffd
+	.quad	0xfffffffffffffffa, 0xffffffffffffffff
+	.quad	0xff803aff8d7f7f80, 0x46f6fff017ffe
+	.quad	0xfa1912b1e9e6ea7, 0x9d5ad7d80d01275e
+	.quad	0x7fff00000006fffc, 0x4bc37fff8000ffff
+	.quad	0x0, 0xffffffffffffffff
+	.quad	0xdf7f7f00ff0302ff, 0x36d17f00bd04ff
+	.quad	0xffffffffffffffff, 0x0
+	.quad	0xd5811dfbe41f4bb8, 0xbd3a324586284825
+	.quad	0x7f00ffd11a000080, 0x79fffc02e80013fa
+	.quad	0x5d7ccf79de41060e, 0x70340af0996cefc9
+	.quad	0xff7f00007f04ff80, 0x80ff806c027f00ff
+	.quad	0x25d5bebeb8603e3b
+	.quad	0x80000000
+	.quad	0xffffffff
+	.quad	0x35
+	.quad	0x29
+	.quad	0x10c591c12d43946
+	.quad	0x31489c3bebad0664
+	.quad	0x7fffffffffffffff
+	.quad	0xa1522f2c0c96de9e
 3:
 	// AdvSIMD group 3
 	adr	x28, 2f
@@ -13686,65 +14442,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e3039f0
+	.inst	0x4e0c1cfa
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e70a99e
+	.inst	0x4e6d247a
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e2a3d11
+	.inst	0x4e183c57
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x5e080511
+	.inst	0x4e08053e
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x6eac94da
+	.inst	0x5e1c047c
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e0b4d77
+	.inst	0x4e180512
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e666c5e
+	.inst	0x4e238cbd
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eb1b9d8
+	.inst	0x4e18041b
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e041d11
+	.inst	0x6e1425d9
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e1b1c99
+	.inst	0x6ea59571
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xc9b430a293587fff, 0xffff8000000029fa
-	.quad	0x6cd5ffffb188df07, 0xffff8000bf5dffff
-	.quad	0xffffffffffffffff, 0xe84ad65313f4c71
-	.quad	0xa5dfecb8ffffffff, 0xfffffffffffffffb
-	.quad	0x7fff0000ffffffff, 0x7fffffff7fffed1f
-	.quad	0x4d0343af0, 0xd9d5c4c4ffffffff
-	.quad	0xff0f13008002d380, 0x10000fdfd000000
-	.quad	0xffffffffffffffff, 0xfffffffffffffffe
-	.quad	0xffffffffffffffff, 0xfffffffffffffffd
-	.quad	0xfffffffffffffffa, 0xffffffffffffffff
-	.quad	0xff803aff8d7f7f80, 0x46f6fff017ffe
-	.quad	0xfa1912b1e9e6ea7, 0x9d5ad7d80d01275e
-	.quad	0x7fff00000006fffc, 0x4bc37fff8000ffff
-	.quad	0x0, 0xffffffffffffffff
-	.quad	0xdf7f7f00ff0302ff, 0x36d17f00bd04ff
+	.quad	0x7fffffffffffffff, 0x8000000000000000
+	.quad	0x7fffffff, 0xffffffff00000000
+	.quad	0x807ffe805f7f7f, 0x437f7f7ffff42c00
+	.quad	0x840b5410682be1a5, 0x76d4281930ac1f82
+	.quad	0x808005ff18fbe274, 0xfd79faed07ff0480
+	.quad	0x400ff0024008052, 0x8004fffafdff80ff
+	.quad	0xfffffffffffffffe, 0xb56cc8f7
+	.quad	0x8000000000000000, 0x4163c771bf961656
+	.quad	0x4d075d8080ffff00, 0xff167fff804880
+	.quad	0x8000fffcffff0000, 0x8000f479fffe3593
+	.quad	0x0, 0xfffffffffffffffb
 	.quad	0xffffffffffffffff, 0x0
+	.quad	0x6bf30d39dc55711e, 0x1875aefb4d27df6d
+	.quad	0xfbd2c9c1c286b103, 0x300000000
+	.quad	0x8fe317cd96377367, 0xf5b50addb88ec445
+	.quad	0x7cf756278d03f4a6, 0x0
+	.quad	0x7
+	.quad	0xe5858355e09f9840
 	.quad	0xffffffff
-	.quad	0x36bf39943e4541fb
-	.quad	0xa
-	.quad	0xe70095fb5fa4b108
-	.quad	0x47c590bbd2ef121a
-	.quad	0xfffffffffffffff1
-	.quad	0x7fffffff
-	.quad	0xefeac5913804b973
-	.quad	0x594a25f8ba580bee
+	.quad	0x4
+	.quad	0x35
+	.quad	0xd2b32d4eca53298e
+	.quad	0x0
+	.quad	0x20
+	.quad	0x7
 3:
 	// AdvSIMD group 4
 	adr	x28, 2f
@@ -13770,65 +14526,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e2104b7
+	.inst	0x2e2d7559
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e0844f0
+	.inst	0x4e0e1c7f
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e2e84f0
+	.inst	0x0e630dda
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x5e0804f3
+	.inst	0x2e610c99
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e63a4d3
+	.inst	0x6e662419
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x6ea775f2
+	.inst	0x5e684db6
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eafac7a
+	.inst	0x6ea625fb
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x2ea23537
+	.inst	0x6e68b47c
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e66b593
+	.inst	0x2e25a558
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e229cb6
+	.inst	0x6eb1a8dd
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xea05e9ee7edb6798, 0x5d9d1e9d28f454b9
-	.quad	0x9132906d34076e0a, 0xb34b846a713576aa
-	.quad	0x80003fa300000006, 0xffffffff80007fff
-	.quad	0x80000000230077a4, 0x6ffffffff
-	.quad	0x7fecff007f7f0004, 0x408018070300b800
-	.quad	0x7162717bfffffffe, 0xfffffffa80000000
-	.quad	0x805f7f7f007fff00, 0xfff42c0000807ffe
-	.quad	0x7fffffffffffffff, 0x45ad3f5a08248043
-	.quad	0x840b5410682be1a5, 0x76d4281930ac1f82
-	.quad	0x808005ff18fbe274, 0xfd79faed07ff0480
-	.quad	0x400ff0024008052, 0x8004fffafdff80ff
-	.quad	0xfffffffffffffffe, 0xb56cc8f7
-	.quad	0x8000000000000000, 0x4163c771bf961656
-	.quad	0x4d075d8080ffff00, 0xff167fff804880
-	.quad	0x8000fffcffff0000, 0x8000f479fffe3593
-	.quad	0x0, 0xfffffffffffffffb
-	.quad	0x7a8c379a80828fd3
-	.quad	0x2213b42a5fcaa638
-	.quad	0xfffffffffffffffe
-	.quad	0x80000000
-	.quad	0xd870e5fd1016afde
-	.quad	0x30132884b469b95e
-	.quad	0x18
-	.quad	0x13
-	.quad	0x80000000
+	.quad	0x80ff7f6e05ff04f9, 0x10063a5bec0ffff
+	.quad	0x7fff80008000ffff, 0xffff840000078000
+	.quad	0x7fffffff975f682a, 0xdd5a14ccc260f22a
+	.quad	0xd0e439d3741fe69f, 0x8000000000000000
+	.quad	0x0, 0x7fffffffffffffff
+	.quad	0xfffffffffffffffc, 0xffffffffffffffff
+	.quad	0x7fffffffffffffff, 0x0
+	.quad	0xffff800080000000, 0x2012000000010000
+	.quad	0x5fc2938eb7109547, 0x87de620f6a2708bf
+	.quad	0xfffffffa91346a20, 0x80000000939f0002
+	.quad	0x1f80fe007f80ff80, 0xfc06000e63ff04
+	.quad	0x8000000080003bbd, 0x4c8380009420ffff
+	.quad	0x517418de5f60ca33, 0xffffffffffffffff
+	.quad	0xe1028f34c68b2e46, 0x8da3a6d6ad616497
+	.quad	0xb989f76ffffffff9, 0xd8f6c537
+	.quad	0x46bd09d623980302, 0x25a7e5c9418bb7a2
+	.quad	0x7fffffffffffffff
+	.quad	0xe184f5cc7ae27e1a
+	.quad	0x9564d08e29a49245
+	.quad	0x762aa1eb82fa77f3
+	.quad	0x702e90ed15308f42
+	.quad	0xc
+	.quad	0x17
+	.quad	0xf1283bd94d7be444
+	.quad	0x9
 3:
 	// AdvSIMD group 5
 	adr	x28, 2f
@@ -13854,65 +14610,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e1c2df7
+	.inst	0x6e60047c
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e6c0536
+	.inst	0x4e60143b
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e2755ff
+	.inst	0x2e3039d3
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e042c55
+	.inst	0x0e2e9d1c
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x4ee73c72
+	.inst	0x6e69addf
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e64649a
+	.inst	0x6ea55cb8
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x0eabb49e
+	.inst	0x0e152c15
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x4ea54cf1
+	.inst	0x7ee53cff
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e2a347e
+	.inst	0x0e609d52
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e29243e
+	.inst	0x4e31b91a
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xfffffffffffffffb, 0x2
-	.quad	0xc786d700aaea2f70, 0xebf3b67341d47a89
-	.quad	0xffffffffffffffff, 0x7fffffffffffffff
-	.quad	0xe66d7b4fe2d59f70, 0xffffffffffffffff
-	.quad	0xfffffffd157b8000, 0xad4c7c2a00007fff
-	.quad	0x4, 0xffffffffffffffff
-	.quad	0xb91a5bfede75cffd, 0x157bd8fdc54325e7
-	.quad	0xffffffffffffffff, 0x8000000000000000
-	.quad	0xefa590be86c0ffff, 0xfffb000100000c63
-	.quad	0x7fffffff80000000, 0x780000000
-	.quad	0x9ffdcc2a7f2aaaff, 0x63fffcfd7f005380
-	.quad	0x100ff808000ffff, 0x3420fbbf478f1200
-	.quad	0x2ffffffff, 0xcfef939f
-	.quad	0x0, 0x8000000000000000
-	.quad	0x7fffffff, 0x80000000fffffffe
-	.quad	0x4, 0xffffffffffffffff
-	.quad	0x23
-	.quad	0xe
-	.quad	0xc2bc10c8b9511394
-	.quad	0xacc67e5e1860a905
-	.quad	0x63ba45bb0b73ed68
-	.quad	0x454312b9ca42f749
+	.quad	0x77fffffff, 0x8000000000000000
+	.quad	0x8000000000000000, 0xfffffffffffffffd
+	.quad	0xbf6a0000fffc51b3, 0x2ffff3463e4d1
+	.quad	0x14a754d7e91d52d1, 0x66e0f07853ed470c
+	.quad	0x318726ff007f1a, 0xff00008c028063ba
+	.quad	0xe4dd1c807ffeff01, 0x7f80c77fddfbfaff
+	.quad	0x80004b4680000000, 0x7fff00005daab382
+	.quad	0xffffffffffffffff, 0xd88ecf1e456370cf
+	.quad	0xa47b843fd4a46466, 0x64eef8a540525bfb
+	.quad	0x495efffc80009a3f, 0xb6dffffffffb8000
+	.quad	0xfa2800008412ffff, 0xfb0200008000ffff
+	.quad	0xe710a351a7f23c2a, 0x61450fef88c04d3b
+	.quad	0xff06fe07ff80fffc, 0x5ffda34bd7f0603
+	.quad	0xffffffff8000ecb4, 0x4fffc5852fffd
+	.quad	0xf5c9fff9ffff8000, 0xfdc0ffff7fff0000
+	.quad	0x80000000, 0xf2f3aac380000000
+	.quad	0x4d8b507e18aca9de
 	.quad	0x1d
-	.quad	0x80000000ffffffff
-	.quad	0x4f09b205314f0251
+	.quad	0x4ee7e48e7ad9a7ff
+	.quad	0x7fffffff
+	.quad	0xfffffffffffffff9
+	.quad	0x8000000000000000
+	.quad	0x1b
+	.quad	0xdd0358773ec23e71
+	.quad	0x15
 3:
 	// AdvSIMD group 6
 	adr	x28, 2f
@@ -13938,65 +14694,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x6e2e8d18
+	.inst	0x5ee8847d
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e2254f0
+	.inst	0x4e0d2d7b
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x6eb039b1
+	.inst	0x0e609cdd
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e64355e
+	.inst	0x6e184418
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e70a9d6
+	.inst	0x0e2a0572
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e673434
+	.inst	0x6ea58d7b
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e095dbf
+	.inst	0x4e021c72
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eea3d3d
+	.inst	0x6e1804f3
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x4ea03d33
+	.inst	0x4e71b874
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x0eaa9cd0
+	.inst	0x5e1e05f7
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xfffffffe, 0xffff7fff7fff9248
-	.quad	0xfffffff97fffffff, 0x7fffffff53847e3a
-	.quad	0x2ac51d5c62c3013c, 0x75a2cbc2880434b1
-	.quad	0x8000000000000000, 0x0
-	.quad	0xdf3c0f52b53eb93f, 0x3c199c04abc813d9
-	.quad	0x7fff7fff0000fffa, 0x77fff7a7effff
-	.quad	0x6b0fa1b8585bafb2, 0x28f0d7e8a024950e
-	.quad	0x80000000fffffffd, 0x7ffffffffffffffa
-	.quad	0xff0002ff63d16a00, 0x8726ff007f1a0001
-	.quad	0x8000fc632cba0000, 0xfa8c0002
-	.quad	0x0, 0x1
-	.quad	0x571c80007fff8000, 0xfffaffff20e4e5dd
-	.quad	0x800001c77fff26dd, 0xffff7fff7fff
-	.quad	0xd15b3822d7909f2, 0x586b5daa
-	.quad	0xffffffff7fffffff, 0x456370cf
-	.quad	0xffffffffffffffff, 0xfffffffffffffff9
-	.quad	0xffffffffffffffe2
-	.quad	0x213d1e84bafe80cc
-	.quad	0xfffffffffffffffe
-	.quad	0x8000000000000000
-	.quad	0xfc33149e639f3ce1
-	.quad	0x1a27aceacba7b6df
-	.quad	0xdd51e2fd64a99915
-	.quad	0x527aa28c1e70a94f
-	.quad	0x5
+	.quad	0xcf60f1c586bf8061, 0xe75ca05298145223
+	.quad	0xfffafffd00047fff, 0xc6b68000ed180003
+	.quad	0x37fffffff, 0x306e359f
+	.quad	0x1, 0xffffffffffffffff
+	.quad	0x11807f05f9f907e6, 0xa4fb0007db80ff5b
+	.quad	0xa1a3e1cd3a7b86d6, 0x7d0c9748383d2789
+	.quad	0x8000ffff8000fffe, 0x500a7fff0000
+	.quad	0x27fb6fffd7fff, 0x7fffffff00008000
+	.quad	0x4cbc7f061aebcd18, 0x4fa5d8ef76e83eb3
+	.quad	0x7f04f9fc058080ff, 0xff00f1ff071f00fb
+	.quad	0x7fffffff80000000, 0x7fffffffffffffff
+	.quad	0x8000000080000000, 0x6502056e00000006
+	.quad	0x6b800ffd600b57f, 0x48fb00011efffc
+	.quad	0xd67c345b11790799, 0x735c305bcd3085ff
+	.quad	0xf0bdfffae42d, 0x4352fffcffff0001
+	.quad	0x4, 0x0
+	.quad	0x770e668635405009
+	.quad	0x9a511d1ed27a25cf
+	.quad	0x4377f993f2c8b838
+	.quad	0x26
+	.quad	0x37bbb9bcb3470962
+	.quad	0xaabf9cfe4f4ce1d6
+	.quad	0xd76ec117fc770f3c
+	.quad	0xfe6452039ac0a5dd
+	.quad	0x2b
 3:
 	// AdvSIMD group 7
 	adr	x28, 2f
@@ -14022,65 +14778,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x2e6915fc
+	.inst	0x6eea4d58
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e6f6c1f
+	.inst	0x4e151c50
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x5ee03439
+	.inst	0x0ea3bd7d
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x2ea955b3
+	.inst	0x6e31a899
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x6eee0d97
+	.inst	0x4ea95d1c
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eb0a8f0
+	.inst	0x4e2a249b
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e041cbc
+	.inst	0x6e094d1b
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e2b9dde
+	.inst	0x4e1804fa
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x5e16053d
+	.inst	0x2eac5cf6
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e2d95d0
+	.inst	0x0e30a916
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0x0, 0x77082c92d2a9d56
-	.quad	0x7ffb017f80ff7fff, 0x7f00ff80ff7f0500
-	.quad	0xfffffffffffffffe, 0x6da5f3625fa4f78b
-	.quad	0x67f808c00807f28, 0xe27f7f00f5984f89
-	.quad	0x8aafccda84d99f9c, 0x87af8b462f417eea
-	.quad	0xd67690c5ffff0002, 0xd38a7ffffffd0000
-	.quad	0x44c7cf5710dfd772, 0x6998682dbf31f22e
-	.quad	0xd051e3617502b19e, 0x70ced89bb6faecda
-	.quad	0xd80d7113bb1772e6, 0x3879328f76b3885a
-	.quad	0xffff00008000ffff, 0x47fff9a557fff
-	.quad	0xfffffffffffffffa, 0x3
-	.quad	0x9f037f807fb680, 0x5f040680ffffe4ff
-	.quad	0xa5118000fffdd9be, 0x9db8000ffff805b
-	.quad	0x61f956a7be557fa7, 0xd7622fd2a1af89e5
-	.quad	0xd5d3e952d1765d05, 0x157879bae792e675
-	.quad	0x80ff8080fb80ff06, 0xb6fd7ff5000a7f00
-	.quad	0xa80d7dc790aa2f82
-	.quad	0xffffffffffffffe8
+	.quad	0xaec56bf80152f86d, 0xa1ada784eb7a22f3
+	.quad	0x1fe02fd80ff0300, 0xfe7f00f9067fe213
+	.quad	0xfb9e000000018000, 0xf2a7fff0000fff9
+	.quad	0xfffffff980000000, 0x7fffffff00000000
+	.quad	0x7fffffff93da77e3, 0x4ffffffff
+	.quad	0xfffd7fff00070000, 0x15bc3fffc7fff
+	.quad	0x8000ffff80007fff, 0x83653c06be08fffe
+	.quad	0xffff0000, 0x7fff000080007fff
+	.quad	0xffffffff839509ab, 0x800000006b517b97
+	.quad	0xfffffffffffffffa, 0xe68a90a197028c86
+	.quad	0x421480000581ffff, 0x80000000ffff7f1b
+	.quad	0x7fff7fff, 0xfffd00007fff7fff
+	.quad	0x6ffff4b34e0a9, 0x433770e5ffffffff
+	.quad	0x8000000090abb78d, 0xe14a1f047fffffff
+	.quad	0x80807f077f7f00fa, 0xf9ff8011800000
+	.quad	0x7fffffffffffffff, 0xffffffffffffffff
+	.quad	0x19
+	.quad	0x2697822051573527
+	.quad	0x4
+	.quad	0x62e95067a41b8259
+	.quad	0x3f5f5aff7dc2d2ca
+	.quad	0xed949a58c3602dec
 	.quad	0x1
-	.quad	0x4cbc7f061aebcd18
-	.quad	0x33
-	.quad	0x31
-	.quad	0x1a
-	.quad	0x82b31b30867a780d
-	.quad	0x7fffffffffffffff
+	.quad	0x785c1e0d77bb1663
+	.quad	0x929ee9b7e31fdcbd
 3:
 	// AdvSIMD group 8
 	adr	x28, 2f
@@ -14106,65 +14862,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4eea5cba
+	.inst	0x4e31a817
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e66b4df
+	.inst	0x4e141c53
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eeb549d
+	.inst	0x2e71a91a
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e032cb9
+	.inst	0x0e6a8516
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e621471
+	.inst	0x5e0705d6
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e0c1c16
+	.inst	0x4e1c1c9d
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e18041b
+	.inst	0x4e6404fb
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e2b05d1
+	.inst	0x0e1c3d57
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e2d15de
+	.inst	0x4e6aac13
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e62643d
+	.inst	0x6e2c0438
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0x4c6fb05a373e81d6, 0xd8e50305e2c94352
-	.quad	0x4, 0x0
-	.quad	0x7b1c80000000fff9, 0x4800000068000
-	.quad	0x7fffffffffffffff, 0x7fffffffffffffff
-	.quad	0x8ba465ac76f4ce9d, 0x4f4cfad7c2b973a8
-	.quad	0xaf1455696dbe5de8, 0xe7a4409fe8fb78c
-	.quad	0x98cfdd0f80000000, 0x721dc28b00000000
-	.quad	0xfffffffe00000000, 0x784052f02be4e30e
-	.quad	0x180807f05a5fe, 0x1027f80b8fffdfd
-	.quad	0xfdff007f7f7f67ff, 0xb7042905fff3ffff
-	.quad	0xffffffffffffffff, 0xfffffffffffffff9
-	.quad	0xffec2313bac528ac, 0xaec56bf80152f86d
-	.quad	0x300000000, 0x80000000ffffffff
-	.quad	0x2, 0xfffffffffffffffe
-	.quad	0xb932f3b79d7e7309, 0x187fb2dffbb7474e
-	.quad	0x7fffffff80000000, 0xfffffff900000006
-	.quad	0x1b
-	.quad	0xffffffffffffffff
-	.quad	0x1cf0da84d3e2e1d1
-	.quad	0xffffffffffffffe4
-	.quad	0x35dc93d2cbf51b80
-	.quad	0x1e
-	.quad	0xb15cf8a26b1a2a37
-	.quad	0xbb6d4bd9d5fd6533
-	.quad	0xd0b4303cec360f2a
+	.quad	0x6141774166193bae, 0xb36fd45c89681f99
+	.quad	0x935980007fff, 0xffff0002ffff82ec
+	.quad	0x8000000000000003, 0x7fffffff00000000
+	.quad	0xd6c3a887cf828459, 0xe6121a5aebb8684e
+	.quad	0xfd8000ff01430380, 0x7f00c20003fe8083
+	.quad	0x39d154e7cfffd, 0x59c3a471331ffffc
+	.quad	0x0, 0xa05b01bb38781f82
+	.quad	0x5d7056d3d273bfc7, 0x7fffffffffffffff
+	.quad	0x7ffffffeffff0000, 0x35059d751950003
+	.quad	0x6, 0xffffffffffffffff
+	.quad	0x783c691bb, 0x4a56bd603de51a6a
+	.quad	0x8000000080000000, 0x800000001d9c2915
+	.quad	0x7fffffffffffffff, 0x0
+	.quad	0xfffffffffffffffe, 0x80000000
+	.quad	0xfffffffffffffffd, 0x7fffffffffffffff
+	.quad	0x7a100000ffff8000, 0x8000000200000003
+	.quad	0xce0bc8c513b05734
+	.quad	0xebc209448be2f736
+	.quad	0x33
+	.quad	0x80000000
+	.quad	0x80000000ffffffff
+	.quad	0x3250b25ba00a853a
+	.quad	0x37
+	.quad	0x7
+	.quad	0xa
 3:
 	// AdvSIMD group 9
 	adr	x28, 2f
@@ -14190,65 +14946,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e66351c
+	.inst	0x4e257432
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6ea66d74
+	.inst	0x5e170431
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e042d9a
+	.inst	0x6ee644d9
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e2c6c79
+	.inst	0x4e2f55d0
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x4eb0a973
+	.inst	0x4ea6b59d
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e160412
+	.inst	0x6e262c5b
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e26747c
+	.inst	0x2e6e045e
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e1e3dba
+	.inst	0x0e0c0431
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x4ea00458
+	.inst	0x5e180419
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e6e2d3f
+	.inst	0x6e60b4bd
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0x6, 0x7fffffffffffffff
-	.quad	0xffff800080000000, 0x7fff7fff
-	.quad	0x0, 0xfffffffffffffffd
-	.quad	0x6ffff4b34e0a9, 0x433770e5ffffffff
-	.quad	0x8000000090abb78d, 0xe14a1f047fffffff
-	.quad	0x80807f077f7f00fa, 0xf9ff8011800000
-	.quad	0x7fffffffffffffff, 0xffffffffffffffff
-	.quad	0xd6176e6dbcaf259, 0xc7c29c89ddd14ae0
-	.quad	0x1, 0xffffffffffffffff
-	.quad	0x4ffffffff, 0x7ffffffffdf958a1
-	.quad	0x7fff000080008000, 0x80002850831fb7d4
-	.quad	0x6d9dec1ef6e0f608, 0x394ac4deaa797e7a
-	.quad	0xfffffffe7fff7fff, 0xffff000680000000
-	.quad	0xffff0000fff97fff, 0x800080007fff0001
-	.quad	0x61ff7cc5d0f1400a, 0x30a57f6ed172fb0b
-	.quad	0xe6ff043480fd0036, 0xfb6adcff7f7f0680
-	.quad	0x8000000000000000
-	.quad	0x46a69606af4b8c56
-	.quad	0x80000000
-	.quad	0x3e
+	.quad	0x44700ce8c45061a7, 0x2f501706603d0d57
+	.quad	0xffff00008000, 0x108330002fffe
+	.quad	0x83059e870c303d0d, 0x89f86414d14768ba
+	.quad	0x1d99dbadf239ef66, 0xffffffffffffffff
+	.quad	0x56b269fd4e2021d, 0xd2aefa5965b5f9b3
+	.quad	0x54c9b1d70ddf0e68, 0xc1d76e9f476eed63
+	.quad	0xf094db833dc5eb77, 0x30ccead08628c17d
+	.quad	0xffff7fffffff, 0xfffafffffdafffff
+	.quad	0xfa7f00f90780fb02, 0x80809880020280fb
+	.quad	0x3e857bf323cde0a6, 0x931607b7e2ac0543
+	.quad	0x263c2b6e00000000, 0xa24d8297
+	.quad	0x800000038000, 0x4def80000005ffff
+	.quad	0x66ea2621a3902607, 0x8000000000000000
+	.quad	0x7f9700a0fd068004, 0x80a4f9807fff7f00
+	.quad	0xa34c043004a112cc, 0xffffffffffffffff
+	.quad	0x7fffffffffffbdea, 0xfffff9807f00ff7f
+	.quad	0x57570849f9a2ed1a
 	.quad	0x8
-	.quad	0xfffffffffffffff9
-	.quad	0x9
-	.quad	0xa76054e3709d311a
-	.quad	0xfffffffffffffff9
+	.quad	0xd
+	.quad	0xcd78caf0ee27793c
+	.quad	0x7fffffff
+	.quad	0xef7e412810416b72
+	.quad	0x428f170a5279793e
+	.quad	0x7fffffffffffffff
+	.quad	0xfffffffffffffff3
 3:
 	// AdvSIMD group 10
 	adr	x28, 2f
@@ -14274,65 +15030,65 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e0e1c56
+	.inst	0x4e30383a
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e31b877
+	.inst	0x0e64041c
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e183c79
+	.inst	0x0e686cb7
 	mrs	x12, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e6f3cd4
+	.inst	0x4e140471
 	mrs	x13, fpsr
 	msr	fpsr, xzr
-	.inst	0x6eb03957
+	.inst	0x2e31a95f
 	mrs	x14, fpsr
 	msr	fpsr, xzr
-	.inst	0x0e2d4cd5
+	.inst	0x0e133c34
 	mrs	x15, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e04645f
+	.inst	0x4eb1a9ba
 	mrs	x16, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e1c24d0
+	.inst	0x4eb1b95f
 	mrs	x17, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e6255b4
+	.inst	0x0ea514f0
 	mrs	x18, fpsr
 	msr	fpsr, xzr
-	.inst	0x2e71a992
+	.inst	0x4e299d77
 	mrs	x19, fpsr
 	msr	fpsr, xzr
 	DUMP
 	b	3f
 	.balign 16
 2:
-	.quad	0xffffffff00000000, 0x7ffffffffffffffe
-	.quad	0x1b8a347b90f9481b, 0x9864e2ca87a0897
-	.quad	0x8e49f6c6046a07f6, 0x0
-	.quad	0x6, 0xffffffffffffffff
-	.quad	0x783c691bb, 0x4a56bd603de51a6a
-	.quad	0x8000000080000000, 0x800000001d9c2915
-	.quad	0x7fffffffffffffff, 0x0
-	.quad	0xfffffffffffffffe, 0x80000000
-	.quad	0xfffffffffffffffd, 0x7fffffffffffffff
-	.quad	0x7a100000ffff8000, 0x8000000200000003
-	.quad	0x47ffe07b37f0006, 0x7f7f2700008018
-	.quad	0xf426ffff7fff1103, 0xffff000080000000
-	.quad	0x6701ffc080e8cb80, 0x9302ff7f007f04c8
-	.quad	0x3, 0x7fffffffffffffff
-	.quad	0xffff00037ffffffe, 0x80000000fffdd5ef
-	.quad	0xffffffff7fff, 0xd5712f87fffd566
-	.quad	0xc184af52a121973d
-	.quad	0x285edd1e46d9e238
-	.quad	0x7fffffff
-	.quad	0x3a
-	.quad	0x76bc1f57ed75010a
-	.quad	0x3730b3eeece00833
-	.quad	0xfffffffffffffff1
-	.quad	0xffffffffffffffed
-	.quad	0x2f78de843300fd6b
+	.quad	0x1a3ed0cf4822e545, 0x50821d3d03c14281
+	.quad	0x807f8000ffabf900, 0xffff000000008001
+	.quad	0x80000000ffffffff, 0x0
+	.quad	0x7fffffffffffffff, 0xe205e61744e7904
+	.quad	0x2a129517c14ba468, 0x39dae840a34b61d0
+	.quad	0xffffffff80000000, 0x6ac7ad65
+	.quad	0xd6eea2f69cb51ef6, 0xb4468568fc8c3afa
+	.quad	0x6e1d76685cdd3884, 0x3fecf27c2eaa90f2
+	.quad	0xa48000abfa000702, 0x37e7f07040000
+	.quad	0x5ea4c047c41809ae, 0x3462026daa1dba8f
+	.quad	0xfffffffffffffffc, 0x0
+	.quad	0xe6fc7f007f0ca9ff, 0x4805706fff90677
+	.quad	0x5e5532866b690990, 0xc4a9908bc12e9095
+	.quad	0x300000007, 0x80000000
+	.quad	0x9b13291ee549bed3, 0x7fffffffffffffff
+	.quad	0x13ffff00c8ff7f4f, 0x19027f04fffdfc80
+	.quad	0x67ba106e6b18c0fa
+	.quad	0xe738c173aba5ace5
+	.quad	0xfffffffffffffff8
+	.quad	0xffffffffffffffe7
+	.quad	0x0
+	.quad	0x37
+	.quad	0xffffffff
+	.quad	0x7fffffffffffffff
+	.quad	0xffffffff
 3:
 	// AdvSIMD group 11
 	adr	x28, 2f
@@ -14358,181 +15114,13 @@
 	ldp	x6, x7, [x28, #304]
 	ldr	x8, [x28, #320]
 	msr	fpsr, xzr
-	.inst	0x4e1c1cdb
+	.inst	0x4e6595fa
 	mrs	x10, fpsr
 	msr	fpsr, xzr
-	.inst	0x6e229c38
+	.inst	0x6e184577
 	mrs	x11, fpsr
 	msr	fpsr, xzr
-	.inst	0x4e11053a
-	mrs	x12, fpsr
-	msr	fpsr, xzr
-	.inst	0x0e2b0453
-	mrs	x13, fpsr
-	msr	fpsr, xzr
-	.inst	0x6eb0a812
-	mrs	x14, fpsr
-	msr	fpsr, xzr
-	.inst	0x6ee6341a
-	mrs	x15, fpsr
-	msr	fpsr, xzr
-	.inst	0x4e1a1d1a
-	mrs	x16, fpsr
-	msr	fpsr, xzr
-	.inst	0x6e196416
-	mrs	x17, fpsr
-	msr	fpsr, xzr
-	.inst	0x0e235df6
-	mrs	x18, fpsr
-	msr	fpsr, xzr
-	.inst	0x6e2e4d1f
-	mrs	x19, fpsr
-	msr	fpsr, xzr
-	DUMP
-	b	3f
-	.balign 16
-2:
-	.quad	0xa8c19104ed00f210, 0x680000000
-	.quad	0xe929636adc4419a0, 0x0
-	.quad	0x7fffffffffffffff, 0x0
-	.quad	0xda4fff980007fff, 0x12cc800080008000
-	.quad	0xffffffbdeafcffff, 0x807f00ff7f7fffff
-	.quad	0xffffffffffffffff, 0xffffffffffffffff
-	.quad	0x7fffffff5272f948, 0x0
-	.quad	0x8000000000000000, 0xffffffffffffffff
-	.quad	0x7fffffffffffffff, 0x3
-	.quad	0x7fffffff00008000, 0xfffeffffffff
-	.quad	0xfffdfffaffff3286, 0x8000fffb0000aa2f
-	.quad	0xe67b406f327265fc, 0xb1746b9ec3c3b916
-	.quad	0xf439211f5f3cef40, 0x7fffffffffffffff
-	.quad	0x7fffffff7fffffff, 0x2183200880000000
-	.quad	0xfffffffab63866fe, 0x1ffffffff
-	.quad	0x543a322d, 0xffffffff00000001
-	.quad	0x963376241eaebe57
-	.quad	0xc
-	.quad	0x30
-	.quad	0x29
-	.quad	0x25
-	.quad	0x1dc37684620e46f0
-	.quad	0xffffffffffffffff
-	.quad	0xc
-	.quad	0x1
-3:
-	// AdvSIMD group 12
-	adr	x28, 2f
-	ldr	q0, [x28, #0]
-	ldr	q1, [x28, #16]
-	ldr	q2, [x28, #32]
-	ldr	q3, [x28, #48]
-	ldr	q4, [x28, #64]
-	ldr	q5, [x28, #80]
-	ldr	q6, [x28, #96]
-	ldr	q7, [x28, #112]
-	ldr	q8, [x28, #128]
-	ldr	q9, [x28, #144]
-	ldr	q10, [x28, #160]
-	ldr	q11, [x28, #176]
-	ldr	q12, [x28, #192]
-	ldr	q13, [x28, #208]
-	ldr	q14, [x28, #224]
-	ldr	q15, [x28, #240]
-	ldp	x0, x1, [x28, #256]
-	ldp	x2, x3, [x28, #272]
-	ldp	x4, x5, [x28, #288]
-	ldp	x6, x7, [x28, #304]
-	ldr	x8, [x28, #320]
-	msr	fpsr, xzr
-	.inst	0x0ea3b434
-	mrs	x10, fpsr
-	msr	fpsr, xzr
-	.inst	0x0e0f2cf4
-	mrs	x11, fpsr
-	msr	fpsr, xzr
-	.inst	0x4eeb85fb
-	mrs	x12, fpsr
-	msr	fpsr, xzr
-	.inst	0x6e2e953a
-	mrs	x13, fpsr
-	msr	fpsr, xzr
-	.inst	0x6e647575
-	mrs	x14, fpsr
-	msr	fpsr, xzr
-	.inst	0x6e2a75fa
-	mrs	x15, fpsr
-	msr	fpsr, xzr
-	.inst	0x4ea95dbb
-	mrs	x16, fpsr
-	msr	fpsr, xzr
-	.inst	0x2e2d7454
-	mrs	x17, fpsr
-	msr	fpsr, xzr
-	.inst	0x4e1f1c53
-	mrs	x18, fpsr
-	msr	fpsr, xzr
-	.inst	0x4e24a571
-	mrs	x19, fpsr
-	msr	fpsr, xzr
-	DUMP
-	b	3f
-	.balign 16
-2:
-	.quad	0x276db4a2d6cd1903, 0x28a97d3cda82fb04
-	.quad	0xffffffffffffffff, 0xc3fd2fdd8612bb0c
-	.quad	0xfff90677e6fc7f00, 0x80fb000004805706
-	.quad	0x88ff2b29bc4f18f7, 0xed9d838a0c4e5fb4
-	.quad	0xd70eca7f00000000, 0x7fffffffe549bed3
-	.quad	0x13ffff00c8ff7f4f, 0x19027f04fffdfc80
-	.quad	0xfffffffc00000000, 0xfffffff900000000
-	.quad	0x182c52e21ef72903, 0x39ca7163ad3f0a1a
-	.quad	0x80000000, 0x80000000
-	.quad	0x7fff80008000, 0x5000400000000
-	.quad	0xc232d43f9300000, 0x1b32ffffffff8000
-	.quad	0x8000000000000000, 0x7fffffffffffffff
-	.quad	0xffffffff00000007, 0xffffffff00000001
-	.quad	0x80000000, 0x65d9f6d0ffffffff
-	.quad	0x4fcac9a680000000, 0x99bee0aa43a0dbd0
-	.quad	0xae16a266eda76230, 0xfffffffffffffffd
-	.quad	0x7513a3e6555feac7
-	.quad	0x8000000000000000
-	.quad	0x3a
-	.quad	0xffffffff
-	.quad	0x80000000
-	.quad	0xf382a00260f5959d
-	.quad	0xec1b6fc261c04e81
-	.quad	0x35
-	.quad	0x16
-3:
-	// AdvSIMD group 13
-	adr	x28, 2f
-	ldr	q0, [x28, #0]
-	ldr	q1, [x28, #16]
-	ldr	q2, [x28, #32]
-	ldr	q3, [x28, #48]
-	ldr	q4, [x28, #64]
-	ldr	q5, [x28, #80]
-	ldr	q6, [x28, #96]
-	ldr	q7, [x28, #112]
-	ldr	q8, [x28, #128]
-	ldr	q9, [x28, #144]
-	ldr	q10, [x28, #160]
-	ldr	q11, [x28, #176]
-	ldr	q12, [x28, #192]
-	ldr	q13, [x28, #208]
-	ldr	q14, [x28, #224]
-	ldr	q15, [x28, #240]
-	ldp	x0, x1, [x28, #256]
-	ldp	x2, x3, [x28, #272]
-	ldp	x4, x5, [x28, #288]
-	ldp	x6, x7, [x28, #304]
-	ldr	x8, [x28, #320]
-	msr	fpsr, xzr
-	.inst	0x4eb1b9bf
-	mrs	x10, fpsr
-	msr	fpsr, xzr
-	.inst	0x5e1705b1
-	mrs	x11, fpsr
-	msr	fpsr, xzr
-	.inst	0x0e023d19
+	.inst	0x4e289cb5
 	mrs	x12, fpsr
 	msr	fpsr, xzr
 	.inst	0x4ea2045d
@@ -14560,23 +15148,22 @@
 	b	3f
 	.balign 16
 2:
-	.quad	0x6398597600000003, 0xc10daf8700000000
-	.quad	0x3f3ff80e87f5403, 0x2ca3e4600ff7fff
-	.quad	0x8000fffc7fff, 0x1d4d00008000
-	.quad	0x15f000080d500fa, 0xcdfaedc7000458
-	.quad	0x7fffffffffffffff, 0x0
-	.quad	0xffff4ab680000000, 0xfffb7fff80008000
-	.quad	0xa4beb8b35895485f, 0x8b7ff4af0e098040
-	.quad	0x2a102097daaffc97, 0xce84f405a3034226
-	.quad	0x565cf69f00000000, 0xffffffff
-	.quad	0x80000000ad29bed0, 0xfffffffd
-	.quad	0xfffe0000ffff8000, 0xfff980000000
-	.quad	0x8000000000000000, 0x7fffffffffffffff
-	.quad	0x169f32c965c48c81, 0xf9de673483e52c2f
-	.quad	0xfffffffe00000004, 0x0
-	.quad	0xf019166711c86834, 0xbaf5dbf61ffb9cfa
-	.quad	0x8000000000000000, 0x0
-	.quad	0x2e4fcfb65c33a435
+	.quad	0x7fff8f3500047fff, 0xffff000080009137
+	.quad	0xa068937830b6dab7, 0xa343791d772d7a64
+	.quad	0x4d250f564be6f82f, 0x65ffcb4c1f9e84fb
+	.quad	0xff057fffff0a89fb, 0xff0506ff80ea0082
+	.quad	0xfffc80008000feb1, 0x7fff000500009797
+	.quad	0xff04fa017ffa07f9, 0x7f04ff8700760380
+	.quad	0x7fff03f3ff80e87f, 0xfd8002ca3e4600ff
+	.quad	0x7f004d00800080, 0x15f000080d500fa
+	.quad	0xff00cdfaedc70004, 0xb68000ff80007f7f
+	.quad	0x7fffffff80000000, 0xfffffffb
+	.quad	0xff00ff9f00fe2600, 0xff805500fd80d080
+	.quad	0x862e7cb8cb7e2745, 0x4e73212c8a9fed2
+	.quad	0xfd8cda76dbc1c9e2, 0x9734b811d273cde5
+	.quad	0x5f4e5ff007f802b, 0xfa67348080000080
+	.quad	0xbc06705080000000, 0x80000000
+	.quad	0x88d23b0bd338d881, 0x2e4fcfb65c33a435
 	.quad	0xffffffffffffffff
 	.quad	0xa
 	.quad	0x42f6c31ae50c9db5
@@ -14585,8 +15172,9 @@
 	.quad	0x6a1ba6630fe28ede
 	.quad	0xb6d307e13418ea7a
 	.quad	0x31
+	.quad	0x322ec997da1f6691
 3:
-	// AdvSIMD group 14
+	// AdvSIMD group 12
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -14670,7 +15258,7 @@
 	.quad	0xfb04de9066c3d121
 	.quad	0x38
 3:
-	// AdvSIMD group 15
+	// AdvSIMD group 13
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -14754,7 +15342,7 @@
 	.quad	0x59060bc6d13e65b
 	.quad	0xffffffffffffffe4
 3:
-	// AdvSIMD group 16
+	// AdvSIMD group 14
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -14838,7 +15426,7 @@
 	.quad	0xcd8306dc6b977276
 	.quad	0xd
 3:
-	// AdvSIMD group 17
+	// AdvSIMD group 15
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -14922,7 +15510,7 @@
 	.quad	0x1
 	.quad	0x13
 3:
-	// AdvSIMD group 18
+	// AdvSIMD group 16
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15006,7 +15594,7 @@
 	.quad	0x99dec4b73682aaf1
 	.quad	0x4bd7157c8ba66f08
 3:
-	// AdvSIMD group 19
+	// AdvSIMD group 17
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15090,7 +15678,7 @@
 	.quad	0x35
 	.quad	0x8d44bf14b3ed9db4
 3:
-	// AdvSIMD group 20
+	// AdvSIMD group 18
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15174,7 +15762,7 @@
 	.quad	0x8
 	.quad	0x38
 3:
-	// AdvSIMD group 21
+	// AdvSIMD group 19
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15258,7 +15846,7 @@
 	.quad	0x13
 	.quad	0x222f039b4e7c7495
 3:
-	// AdvSIMD group 22
+	// AdvSIMD group 20
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15342,7 +15930,7 @@
 	.quad	0xc25358bcdca8058e
 	.quad	0xa911c1fdfe4bf9b1
 3:
-	// AdvSIMD group 23
+	// AdvSIMD group 21
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15426,7 +16014,7 @@
 	.quad	0x80000000
 	.quad	0xa37d5fd0bc102c9b
 3:
-	// AdvSIMD group 24
+	// AdvSIMD group 22
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15510,7 +16098,7 @@
 	.quad	0x8bbacf9debb00bbf
 	.quad	0xd8487fd21679a5b
 3:
-	// AdvSIMD group 25
+	// AdvSIMD group 23
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15594,7 +16182,7 @@
 	.quad	0x80000000ffffffff
 	.quad	0x80000000ffffffff
 3:
-	// AdvSIMD group 26
+	// AdvSIMD group 24
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15678,7 +16266,7 @@
 	.quad	0x81186833e4d5f809
 	.quad	0xb
 3:
-	// AdvSIMD group 27
+	// AdvSIMD group 25
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15762,7 +16350,7 @@
 	.quad	0x9
 	.quad	0x4c3ec0c867401c31
 3:
-	// AdvSIMD group 28
+	// AdvSIMD group 26
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15846,7 +16434,7 @@
 	.quad	0x7fffffff
 	.quad	0x45503a9044aa3cf4
 3:
-	// AdvSIMD group 29
+	// AdvSIMD group 27
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -15930,7 +16518,7 @@
 	.quad	0x1e
 	.quad	0x1c0a63977b2c8987
 3:
-	// AdvSIMD group 30
+	// AdvSIMD group 28
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16014,7 +16602,7 @@
 	.quad	0x9dc8d3449a6ece7b
 	.quad	0xffffffffffffffff
 3:
-	// AdvSIMD group 31
+	// AdvSIMD group 29
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16098,7 +16686,7 @@
 	.quad	0x80000000
 	.quad	0x3d
 3:
-	// AdvSIMD group 32
+	// AdvSIMD group 30
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16182,7 +16770,7 @@
 	.quad	0x152441ff4d3b8333
 	.quad	0x723f94908a1cbf1
 3:
-	// AdvSIMD group 33
+	// AdvSIMD group 31
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16266,7 +16854,7 @@
 	.quad	0x12
 	.quad	0x528784bafb97597b
 3:
-	// AdvSIMD group 34
+	// AdvSIMD group 32
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16350,7 +16938,7 @@
 	.quad	0x44bb09eb87d958f2
 	.quad	0xf36f59fa2e96c8f3
 3:
-	// AdvSIMD group 35
+	// AdvSIMD group 33
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16434,7 +17022,7 @@
 	.quad	0x9d04c14bbd9c79d5
 	.quad	0x13
 3:
-	// AdvSIMD group 36
+	// AdvSIMD group 34
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16518,7 +17106,7 @@
 	.quad	0x34d2328702bda057
 	.quad	0x2034bd936d767bdf
 3:
-	// AdvSIMD group 37
+	// AdvSIMD group 35
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16602,7 +17190,7 @@
 	.quad	0x6adc7d2a9c67633e
 	.quad	0x5
 3:
-	// AdvSIMD group 38
+	// AdvSIMD group 36
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16686,7 +17274,7 @@
 	.quad	0x1a5460d24284ec00
 	.quad	0x7fffffffffffffff
 3:
-	// AdvSIMD group 39
+	// AdvSIMD group 37
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16770,7 +17358,7 @@
 	.quad	0x28
 	.quad	0x7fffffffffffffff
 3:
-	// AdvSIMD group 40
+	// AdvSIMD group 38
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16854,7 +17442,7 @@
 	.quad	0x3a
 	.quad	0x5b56321c20b3e51d
 3:
-	// AdvSIMD group 41
+	// AdvSIMD group 39
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -16938,7 +17526,7 @@
 	.quad	0x817c99c8e95a421b
 	.quad	0xd5b40882e6d50fb9
 3:
-	// AdvSIMD group 42
+	// AdvSIMD group 40
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17022,7 +17610,7 @@
 	.quad	0x0
 	.quad	0x38
 3:
-	// AdvSIMD group 43
+	// AdvSIMD group 41
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17106,7 +17694,7 @@
 	.quad	0x1dee71232afe6e02
 	.quad	0x7fffffff
 3:
-	// AdvSIMD group 44
+	// AdvSIMD group 42
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17190,7 +17778,7 @@
 	.quad	0x2e
 	.quad	0x409bf043cc99d0c7
 3:
-	// AdvSIMD group 45
+	// AdvSIMD group 43
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17274,7 +17862,7 @@
 	.quad	0x7
 	.quad	0xfffffffffffffff7
 3:
-	// AdvSIMD group 46
+	// AdvSIMD group 44
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17358,7 +17946,7 @@
 	.quad	0xffffffff
 	.quad	0x80423fd75511a477
 3:
-	// AdvSIMD group 47
+	// AdvSIMD group 45
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17442,7 +18030,7 @@
 	.quad	0xdbcfce6486f474d3
 	.quad	0xffffffffffffffef
 3:
-	// AdvSIMD group 48
+	// AdvSIMD group 46
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17526,7 +18114,7 @@
 	.quad	0x7fffffffffffffff
 	.quad	0x1b93f922a66e151
 3:
-	// AdvSIMD group 49
+	// AdvSIMD group 47
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17610,7 +18198,7 @@
 	.quad	0x8e43518d62fd9780
 	.quad	0x3f51881f472fbae7
 3:
-	// AdvSIMD group 50
+	// AdvSIMD group 48
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17694,7 +18282,7 @@
 	.quad	0xdf11ff3e33214129
 	.quad	0x15
 3:
-	// AdvSIMD group 51
+	// AdvSIMD group 49
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17778,7 +18366,7 @@
 	.quad	0xac12c76dee620182
 	.quad	0x2d
 3:
-	// AdvSIMD group 52
+	// AdvSIMD group 50
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17862,7 +18450,7 @@
 	.quad	0xfffffffffffffff4
 	.quad	0x7fffffffffffffff
 3:
-	// AdvSIMD group 53
+	// AdvSIMD group 51
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -17946,7 +18534,7 @@
 	.quad	0xffffffff
 	.quad	0xa1f2b0521426539b
 3:
-	// AdvSIMD group 54
+	// AdvSIMD group 52
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18030,7 +18618,7 @@
 	.quad	0x13
 	.quad	0x1d7d254884e35b72
 3:
-	// AdvSIMD group 55
+	// AdvSIMD group 53
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18114,7 +18702,7 @@
 	.quad	0x1d
 	.quad	0x7fffffff
 3:
-	// AdvSIMD group 56
+	// AdvSIMD group 54
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18198,7 +18786,7 @@
 	.quad	0x84dc45265203346f
 	.quad	0x42c636fa0eadab57
 3:
-	// AdvSIMD group 57
+	// AdvSIMD group 55
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18282,7 +18870,7 @@
 	.quad	0x1e62b5ececd9d11b
 	.quad	0x2dec633eba030682
 3:
-	// AdvSIMD group 58
+	// AdvSIMD group 56
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18366,7 +18954,7 @@
 	.quad	0x698fd41fbc8e6cc6
 	.quad	0xc12fe7a3566c6434
 3:
-	// AdvSIMD group 59
+	// AdvSIMD group 57
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18450,7 +19038,7 @@
 	.quad	0x80000000
 	.quad	0x9
 3:
-	// AdvSIMD group 60
+	// AdvSIMD group 58
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18534,7 +19122,7 @@
 	.quad	0x7533a238ac6790f9
 	.quad	0x80000000ffffffff
 3:
-	// AdvSIMD group 61
+	// AdvSIMD group 59
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18618,7 +19206,7 @@
 	.quad	0xa986db2dc651f152
 	.quad	0x7d24f8a1b7ce25be
 3:
-	// AdvSIMD group 62
+	// AdvSIMD group 60
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18702,7 +19290,7 @@
 	.quad	0x1a
 	.quad	0x74d19356e04868e5
 3:
-	// AdvSIMD group 63
+	// AdvSIMD group 61
 	adr	x28, 2f
 	ldr	q0, [x28, #0]
 	ldr	q1, [x28, #16]
@@ -18785,6 +19373,174 @@
 	.quad	0x6
 	.quad	0x8341c29aadf2f412
 	.quad	0x519387e70c3ace7c
+3:
+	// AdvSIMD group 62
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	.inst	0x2eab4d5a
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	.inst	0x2e674c5b
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	.inst	0x2eae84ff
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	.inst	0x5e1c04f5
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	.inst	0x2e2395f5
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	.inst	0x0e2a7d7b
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	.inst	0x6e021417
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	.inst	0x2ea64cfc
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	.inst	0x0e205d98
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	.inst	0x2e2184bd
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x540b88c2f7146801, 0x2dea90eab81a9dbb
+	.quad	0xd7d660e625a66a3f, 0x875ad2406a4b8e64
+	.quad	0xff8073800000fa7f, 0x7f7f000705fe0300
+	.quad	0x580078080fcfaff, 0x6ff006b80ffff7f
+	.quad	0x20005fffb8000, 0x7fff0007fffffffb
+	.quad	0x7ffff13f80009803, 0xffff00010000ffff
+	.quad	0x9ecbb74712b6abd7, 0x9ce05d58cc052181
+	.quad	0x7a80c7ff196b6211, 0xdda80776
+	.quad	0x802a7f0402fb02ff, 0x7ff7f5b7ffcffda
+	.quad	0x4, 0x8000000080000000
+	.quad	0x2610422dea5d5154, 0x720ea632a1a42511
+	.quad	0xffffffffffffffff, 0xffffffff00000004
+	.quad	0x8080807f0280809b, 0xad00dc007f17fa00
+	.quad	0xf96ee8fcab6bd76, 0xd3a818554c32df33
+	.quad	0x452d7a6ebd775c06, 0xd2f82c3564001cd8
+	.quad	0x7fffffffffffffff, 0x8000000000000000
+	.quad	0x2bf084dff93fb141
+	.quad	0x6f6811c42df12904
+	.quad	0xffffffffffffffe8
+	.quad	0xf
+	.quad	0x1
+	.quad	0x35
+	.quad	0x1
+	.quad	0x37
+	.quad	0x4c5daa7337d65713
+3:
+	// AdvSIMD group 63
+	adr	x28, 2f
+	ldr	q0, [x28, #0]
+	ldr	q1, [x28, #16]
+	ldr	q2, [x28, #32]
+	ldr	q3, [x28, #48]
+	ldr	q4, [x28, #64]
+	ldr	q5, [x28, #80]
+	ldr	q6, [x28, #96]
+	ldr	q7, [x28, #112]
+	ldr	q8, [x28, #128]
+	ldr	q9, [x28, #144]
+	ldr	q10, [x28, #160]
+	ldr	q11, [x28, #176]
+	ldr	q12, [x28, #192]
+	ldr	q13, [x28, #208]
+	ldr	q14, [x28, #224]
+	ldr	q15, [x28, #240]
+	ldp	x0, x1, [x28, #256]
+	ldp	x2, x3, [x28, #272]
+	ldp	x4, x5, [x28, #288]
+	ldp	x6, x7, [x28, #304]
+	ldr	x8, [x28, #320]
+	msr	fpsr, xzr
+	.inst	0x5e674cbf
+	mrs	x10, fpsr
+	msr	fpsr, xzr
+	.inst	0x0e06047e
+	mrs	x11, fpsr
+	msr	fpsr, xzr
+	.inst	0x4e257551
+	mrs	x12, fpsr
+	msr	fpsr, xzr
+	.inst	0x6e0b75b4
+	mrs	x13, fpsr
+	msr	fpsr, xzr
+	.inst	0x6e0c2499
+	mrs	x14, fpsr
+	msr	fpsr, xzr
+	.inst	0x6e6a45fe
+	mrs	x15, fpsr
+	msr	fpsr, xzr
+	.inst	0x6ee03cdf
+	mrs	x16, fpsr
+	msr	fpsr, xzr
+	.inst	0x6e6fa433
+	mrs	x17, fpsr
+	msr	fpsr, xzr
+	.inst	0x4ea75c1f
+	mrs	x18, fpsr
+	msr	fpsr, xzr
+	.inst	0x5e1804df
+	mrs	x19, fpsr
+	msr	fpsr, xzr
+	DUMP
+	b	3f
+	.balign 16
+2:
+	.quad	0x5b3f904fb80fa7f, 0x57e9007faf00a480
+	.quad	0x44a7aa2679f4e463, 0x778696bfbf2fc7ba
+	.quad	0xffffffffffffffff, 0x7
+	.quad	0x2145800000043dc2, 0xffffd7450af57fff
+	.quad	0xdfd0fffd00010000, 0x4a0680007fff0006
+	.quad	0x80000000b4510002, 0xffff7fff9d890709
+	.quad	0xd6ddd4b88000, 0x7fff880374ec8000
+	.quad	0xb806ee4501bda324, 0x2658f19a0ef089c2
+	.quad	0x7fffffffffffffff, 0x5
+	.quad	0x50808780007f7f00, 0x50380fc8002ff
+	.quad	0xba03a244ffffffff, 0xffffffff7fffffff
+	.quad	0x7fc93d2ea5d017d4, 0x49c21016871ff58a
+	.quad	0x446d6ac57fff8000, 0xfffe0000fffffffa
+	.quad	0x8000000000000000, 0x7fffffffffffffff
+	.quad	0x5fffb03d97fff, 0xffff7fff0001fffa
+	.quad	0x7fffffffffffffff, 0x7
+	.quad	0x8
+	.quad	0x7fffffff
+	.quad	0x1c51bc71e63f80ab
+	.quad	0x7fffffffffffffff
+	.quad	0x1
+	.quad	0x401473e117e939c7
+	.quad	0xd6a64e08f40c7e10
+	.quad	0x532d91f96cf500ab
+	.quad	0xa5f04c18f885ec71
 3:
 	// AdvSIMD, all classes, group 0
 	adr	x28, 2f
