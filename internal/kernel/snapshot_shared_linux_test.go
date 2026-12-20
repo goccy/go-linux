@@ -55,7 +55,7 @@ func privateBytes(t *testing.T, mem []byte) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // read only; nothing is lost if closing fails
 	page := uintptr(os.Getpagesize())
 	start := uintptr(unsafe.Pointer(unsafe.SliceData(mem)))
 	pages := (uintptr(len(mem)) + page - 1) / page
@@ -81,7 +81,7 @@ func fileBytes(t *testing.T, mem []byte) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // read only; nothing is lost if closing fails
 	start := uint64(uintptr(unsafe.Pointer(unsafe.SliceData(mem))))
 	end := start + uint64(len(mem))
 	total := 0
