@@ -525,19 +525,9 @@ func (b *xbuilder) advElem(s advSem, k uint32) {
 		b.loadLane(rax, s.rn, 2, k, false)
 		a.btRI(rax, 31)
 		low := a.jcc(ccAE)
-		// (2^19 / (a<31:23> * 2 + 1) + 1) / 2, in bits 31-23.
+		// recipEstimateInt of a<31:23>, in bits 31-23.
 		a.shiftRI(false, shShr, rax, 23)
-		a.aluRR(false, aluAdd, rax, rax)
-		a.aluRI(false, aluOr, rax, 1)
-		a.movRR(true, rcx, rax)
-		a.movImm(rax, 1<<19)
-		a.testRR(true, rcx, rcx)
-		zero := a.jcc(ccE)
-		a.movImm(rdx, 0)
-		a.unary(true, unDiv, rcx)
-		a.patch32(zero, a.pos())
-		a.aluRI(true, aluAdd, rax, 1)
-		a.shiftRI(true, shShr, rax, 1)
+		b.recipEstimateInt()
 		a.shiftRI(true, shShl, rax, 23)
 		done := a.jmp()
 		a.patch32(low, a.pos())
@@ -772,16 +762,28 @@ func (b *xbuilder) advElem(s advSem, k uint32) {
 }
 
 // ursqrte computes URSQRTE of element k of Vn (kwemu's ursqrte) into
-// rax: b+1, the least of 513-1024 with x (b+1)^2 >= 2^28, by halving
-// [513, 1024] ten times. Uses rcx, rdx, rsi, rdi.
+// rax. Uses rcx, rdx, rsi, rdi.
 func (b *xbuilder) ursqrte(k, rn uint32) {
 	a := &b.a
 	b.loadLane(rax, rn, 2, k, false)
 	a.movRR(false, rcx, rax)
 	a.shiftRI(false, shShr, rcx, 30)
 	low := a.jcc(ccE)
-	// x = a<31:23>: below 256, 2x + 1; else ((x >> 1) << 1 + 1) * 2.
 	a.shiftRI(false, shShr, rax, 23)
+	b.rsqrtEstimateInt()
+	a.shiftRI(true, shShl, rax, 23)
+	done := a.jmp()
+	a.patch32(low, a.pos())
+	a.movImm(rax, 0xffffffff)
+	a.patch32(done, a.pos())
+}
+
+// rsqrtEstimateInt computes kwemu's rsqrtEstimateInt of rax (128-511)
+// into rax: of x (below 256, 2a + 1; else ((a >> 1) << 1 + 1) * 2), the
+// least b+1 of 513-1024 with x (b+1)^2 >= 2^28, by halving [513, 1024]
+// ten times; (b + 1) / 2. Uses rcx, rdx, rsi, rdi.
+func (b *xbuilder) rsqrtEstimateInt() {
+	a := &b.a
 	a.aluRI(false, aluCmp, rax, 256)
 	big := a.jcc(ccAE)
 	a.aluRR(false, aluAdd, rax, rax)
@@ -809,14 +811,25 @@ func (b *xbuilder) ursqrte(k, rn uint32) {
 		a.lea(rsi, mem{base: rcx, index: rsp, scale: 1, disp: 1})
 		a.patch32(next, a.pos())
 	}
-	// (b + 1) / 2 in bits 31-23.
 	a.movRR(true, rax, rdi)
 	a.shiftRI(true, shShr, rax, 1)
-	a.shiftRI(true, shShl, rax, 23)
-	done := a.jmp()
-	a.patch32(low, a.pos())
-	a.movImm(rax, 0xffffffff)
-	a.patch32(done, a.pos())
+}
+
+// recipEstimateInt computes kwemu's recipEstimateInt of rax (256-511)
+// into rax: (2^19 / (2a + 1) + 1) / 2. Uses rcx, rdx.
+func (b *xbuilder) recipEstimateInt() {
+	a := &b.a
+	a.aluRR(false, aluAdd, rax, rax)
+	a.aluRI(false, aluOr, rax, 1)
+	a.movRR(true, rcx, rax)
+	a.movImm(rax, 1<<19)
+	a.testRR(true, rcx, rcx)
+	zero := a.jcc(ccE) // never: the divisor is at least 513
+	a.movImm(rdx, 0)
+	a.unary(true, unDiv, rcx)
+	a.patch32(zero, a.pos())
+	a.aluRI(true, aluAdd, rax, 1)
+	a.shiftRI(true, shShr, rax, 1)
 }
 
 // advHalves emits CNT, NOT, RBIT and PMUL, of bytes, on each 64 bits at

@@ -16,6 +16,11 @@
 	.equ	rounds, 6
 
 	.text
+	// The optional features kwemu implements (its KW_ISA_*), all enabled.
+	.arch_extension crc
+	.arch_extension aes
+	.arch_extension sha2
+	.arch_extension sha3
 	.globl _start
 
 .macro DUMP

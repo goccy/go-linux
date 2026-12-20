@@ -35,17 +35,19 @@ import "math"
 type fpOp uint8
 
 const (
-	fpNone    fpOp = iota
-	fpArith        // FMUL, FDIV, FADD, FSUB, FNMUL (arith: 0, 1, 2, 3, 8)
-	fpMinMax       // FMAX, FMIN, FMAXNM, FMINNM (arith: 4, 5, 6, 7)
-	fpSqrt         // FSQRT
-	fpMulAdd       // FMADD, FMSUB, FNMADD, FNMSUB (o1, o0)
-	fpCmp          // FCMP, FCMPE (signal; zero: with #0.0)
-	fpCCmp         // FCCMP, FCCMPE (signal, cond, nzcv)
-	fpCvt          // FCVT between single and double (double: the source's)
-	fpRound        // FRINTN, P, M, Z, A, X, I (rnd; exact: FRINTX)
-	fpToInt        // FCVT{N,P,M,Z,A}{S,U} to a general register (rnd, unsigned, sf)
-	fpFromInt      // SCVTF, UCVTF from a general register (unsigned, sf)
+	fpNone     fpOp = iota
+	fpArith         // FMUL, FDIV, FADD, FSUB, FNMUL (arith: 0, 1, 2, 3, 8)
+	fpMinMax        // FMAX, FMIN, FMAXNM, FMINNM (arith: 4, 5, 6, 7)
+	fpSqrt          // FSQRT
+	fpMulAdd        // FMADD, FMSUB, FNMADD, FNMSUB (o1, o0)
+	fpCmp           // FCMP, FCMPE (signal; zero: with #0.0)
+	fpCCmp          // FCCMP, FCCMPE (signal, cond, nzcv)
+	fpCvt           // FCVT between single and double (double: the source's)
+	fpRound         // FRINTN, P, M, Z, A, X, I (rnd; exact: FRINTX)
+	fpToInt         // FCVT{N,P,M,Z,A}{S,U} to a general register (rnd, unsigned, sf, fbits)
+	fpFromInt       // SCVTF, UCVTF from a general register (unsigned, sf, fbits)
+	fpToHalf        // FCVT Hd, Sn or Dn (double: of Dn)
+	fpFromHalf      // FCVT Sd or Dd, Hn (double: to Dd)
 )
 
 // Roundings of fpRound and fpToInt.
@@ -78,6 +80,23 @@ type fpSem struct {
 func decodeFPSem(w uint32) (fpSem, bool) {
 	s := fpSem{double: bits(w, 23, 22) == 1, rd: bits(w, 4, 0), rn: bits(w, 9, 5), rm: bits(w, 20, 16), ra: bits(w, 14, 10)}
 	switch {
+	case w&0x7f200000 == 0x1e000000: // conversion between FP and fixed point
+		s.sf, s.unsigned, s.fbits = bits(w, 31, 31) == 1, bits(w, 16, 16) == 1, 64-bits(w, 15, 10)
+		s.op = fpFromInt
+		if bits(w, 20, 19) == 3 {
+			s.op, s.rnd = fpToInt, rndZero
+		}
+		return s, true
+	case w&0xff3e7c00 == 0x1e224000: // FCVT
+		switch ftype, opc := bits(w, 23, 22), bits(w, 16, 15); {
+		case ftype == 3:
+			s.op, s.double = fpFromHalf, opc == 1
+		case opc == 3:
+			s.op = fpToHalf
+		default:
+			s.op = fpCvt
+		}
+		return s, true
 	case w&0x7f20fc00 == 0x1e200000: // conversion between FP and integer
 		if bits(w, 23, 22) > 1 {
 			return fpSem{}, false
@@ -108,8 +127,6 @@ func decodeFPSem(w uint32) (fpSem, bool) {
 		switch opcode := bits(w, 20, 15); {
 		case opcode == 3:
 			s.op = fpSqrt
-		case opcode == 4 || opcode == 5:
-			s.op = fpCvt
 		case opcode >= 8 && opcode <= 15 && opcode != 13:
 			if !x86SSE41 {
 				return fpSem{}, false
@@ -157,10 +174,11 @@ type fpFormat struct {
 
 // signBit is the sign's bit number.
 func (f fpFormat) signBit() uint8 {
-	if f.double {
-		return 63
+	n := uint8(0)
+	for f.sign>>n != 1 {
+		n++
 	}
-	return 31
+	return n
 }
 
 func formatOf(double bool) fpFormat {
@@ -361,6 +379,14 @@ func (b *xbuilder) fpInsn(s fpSem) {
 	case fpFromInt:
 		b.get(rax, s.rn, false)
 		b.fpFromInt(s)
+		b.fpStore(s.rd, rax)
+	case fpToHalf:
+		load(r10, s.rn)
+		b.toHalf(f)
+		b.fpStore(s.rd, rax)
+	case fpFromHalf:
+		a.loadZX16(r10, vlo(s.rn))
+		b.fromHalf(f)
 		b.fpStore(s.rd, rax)
 	}
 }

@@ -421,7 +421,7 @@ func TestX86FMAVerifies(t *testing.T) {
 	x86FMA, x86SSE41 = true, true
 	const pc = 0x401000
 	for _, w := range []uint32{0x1f420820, 0x1f428820, 0x1f620820, 0x1f628820, 0x1f020820, 0x1f228820} {
-		tr := x86TranslateUpTo(pc, []uint32{w}, nil)
+		tr := x86TranslateUpTo(pc, []uint32{w}, ISAKwemu, nil)
 		if tr.n != 1 {
 			t.Fatalf("%#08x: not translated", w)
 		}

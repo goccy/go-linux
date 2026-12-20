@@ -29,6 +29,7 @@ const (
 	opExclusive           // LDXR, LDAXR, STXR, STLXR, and their pairs (rm: the status register)
 	opCLREX               // CLREX: close the exclusive monitor
 	opAtomic              // LSE: LD<op>, SWP (rm: Rs), CAS (cas; rm: Rs)
+	opVecStruct           // AdvSIMD load and store structures (vecstruct.go; rn, rm, load)
 )
 
 // field is a register field of a copied instruction.
@@ -291,8 +292,10 @@ func decodeDPReg(i *insn) {
 		}
 		opcode := bits(w, 15, 10)
 		if bits(w, 30, 30) == 0 { // data processing (2 source)
-			switch opcode {
-			case 2, 3, 8, 9, 10, 11: // UDIV, SDIV, LSLV, LSRV, ASRV, RORV
+			switch {
+			case opcode == 2, opcode == 3, opcode >= 8 && opcode <= 11: // UDIV, SDIV, LSLV, LSRV, ASRV, RORV
+				i.copy(fRd, fRn, fRm)
+			case opcode >= 16 && opcode <= 23 && (sf == 1) == (opcode&3 == 3) && crcHost: // CRC32B ... CRC32CX
 				i.copy(fRd, fRn, fRm)
 			}
 			return
@@ -375,13 +378,32 @@ func decodeSIMD(i *insn) {
 // run on the host as kwemu runs them (with the guest's FPCR and FPSR in
 // the host's while translated code runs): arithmetic, comparisons,
 // conditional compare and select, rounding to integral, conversions
-// between the two precisions and to and from general registers, and FMOV.
-// Half precision, fixed point and later instructions (FJCVTZS, FRINT32)
-// are kwemu's. It says whether w is one; i.op is opCopy then.
+// between the two precisions (and to and from half precision), to and
+// from general registers and fixed point, and FMOV. Half precision
+// arithmetic and later instructions (FJCVTZS, FRINT32) are kwemu's. It says whether w is one; i.op is opCopy then.
 func decodeFP(i *insn) bool {
 	w := i.word
 	ftype := bits(w, 23, 22)
 	switch {
+	case w&0x7f200000 == 0x1e000000: // conversion between FP and fixed point
+		if bits(w, 31, 31) == 0 && bits(w, 15, 10) < 32 || ftype > 1 {
+			return false // more fraction bits than a W register has; half precision
+		}
+		switch bits(w, 20, 16) {
+		case 0b00010, 0b00011: // SCVTF, UCVTF: general to FP
+			i.copy(fRn)
+		case 0b11000, 0b11001: // FCVTZS, FCVTZU: FP to general
+			i.copy(fRd)
+		default:
+			return false
+		}
+		return true
+	case w&0xff3e7c00 == 0x1e224000 && ftype != 2: // FCVT: opcode 0001 opc, opc the destination's type
+		if opc := bits(w, 16, 15); opc == ftype || opc == 2 {
+			return false // BFCVT (opc 10)
+		}
+		i.copy()
+		return true
 	case w&0x7f20fc00 == 0x1e200000: // conversion between FP and integer
 		rmode, opcode, sf := bits(w, 20, 19), bits(w, 18, 16), bits(w, 31, 31)
 		switch {
@@ -413,7 +435,6 @@ func decodeFP(i *insn) bool {
 	case w&0xff207c00 == 0x1e204000: // data-processing, one source
 		switch opcode := bits(w, 20, 15); {
 		case opcode <= 3: // FMOV, FABS, FNEG, FSQRT
-		case opcode == 4 && ftype == 1, opcode == 5 && ftype == 0: // FCVT between single and double
 		case opcode >= 8 && opcode <= 12, opcode == 14, opcode == 15: // FRINTN, P, M, Z, A, X, I
 		default:
 			return false
@@ -462,6 +483,11 @@ func fpEnvWord(w uint32) bool {
 	}
 	return false
 }
+
+// crcHost says whether the translator takes the guest's CRC32
+// instructions: on an arm64 host with FEAT_CRC32, which runs them, and
+// on an amd64 host, which computes them (x86dp.go). Set at start.
+var crcHost bool
 
 // lseHost says whether the translator takes the guest's LSE atomics
 // (opAtomic): on an arm64 host with FEAT_LSE, which runs them as its
@@ -585,6 +611,10 @@ func decodeSystem(i *insn) {
 func decodeLoadStore(i *insn) {
 	w := i.word
 	switch {
+	case w&0xbe000000 == 0x0c000000: // AdvSIMD load and store structures
+		if s, ok := decodeVecStruct(w); ok {
+			i.op, i.load, i.rn, i.rm = opVecStruct, s.load, s.rn, s.rm
+		}
 	case w&0x3f000000 == 0x08000000: // load/store exclusive, ordered
 		// LDXR, LDAXR, STXR, STLXR (o2 = 0, o1 = 0) and LDXP, LDAXP,
 		// STXP, STLXP (o1 = 1, a W or X pair), with Rt2 (where there is

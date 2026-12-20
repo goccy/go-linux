@@ -18,10 +18,8 @@ func x86AdvFPOK(s afSem) bool {
 		return x86SSE41 // ROUNDSS, ROUNDSD
 	case afToInt:
 		return s.rnd == rndZero || x86SSE41
-	case afRecps, afRsqrts, afRecpe, afRsqrte, afRecpx, afCvtxn:
-		return false
-	case afCvtn, afCvtl:
-		return !s.half
+	case afRecps, afRsqrts:
+		return x86FMA // fused
 	}
 	return true
 }
@@ -31,20 +29,31 @@ func (b *xbuilder) afInsn(s afSem) {
 	a := &b.a
 	a.load(true, r9, memOf(xS, 8*miscVRegs))
 	f := formatOf(s.double)
-	out := f // the result elements' format
-	n := s.lanes()
+	// The result elements' bytes, and their number.
+	size, n := 4, s.lanes()
+	if s.double {
+		size = 8
+	}
 	switch s.op {
-	case afCvtn:
-		out, n = formatOf(false), 2
+	case afCvtn, afCvtxn:
+		size = 4
+		if s.half {
+			size, n = 2, 4
+		} else if !s.scalar {
+			n = 2
+		}
 	case afCvtl:
-		out, n = formatOf(true), 2
+		size, n = 8, 2
+		if s.half {
+			size, n = 4, 4
+		}
 	}
 	if s.across {
 		n = 2 // op(e0, e1), op(e2, e3); then of the two
 	}
 	for k := range n {
 		b.afElem(s, f, uint32(k))
-		b.gather(out, k)
+		b.gather(size, k)
 	}
 	if s.across {
 		// The two halves' results, then of the two.
@@ -53,14 +62,11 @@ func (b *xbuilder) afInsn(s afSem) {
 		a.shiftRI(true, shShr, r11, 32)
 		a.movRR(false, r10, r10)
 		b.afOp(s, f)
-		b.gather(out, 0)
+		b.gather(size, 0)
 	}
-	bytes := n * 4
-	if out.double {
-		bytes = n * 8
-	}
+	bytes := n * size
 	switch {
-	case s.part && s.op == afCvtn:
+	case s.part && (s.op == afCvtn || s.op == afCvtxn):
 		// Into the upper half, the lower kept.
 		a.movqFromX(true, rax, 7)
 		a.store(true, vhi(s.rd), rax)
@@ -68,7 +74,7 @@ func (b *xbuilder) afInsn(s afSem) {
 		a.movdquStore(vlo(s.rd), 7)
 	default:
 		a.movqFromX(true, rax, 7)
-		if s.across || s.scalar && !out.double {
+		if s.across {
 			a.movRR(false, rax, rax)
 		}
 		a.store(true, vlo(s.rd), rax)
@@ -77,19 +83,16 @@ func (b *xbuilder) afInsn(s afSem) {
 	}
 }
 
-// gather puts value rax (of format f) as element k of XMM7.
-func (b *xbuilder) gather(f fpFormat, k int) {
+// gather puts value rax (of size bytes, zero-extended) as element k of
+// XMM7.
+func (b *xbuilder) gather(size, k int) {
 	a := &b.a
-	a.movqToX(f.double, 5, rax) // the rest of XMM5 cleared
+	a.movqToX(size == 8, 5, rax) // the rest of XMM5 cleared
 	if k == 0 {
 		a.movdqa(7, 5)
 		return
 	}
-	bytes := 4 * k
-	if f.double {
-		bytes = 8 * k
-	}
-	a.pShift(0x73, 7, 5, uint8(bytes)) // PSLLDQ
+	a.pShift(0x73, 7, 5, uint8(size*k)) // PSLLDQ
 	a.p(pOR, 7, 5)
 }
 
@@ -123,9 +126,15 @@ func (b *xbuilder) afElem(s afSem, f fpFormat, k uint32) {
 	case s.op == afCvtl:
 		j := k
 		if s.part {
-			j += 2
+			j += uint32(s.lanes())
 		}
-		b.afLane(r10, s.rn, formatOf(false), j)
+		if s.half {
+			b.a.loadZX16(r10, memOf(r9, int32(16*s.rn+2*j)))
+		} else {
+			b.afLane(r10, s.rn, formatOf(false), j)
+		}
+	case s.op == afCvtn || s.op == afCvtxn || s.op == afRecpe || s.op == afRsqrte || s.op == afRecpx:
+		b.afLane(r10, s.rn, f, k)
 	default:
 		b.afLane(r10, s.rn, f, k)
 		j := k
@@ -175,11 +184,29 @@ func (b *xbuilder) afOp(s afSem, f fpFormat) {
 		a.movRR(true, rax, r10)
 		b.fpFromInt(sem)
 	case afCvtn:
+		if s.half {
+			b.toHalf(f)
+			break
+		}
 		sem.op, sem.double = fpCvt, true
 		b.fpRounded(sem)
+	case afCvtxn:
+		b.cvtxn()
 	case afCvtl:
+		if s.half {
+			b.fromHalf(formatOf(false))
+			break
+		}
 		sem.op, sem.double = fpCvt, false
 		b.fpRounded(sem)
+	case afRecps, afRsqrts:
+		b.fpStep(f, s.op == afRsqrts)
+	case afRecpe:
+		b.recipEstimate(f)
+	case afRsqrte:
+		b.rsqrtEstimate(f)
+	case afRecpx:
+		b.recpx(f)
 	case afAbs:
 		a.movRR(true, rax, r10)
 		b.clearSign(f, rax)

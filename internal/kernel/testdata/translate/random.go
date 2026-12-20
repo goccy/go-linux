@@ -49,6 +49,7 @@ func randomInc() string {
 	b.WriteString(randomFPInc())
 	b.WriteString(randomAdvInc())
 	b.WriteString(randomSIMDInc())
+	b.WriteString(randomStructInc())
 	return b.String()
 }
 
@@ -314,7 +315,22 @@ func randomFPInsn(rng *rand.Rand) uint32 {
 	ftype := uint32(rng.IntN(2))
 	n, m, a := uint32(rng.IntN(16)), uint32(rng.IntN(16)), uint32(rng.IntN(16))
 	d := uint32(16 + rng.IntN(16))
-	switch rng.IntN(9) {
+	switch rng.IntN(11) {
+	case 9: // SCVTF, UCVTF, FCVTZS, FCVTZU with fraction bits (a W register has at most 32)
+		sf := uint32(rng.IntN(2))
+		scale := uint32(32 + rng.IntN(32))
+		if sf == 1 {
+			scale = uint32(rng.IntN(64))
+		}
+		if rng.IntN(2) == 0 {
+			return sf<<31 | 0x1e000000 | ftype<<22 | uint32(2+rng.IntN(2))<<16 | scale<<10 | uint32(rng.IntN(9))<<5 | d
+		}
+		return sf<<31 | 0x1e180000 | ftype<<22 | uint32(rng.IntN(2))<<16 | scale<<10 | n<<5 | uint32(20+rng.IntN(8))
+	case 10: // FCVT to or from half precision
+		if rng.IntN(2) == 0 {
+			return 0x1e204000 | ftype<<22 | 7<<15 | n<<5 | d
+		}
+		return 0x1e204000 | 3<<22 | (4+ftype)<<15 | n<<5 | d
 	case 0, 1: // two sources: FMUL ... FNMUL
 		return 0x1e200800 | ftype<<22 | m<<16 | uint32(rng.IntN(9))<<12 | n<<5 | d
 	case 2: // FMADD, FMSUB, FNMADD, FNMSUB
@@ -563,8 +579,63 @@ func randomAdvInc() string {
 		"mov\tx9, #0x1000000", "msr\tfpcr, x9", "fmulx\tv16.4s, v2.4s, v5.4s", "fcmeq\tv17.4s, v2.4s, #0.0",
 		"fadd\tv18.4s, v2.4s, v2.4s", "fcvtzs\tv19.4s, v2.4s, #31", "facge\tv20.4s, v2.4s, v5.4s",
 		"fmaxnm\tv21.4s, v2.4s, v4.4s", "fmulx\ts22, s2, v5.s[3]", "msr\tfpcr, xzr",
+	}, {
+		"frecps\tv16.4s, v2.4s, v5.4s", "frsqrts\tv17.4s, v2.4s, v5.4s", "frsqrts\tv18.2d, v0.2d, v1.2d",
+		"frsqrts\tv19.4s, v4.4s, v4.4s", "frsqrts\tv20.2d, v3.2d, v3.2d", "frecps\td21, d3, d3",
+		"frsqrts\ts22, s2, s2", "frsqrts\tv23.4s, v2.4s, v2.4s", "frecps\tv24.2d, v3.2d, v1.2d",
+		"frsqrts\tv25.4s, v4.4s, v2.4s",
 	}} {
 		advGroupAsm(&b, fmt.Sprintf("AdvSIMD floating-point edges %d", k), fpEdges, [9]uint64{}, insns)
+	}
+	// Half precision, the estimates and rounding to odd, under each
+	// rounding and FZ, AHP, DN.
+	cvtEdges := [16][2]uint64{
+		{0x477fef00477ff000, 0x3300000033800000}, {0xffc123457f800001, 0x38800000ff800000},
+		{0xbeaaaaab3eaaaaab, 0x3f80000100000001}, {0x0001fc007e557c01, 0x3c0080007bff03ff},
+		{0x3ff0000000000001, 0x36a0000000000001}, {0x47efffffffffffff, 0x7ff0000000000001},
+		{0x0040000000000001, 0x808000007f000000}, {1, 0x7fe0000000000000},
+		{0xb300000133000001, 0x477fefff387fe000}, {0x7e7fffff7e800000, 0x7fd0000000000000},
+		{0x3e60000000000001, 0x40effc0000000001},
+	}
+	cvts := [][]string{{
+		"fcvtn\tv16.4h, v0.4s", "fcvtn2\tv16.8h, v1.4s", "fcvtn\tv17.4h, v2.4s", "fcvtn2\tv17.8h, v8.4s",
+		"fcvtl\tv18.4s, v3.4h", "fcvtl2\tv19.4s, v3.8h", "fcvtxn\tv20.2s, v4.2d",
+	}, {
+		"fcvtxn2\tv20.4s, v5.2d", "frecpe\tv21.4s, v6.4s", "frsqrte\tv22.4s, v6.4s", "frecpe\tv23.2d, v7.2d",
+		"frsqrte\tv24.2d, v7.2d", "frecpx\ts25, s6", "frecpx\td26, d7",
+	}, {
+		"fcvtxn\ts27, d4", "fcvtxn\ts28, d5", "frecpx\ts29, s2", "frecpe\ts30, s2", "frsqrte\ts31, s8",
+		"frsqrte\tv21.4s, v2.4s", "frecpe\tv22.4s, v8.4s",
+	}, {
+		"frecpe\tv21.4s, v9.4s", "frecpe\tv22.2d, v9.2d", "frsqrte\tv23.4s, v9.4s", "frsqrte\tv24.2d, v9.2d",
+		"fcvt\th25, d10", "fcvt\th26, s0", "fcvt\ts27, h3",
+	}, {
+		"fcvt\td28, h3", "fcvt\th29, d4", "fcvt\th30, d5", "fcvt\th31, s1", "fcvt\th16, d7", "fcvt\ts17, h18",
+		"fcvt\th18, d6",
+	}}
+	k := 0
+	for _, fpcr := range []uint64{0, rp | fz | 1<<26, rm | dn, rz | fz, rp, rm | 1<<26} {
+		for _, list := range cvts {
+			insns := []string{fmt.Sprintf("mov\tx9, #%#x", fpcr), "msr\tfpcr, x9"}
+			insns = append(insns, list...)
+			insns = append(insns, "msr\tfpcr, xzr")
+			advGroupAsm(&b, fmt.Sprintf("AdvSIMD conversion edges %d", k), cvtEdges, [9]uint64{}, insns)
+			k++
+		}
+	}
+	// CRC32 and CRC32C of every size, of values at the edges.
+	for k := range 2 {
+		var ints [9]uint64
+		for r := range ints {
+			ints[r] = randomValue(rng)
+		}
+		ints[0], ints[1] = ^uint64(0), 1<<63|1
+		c := []string{"", "c"}[k]
+		advGroupAsm(&b, fmt.Sprintf("CRC32 %d", k), [16][2]uint64{}, ints, []string{
+			"crc32" + c + "b\tw20, w0, w1", "crc32" + c + "h\tw21, w2, w3", "crc32" + c + "w\tw22, w4, w5",
+			"crc32" + c + "x\tw23, w6, x7", "crc32" + c + "b\tw24, w8, w0", "crc32" + c + "x\tw25, w1, x0",
+			"crc32" + c + "w\tw26, w0, w1", "crc32" + c + "h\tw27, w1, w0",
+		})
 	}
 	for g := range advGroups {
 		var v [16][2]uint64
@@ -889,4 +960,76 @@ func llvmValid(words []uint32) []bool {
 		}
 	}
 	return valid
+}
+
+const structGroups = 48
+
+// randomStructInc: groups of random AdvSIMD load and store structures
+// (those llvm-mc takes), each based at x9 (or SP, set to it): a load at
+// the group's table
+// (v0-v31's values), a store in the data area (1 KiB on, or across its
+// page's end into the next page for the last groups, where kwemu moves
+// them), with no, an immediate or a register (x11) post-index. After
+// each, x12 on gets the base. At the end the stored bytes are loaded into
+// v24-v31.
+func randomStructInc() string {
+	rng := rand.New(rand.NewPCG(0x57, 0x0c))
+	var cands []uint32
+	for range 8 * structGroups * 6 {
+		w := rng.Uint32()&^0xbe000000 | 0x0c000000
+		rt := uint32(rng.IntN(32)) // a list may wrap from V31 to V0
+		rm := uint32(0)
+		if w>>23&1 == 1 { // post-index: by the bytes or by x11
+			rm = 31
+			if rng.IntN(2) == 0 {
+				rm = 11
+			}
+		}
+		w = w&^(31<<16|31<<5|31) | rm<<16 | 9<<5 | rt
+		cands = append(cands, w)
+	}
+	valid := llvmValid(cands)
+	var words []uint32
+	for k, w := range cands {
+		if valid[k] {
+			words = append(words, w)
+		}
+	}
+	if len(words) < structGroups*6 {
+		log.Fatalf("%d valid structure words of %d", len(words), len(cands))
+	}
+	var b strings.Builder
+	for g := range structGroups {
+		off := 1024 + rng.IntN(64)
+		if g >= structGroups-4 {
+			off = 4096 - 8 - rng.IntN(40) // across the page's end
+		}
+		fmt.Fprintf(&b, "\t// AdvSIMD structures, group %d\n\tadr\tx28, 2f\n", g)
+		for r := range 32 {
+			fmt.Fprintf(&b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
+		}
+		fmt.Fprintf(&b, "\tadr\tx20, data\n\tadd\tx20, x20, #%d\n\tadd\tx21, x28, #%d\n", off, rng.IntN(64))
+		for k, w := range words[6*g : 6*g+6] {
+			base := "x20"
+			if w>>22&1 == 1 {
+				base = "x21"
+			}
+			fmt.Fprintf(&b, "\tmov\tx9, %s\n\tmov\tx11, #%d\n", base, rng.IntN(64)-16)
+			if k%3 == 2 {
+				// Based at SP, which points there for the instruction.
+				fmt.Fprintf(&b, "\tmov\tx22, sp\n\tmov\tsp, x9\n\t.inst\t%#08x\n\tmov\tx9, sp\n\tmov\tsp, x22\n", w|31<<5)
+			} else {
+				fmt.Fprintf(&b, "\t.inst\t%#08x\n", w)
+			}
+			fmt.Fprintf(&b, "\tmov\tx%d, x9\n", 12+k)
+		}
+		b.WriteString("\tld1\t{v24.16b, v25.16b, v26.16b, v27.16b}, [x20], #64\n\tld1\t{v28.16b, v29.16b, v30.16b, v31.16b}, [x20]\n")
+		b.WriteString("\tDUMP\n\tb\t3f\n\t.balign 16\n2:\n")
+		for range 32 {
+			x, y := randomLanes(rng)
+			fmt.Fprintf(&b, "\t.quad\t%#x, %#x\n", x, y)
+		}
+		b.WriteString("\t.skip\t128\n3:\n")
+	}
+	return b.String()
 }

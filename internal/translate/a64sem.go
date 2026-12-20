@@ -21,7 +21,7 @@ const (
 	semCondCmp        // CCMN, CCMP (sub): flags of rn op op2 if cond, else nzcv
 	semCondSel        // CSEL, CSINC, CSINV, CSNEG (csOp): rd = cond ? rn : f(rm)
 	semDP1            // RBIT, REV16, REV32, REV, CLZ, CLS (dp1)
-	semDP2            // UDIV, SDIV, LSLV, LSRV, ASRV, RORV (dp2)
+	semDP2            // UDIV, SDIV, LSLV, LSRV, ASRV, RORV, CRC32 (dp2)
 	semDP3            // MADD, MSUB, SMADDL, SMSUBL, UMADDL, UMSUBL, SMULH, UMULH (dp3)
 )
 
@@ -80,7 +80,7 @@ type sem struct {
 	csOp uint32 // semCondSel: 0 CSEL, 1 CSINC, 2 CSINV, 3 CSNEG
 
 	dp1 uint32 // 0 RBIT, 1 REV16, 2 REV32 (64-bit) or REV (32-bit), 3 REV (64-bit), 4 CLZ, 5 CLS
-	dp2 uint32 // 2 UDIV, 3 SDIV, 8 LSLV, 9 LSRV, 10 ASRV, 11 RORV
+	dp2 uint32 // 2 UDIV, 3 SDIV, 8 LSLV, 9 LSRV, 10 ASRV, 11 RORV, 16-23 CRC32 (C: bit 2, size: bits 1-0)
 	dp3 uint32 // 0 MADD, 1 MSUB, 2 SMADDL, 3 SMSUBL, 4 SMULH, 10 UMADDL, 11 UMSUBL, 12 UMULH
 }
 
@@ -291,10 +291,14 @@ func decodeSemReg(w uint32) (sem, bool) {
 		if bits(w, 29, 29) != 0 {
 			return sem{}, false
 		}
-		switch opcode {
-		case 2, 3, 8, 9, 10, 11:
+		switch {
+		case opcode == 2, opcode == 3, opcode >= 8 && opcode <= 11:
+		case opcode >= 16 && opcode <= 23: // CRC32B ... CRC32CX: sf for the X forms alone
+			if s.sf != (opcode&3 == 3) {
+				return sem{}, false
+			}
 		default:
-			return sem{}, false // CRC32 and later instructions are kwemu's
+			return sem{}, false // later instructions are kwemu's
 		}
 		s.op = semDP2
 		s.dp2 = opcode

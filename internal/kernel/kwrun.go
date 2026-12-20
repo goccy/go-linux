@@ -67,7 +67,7 @@ func takeGuestCPU(k *Kernel, m *base.Module) (*guestCPU, error) {
 		return nil, err
 	}
 	if k.cfg.BasicBlockJIT {
-		if tr, err := translate.New(k.cfg.CodeMemoryBytes); err == nil {
+		if tr, err := translate.New(k.cfg.CodeMemoryBytes, guestISA(k.cfg.Cmdline)); err == nil {
 			g.tr = tr
 		}
 	}

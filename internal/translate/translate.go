@@ -124,8 +124,8 @@ func (t *translation) copyCode() {
 // (host, by the build).
 type isa struct {
 	unit             int // bytes of a position in a translation
-	translateUpTo    func(pc uint64, insns []uint32, start func(pc uint64) bool) translation
-	translateMetered func(pc uint64, insns []uint32) translation
+	translateUpTo    func(pc uint64, insns []uint32, features uint64, start func(pc uint64) bool) translation
+	translateMetered func(pc uint64, insns []uint32, features uint64) translation
 	// verify checks a translation whose links may take the slots from
 	// lo to hi.
 	verify func(pc uint64, t translation, lo, hi int, metered bool) error
@@ -170,14 +170,14 @@ type linkRef struct {
 // translateBlock translates the guest instructions insns, which start
 // at pc and stay in one page.
 func translateBlock(pc uint64, insns []uint32) translation {
-	return translate(pc, insns, false, nil)
+	return translate(pc, insns, false, ISAKwemu, nil)
 }
 
 // translateUpTo is translateBlock that also ends the block before an
 // instruction at whose pc a block starts already (start), and links to
 // it: superblocks share their tails rather than copy them.
-func translateUpTo(pc uint64, insns []uint32, start func(pc uint64) bool) translation {
-	return translate(pc, insns, false, start)
+func translateUpTo(pc uint64, insns []uint32, features uint64, start func(pc uint64) bool) translation {
+	return translate(pc, insns, false, features, start)
 }
 
 // translateMetered translates the block at pc as translateBlock does,
@@ -187,11 +187,13 @@ func translateUpTo(pc uint64, insns []uint32, start func(pc uint64) bool) transl
 // fit the budget left, so that translated code retires exactly the
 // budget (KW_EV_BUDGET at exactly 0) where kwemu would otherwise run
 // the rest.
-func translateMetered(pc uint64, insns []uint32) translation {
-	return translate(pc, insns, true, nil)
+func translateMetered(pc uint64, insns []uint32, features uint64) translation {
+	return translate(pc, insns, true, features, nil)
 }
 
-func translate(pc uint64, insns []uint32, metered bool, start func(pc uint64) bool) translation {
+// translate translates the instructions from pc on that it takes: those
+// decode takes, of the guest's features enabled.
+func translate(pc uint64, insns []uint32, metered bool, features uint64, start func(pc uint64) bool) translation {
 	var buf [maxBlock]insn
 	ds := buf[:0]
 	for _, w := range insns {
@@ -199,7 +201,7 @@ func translate(pc uint64, insns []uint32, metered bool, start func(pc uint64) bo
 			break
 		}
 		i := decode(w)
-		if i.op == opFallback {
+		if i.op == opFallback || needs(i)&^features != 0 {
 			break
 		}
 		ds = append(ds, i)
@@ -493,6 +495,8 @@ func (b *builder) insn(i insn) bool {
 		}
 	case opLoadStore:
 		b.loadStore(i)
+	case opVecStruct:
+		b.vecStruct(i)
 	case opDCZVA:
 		b.dcZVA(i)
 	case opExclusive:

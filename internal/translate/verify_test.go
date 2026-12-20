@@ -50,7 +50,7 @@ func TestTranslationsVerify(t *testing.T) {
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("block at word %d: %v", k, err)
 		}
-		if mt := translateMetered(pc, code[k:k+tr.n]); mt.n != tr.n {
+		if mt := translateMetered(pc, code[k:k+tr.n], ISAKwemu); mt.n != tr.n {
 			t.Fatalf("metered block at word %d: %d instructions, want %d", k, mt.n, tr.n)
 		} else if err := verify(pc, mt, len(mt.links)); err != nil {
 			t.Fatalf("metered block at word %d: %v", k, err)
@@ -74,7 +74,7 @@ func TestTranslationsVerify(t *testing.T) {
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("random block %#08x: %v", words[:tr.n], err)
 		}
-		if mt := translateMetered(pc, words[:tr.n]); mt.n != tr.n {
+		if mt := translateMetered(pc, words[:tr.n], ISAKwemu); mt.n != tr.n {
 			t.Fatalf("metered random block %#08x: %d instructions", words[:tr.n], mt.n)
 		} else if err := verify(pc, mt, len(mt.links)); err != nil {
 			t.Fatalf("metered random block %#08x: %v", words[:tr.n], err)
@@ -576,7 +576,7 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 	const pc = 0x401000
 	// nop; cbz x0, .+12; nop; ldr x1, [x2]; svc #0
 	insns := []uint32{0xd503201f, 0xb4000060, 0xd503201f, 0xf9400041, 0xd4000001}
-	base := translateMetered(pc, insns)
+	base := translateMetered(pc, insns, ISAKwemu)
 	if base.n != len(insns) {
 		t.Fatalf("translated %d of %d instructions", base.n, len(insns))
 	}
@@ -854,7 +854,7 @@ func TestVerifyPageCaches(t *testing.T) {
 func TestVerifyMeteredMeterListAndMode(t *testing.T) {
 	const pc = 0x401000
 	insns := []uint32{0xd503201f, 0xd503201f, 0xd503201f, 0xd4000001} // nop x3; svc #0
-	base := translateMetered(pc, insns)
+	base := translateMetered(pc, insns, ISAKwemu)
 	if err := verifyAs(pc, base, len(base.links), true); err != nil {
 		t.Fatalf("the unchanged block: %v", err)
 	}
@@ -1023,6 +1023,81 @@ func TestVerifyRefusesAtomics(t *testing.T) {
 		{"a CAS writing x18", func(tr *translation) {
 			i := find(*tr, 1, isAtomic)
 			tr.words[i] = tr.words[i]&^(31<<16) | 18<<16
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestVerifyRefusesStructureAccesses(t *testing.T) {
+	// st4 {v0.16b-v3.16b}, [x3]; ld1 {v4.16b}, [x5]; ld1 {v6.s}[1], [x7];
+	// ld3r {v8.8h-v10.8h}, [x2]
+	guestWords := []uint32{0x4c000060, 0x4c4070a4, 0x0d4090e6, 0x4d40e448}
+	const pc = 0x401000
+	base := translateBlock(pc, guestWords)
+	if base.n != len(guestWords) {
+		t.Fatalf("translated %d of %d instructions", base.n, len(guestWords))
+	}
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	isStruct := func(w uint32) bool { return w&0xbe000000 == 0x0c000000 }
+	find := func(tr translation, nth int, match func(uint32) bool) int {
+		for i, w := range tr.words {
+			if match(w) {
+				if nth == 0 {
+					return i
+				}
+				nth--
+			}
+		}
+		t.Fatal("no such word")
+		return -1
+	}
+	var a asm
+	enc := func(f func(*asm)) uint32 {
+		a.w = a.w[:0]
+		f(&a)
+		return a.w[0]
+	}
+	ldpRead := enc(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset) })
+	ldpWrite := enc(func(a *asm) { a.ldpX(t3, t1, t1, tlbOffset+16) })
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a structure access through the guest's address", func(tr *translation) {
+			i := find(*tr, 1, isStruct)
+			tr.words[i] = tr.words[i]&^(31<<5) | uint32(t0)<<5
+		}},
+		{"a structure store through the read half", func(tr *translation) {
+			tr.words[find(*tr, 0, func(w uint32) bool { return w == ldpWrite })] = ldpRead
+		}},
+		{"a structure load wider than its check", func(tr *translation) {
+			i := find(*tr, 1, isStruct)
+			tr.words[i] = tr.words[i]&^(15<<12) | 2<<12 // LD1 of four registers: 64 bytes, checked 16
+		}},
+		{"a single structure wider than its check", func(tr *translation) {
+			i := find(*tr, 2, isStruct)
+			tr.words[i] |= 1 << 21 // LD2: 8 bytes, checked 4
+		}},
+		{"a structure access with a post-index", func(tr *translation) {
+			i := find(*tr, 3, isStruct)
+			tr.words[i] |= 1<<23 | 31<<16 // x17 written back
+		}},
+		{"a structure access without its page's host address", func(tr *translation) {
+			tr.words[find(*tr, 0, func(w uint32) bool { return w == wHostAddr })] = enc(func(a *asm) { a.movReg(0, 0) })
+		}},
+		{"a structure access of a reserved form", func(tr *translation) {
+			i := find(*tr, 0, isStruct)
+			tr.words[i] |= 1 << 12 // opcode 0001
 		}},
 	} {
 		tr := base

@@ -9,10 +9,15 @@ import (
 // arch/arm64/include/uapi/asm/hwcap.h).
 const (
 	atHWCAP      = 16
+	hwcapCRC32   = 1 << 7
 	hwcapAtomics = 1 << 8
 )
 
-func init() { lseHost = hwcap()&hwcapAtomics != 0 }
+func init() {
+	h := hwcap()
+	lseHost = h&hwcapAtomics != 0
+	crcHost = h&hwcapCRC32 != 0
+}
 
 // hwcap is the process's AT_HWCAP, or 0 if it cannot be read.
 func hwcap() uint64 {

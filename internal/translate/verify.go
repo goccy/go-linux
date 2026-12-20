@@ -1346,6 +1346,22 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 			return nil, true, err
 		}
 		return all(r), true, nil
+	case w&0xbfbf0000 == 0x0c000000, w&0xbf9f0000 == 0x0d000000: // load or store structures, no post-index
+		s, ok := decodeVecStruct(w)
+		if !ok {
+			return nil, true, v.fail(i, "a structure access of a form kwemu refuses")
+		}
+		if s.rn != uint32(t1) {
+			return nil, true, v.fail(i, "a structure access not through x17")
+		}
+		c := r.get(uint32(t1))
+		if c.k != kHostAddr {
+			return nil, true, v.fail(i, "a structure access without a TLB check of its address")
+		}
+		if err := checked(c, !s.load, s.bytes()); err != nil {
+			return nil, true, err
+		}
+		return all(r), true, nil // of V registers only
 	case w&0x3b800000 == 0x29000000: // pair, signed offset
 		d := decode(w)
 		if d.op != opLoadStore || !d.pair || d.mode != modeOffset || d.rn != uint32(t1) {

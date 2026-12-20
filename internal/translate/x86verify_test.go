@@ -13,7 +13,7 @@ func TestX86TranslationsVerify(t *testing.T) {
 	check := func(pc uint64, words []uint32) {
 		t.Helper()
 		n := min(int((pageSize-pc&0xfff)/4), maxBlock, len(words))
-		tr := x86TranslateUpTo(pc, words[:n], nil)
+		tr := x86TranslateUpTo(pc, words[:n], ISAKwemu, nil)
 		if tr.n == 0 {
 			return
 		}
@@ -21,7 +21,7 @@ func TestX86TranslationsVerify(t *testing.T) {
 		if err := x86Verify(pc, tr, len(tr.links), false); err != nil {
 			t.Fatalf("block %#08x: %v", words[:tr.n], err)
 		}
-		mt := x86TranslateMetered(pc, words[:tr.n])
+		mt := x86TranslateMetered(pc, words[:tr.n], ISAKwemu)
 		if mt.n != tr.n {
 			t.Fatalf("metered block %#08x: %d instructions, want %d", words[:tr.n], mt.n, tr.n)
 		}
@@ -52,7 +52,7 @@ func TestX86VerifyRefuses(t *testing.T) {
 	// add x16, x17, x0; cbz x24, .+8
 	guestWords := []uint32{0xf9400458, 0xf9000883, 0x9ac708c5, 0x9aca0d28, 0x8b000230, 0xb4000058}
 	const pc = 0x401000
-	base := x86TranslateUpTo(pc, guestWords, nil)
+	base := x86TranslateUpTo(pc, guestWords, ISAKwemu, nil)
 	if base.n != len(guestWords) {
 		t.Fatalf("translated %d of %d instructions", base.n, len(guestWords))
 	}
@@ -177,7 +177,7 @@ func TestX86VerifyRefuses(t *testing.T) {
 		}
 	}
 	// An exit through stubExit with another reason than a system call's.
-	svc := x86TranslateUpTo(pc, []uint32{0xd4000001}, nil)
+	svc := x86TranslateUpTo(pc, []uint32{0xd4000001}, ISAKwemu, nil)
 	if err := x86Verify(pc, svc, 0, false); err != nil {
 		t.Fatalf("the SVC block: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestX86VerifyRefuses(t *testing.T) {
 // amd64ISA writes a link's index into its MOV ECX's imm32, which the
 // verifier then reads as the link's slot.
 func TestX86PatchLink(t *testing.T) {
-	tr := x86TranslateUpTo(0x401000, []uint32{0x14000400}, nil) // b .+0x1000: another page
+	tr := x86TranslateUpTo(0x401000, []uint32{0x14000400}, ISAKwemu, nil) // b .+0x1000: another page
 	if len(tr.links) != 1 {
 		t.Fatalf("%d links; want 1", len(tr.links))
 	}

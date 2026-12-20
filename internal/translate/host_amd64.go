@@ -9,6 +9,8 @@ func xgetbv0() uint32
 func init() {
 	// The guest's LSE atomics are translated (x86translate.go, atomic).
 	lseHost = true
+	// And CRC32 (x86dp.go, crc32).
+	crcHost = true
 	// SSE4.1 (ROUNDSD) and FMA (VFMADD231SD, with the system saving the
 	// AVX state that VEX instructions use), which the floating-point
 	// instructions that need them are translated with (x86fp.go).

@@ -269,11 +269,15 @@ func (b *xbuilder) dp1(s sem) {
 	}
 }
 
-// dp2 emits UDIV, SDIV and the shifts by a register.
+// dp2 emits UDIV, SDIV, the shifts by a register and CRC32.
 func (b *xbuilder) dp2(s sem) {
 	a := &b.a
 	b.get(rax, s.rn, false)
 	b.get(rcx, s.rm, false)
+	if s.dp2 >= 16 {
+		b.crc32(s)
+		return
+	}
 	switch s.dp2 {
 	case 2, 3: // UDIV, SDIV: by 0 is 0; SDIV of the least by -1 is the least
 		a.testRR(s.sf, rcx, rcx)
@@ -583,4 +587,41 @@ func pageLoadBytes(woff int32) []byte {
 	var a xasm
 	a.load(true, rdi, memIdx(xS, rsi, woff+8))
 	return a.b
+}
+
+// crc32 emits CRC32B ... CRC32CX (dp2 16-23) of the accumulator rax and
+// the value rcx: the value's 8 << size bits folded into the reflected
+// CRC a bit at a time, x = x >> 1 ^ (poly if bit 0), 32 at a time for
+// CRC32X (kwemu's crcUpdate).
+func (b *xbuilder) crc32(s sem) {
+	a := &b.a
+	poly := uint32(0xedb88320) // CRC-32
+	if s.dp2&4 != 0 {
+		poly = 0x82f63b78 // CRC-32C
+	}
+	size := s.dp2 & 3
+	steps := func(k int) {
+		for range k {
+			a.movRR(false, rdx, rax)
+			a.aluRI(false, aluAnd, rdx, 1)
+			a.unary(false, unNeg, rdx)
+			a.aluRI(false, aluAnd, rdx, int32(poly))
+			a.shiftRI(false, shShr, rax, 1)
+			a.aluRR(false, aluXor, rax, rdx)
+		}
+	}
+	switch size {
+	case 0:
+		a.movzx8(rcx, rcx)
+	case 1:
+		a.movzx16(rcx, rcx)
+	}
+	a.aluRR(false, aluXor, rax, rcx)
+	steps(min(8<<size, 32))
+	if size == 3 {
+		a.shiftRI(true, shShr, rcx, 32)
+		a.aluRR(false, aluXor, rax, rcx)
+		steps(32)
+	}
+	b.set(s.rd, false, false, rax)
 }

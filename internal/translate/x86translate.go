@@ -94,7 +94,7 @@ func x86Translatable(i insn) bool {
 		return true
 	case opMRS, opMSR, opDCZVA:
 		return true
-	case opLoadStore:
+	case opLoadStore, opVecStruct:
 		return true
 	case opExclusive, opCLREX, opAtomic:
 		return true
@@ -103,16 +103,16 @@ func x86Translatable(i insn) bool {
 }
 
 // x86TranslateUpTo is translateUpTo for an amd64 host.
-func x86TranslateUpTo(pc uint64, insns []uint32, start func(pc uint64) bool) translation {
-	return x86Translate(pc, insns, false, start)
+func x86TranslateUpTo(pc uint64, insns []uint32, features uint64, start func(pc uint64) bool) translation {
+	return x86Translate(pc, insns, false, features, start)
 }
 
 // x86TranslateMetered is translateMetered for an amd64 host.
-func x86TranslateMetered(pc uint64, insns []uint32) translation {
-	return x86Translate(pc, insns, true, nil)
+func x86TranslateMetered(pc uint64, insns []uint32, features uint64) translation {
+	return x86Translate(pc, insns, true, features, nil)
 }
 
-func x86Translate(pc uint64, insns []uint32, metered bool, start func(pc uint64) bool) translation {
+func x86Translate(pc uint64, insns []uint32, metered bool, features uint64, start func(pc uint64) bool) translation {
 	var buf [maxBlock]insn
 	ds := buf[:0]
 	for _, w := range insns {
@@ -120,7 +120,7 @@ func x86Translate(pc uint64, insns []uint32, metered bool, start func(pc uint64)
 			break
 		}
 		i := decode(w)
-		if i.op == opFallback || !x86Translatable(i) {
+		if i.op == opFallback || needs(i)&^features != 0 || !x86Translatable(i) {
 			break
 		}
 		ds = append(ds, i)
@@ -588,6 +588,8 @@ func (b *xbuilder) insn(i insn) bool {
 		}
 	case opLoadStore:
 		b.loadStore(i)
+	case opVecStruct:
+		b.vecStruct(i)
 	case opDCZVA:
 		b.dcZVA(i)
 	case opExclusive:

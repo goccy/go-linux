@@ -33,7 +33,7 @@ func newMachine(t *testing.T) *machine {
 // newMachineOf returns a machine of size bytes of memory.
 func newMachineOf(t *testing.T, size int) *machine {
 	t.Helper()
-	c, err := New(0)
+	c, err := New(0, ISAKwemu)
 	if err != nil {
 		t.Skip(err)
 	}

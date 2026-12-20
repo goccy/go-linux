@@ -55,6 +55,9 @@ const maxRun = 1 << 16
 type CPU struct {
 	st    *state
 	arena *arena
+	// features: the guest's optional features enabled (ISAAES ...), whose
+	// instructions alone of theirs are translated.
+	features uint64
 	// filled: the TLB sets setTLB wrote since the TLB was last emptied
 	// (up to maxFilled, past which FlushAll clears every set), so that
 	// FlushAll, which a guest does at every switch of address space,
@@ -192,9 +195,10 @@ type chunkMeta struct {
 
 // New returns a CPU whose translations may use codeMemory bytes (code,
 // block records, link slots and tables; DefaultCodeMemory if 0, rounded
-// to chunks, between minChunks and maxChunks of them), or an error where
+// to chunks, between minChunks and maxChunks of them), of a guest with
+// the optional features features (ISAAES ...) enabled, or an error where
 // translated code cannot run.
-func New(codeMemory int64) (*CPU, error) {
+func New(codeMemory int64, features uint64) (*CPU, error) {
 	chunks := chunksFor(codeMemory)
 	a, err := newArena(chunks)
 	if err != nil {
@@ -205,7 +209,7 @@ func New(codeMemory int64) (*CPU, error) {
 		a.release() //nolint:errcheck // the error above is the one to report
 		return nil, err
 	}
-	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
+	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1, features: features}
 	c.chunks = make([]chunkMeta, chunks)
 	c.budget = chunks * arenaChunk
 	c.st.clearTLB()
@@ -829,6 +833,9 @@ func (c *CPU) fill(cpu uint64) bool {
 	switch i.op {
 	case opLoadStore:
 		va, total = c.address(i)
+	case opVecStruct:
+		s, _ := decodeVecStruct(i.word)
+		va, total = c.st.regs[i.rn], uint64(s.bytes())
 	case opDCZVA:
 		i.load = false
 		if i.rt != 31 {
@@ -982,7 +989,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	for k := range words {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
-	t := host.translateUpTo(pc, words, func(p uint64) bool {
+	t := host.translateUpTo(pc, words, c.features, func(p uint64) bool {
 		id, ok := c.byPC.get(c.blocks, p)
 		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
 	})
@@ -1080,7 +1087,7 @@ func (c *CPU) meteredOf(b *block) *block {
 	for k := range words {
 		words[k] = c.le32(lin + off + 4*uint64(k))
 	}
-	t := host.translateMetered(b.pc, words)
+	t := host.translateMetered(b.pc, words, c.features)
 	if t.n != int(b.n) {
 		return nil
 	}
