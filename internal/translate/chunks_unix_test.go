@@ -143,7 +143,7 @@ func TestEvictionLeavesNoWayIn(t *testing.T) {
 // The link slots are opened as they are taken: those of a chunk past
 // what is open fault, those opened are written.
 func TestLinkSlotsOpenAsTaken(t *testing.T) {
-	c, err := New(0, ISAKwemu)
+	c, err := New(0)
 	if err != nil {
 		t.Skip(err)
 	}

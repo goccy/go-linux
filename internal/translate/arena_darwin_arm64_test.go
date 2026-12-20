@@ -45,7 +45,7 @@ func TestCodeIsNotWritableWithoutPerThreadSwitching(t *testing.T) {
 	defer func(p bool) { perThread = p }(perThread)
 	perThread = false
 	TestCodeIsNotWritable(t)
-	c, err := New(0, ISAKwemu)
+	c, err := New(0)
 	if err != nil {
 		t.Fatal(err)
 	}

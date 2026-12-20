@@ -758,15 +758,48 @@ func (b *xbuilder) closeMonitor() {
 func (b *xbuilder) atomic(i insn) {
 	a := &b.a
 	bytes := int64(1) << i.size
+	total := bytes
+	if i.pair {
+		total *= 2
+	}
 	b.get(rax, i.rn, true)
 	if i.size > 0 {
-		a.testRI(false, rax, int32(bytes-1))
+		a.testRI(false, rax, int32(total-1))
 		a.jcc(ccNE)
 		k := b.k
 		b.later(func(b *xbuilder) { b.stepExit(k) })
 	}
-	b.tlbCheck(true, bytes)
+	b.tlbCheck(true, total)
 	at := memIdx(rdi, r8, 0)
+	if i.pair {
+		// CASP: if memory holds Rs:Rs+1 (Rs at the lower address), Rt:Rt+1
+		// is stored; Rs, Rs+1 take what it held (31 is XZR).
+		at2 := memIdx(rdi, r8, int32(bytes))
+		b.get(rsi, i.rm, false)
+		b.get(r10, i.rm+1, false)
+		b.get(r9, i.rt, false)
+		b.get(r11, i.rt+1, false)
+		b.loadData(rdx, at, i.size, false, true)
+		b.loadData(rcx, at2, i.size, false, true)
+		if i.size == 2 {
+			a.movRR(false, rsi, rsi)
+			a.movRR(false, r10, r10)
+		}
+		a.aluRR(true, aluCmp, rdx, rsi)
+		skip := a.jcc(ccNE)
+		a.aluRR(true, aluCmp, rcx, r10)
+		skip2 := a.jcc(ccNE)
+		b.storeData(at, r9, i.size)
+		b.storeData(at2, r11, i.size)
+		a.patch32(skip, a.pos())
+		a.patch32(skip2, a.pos())
+		for k, r := range []xreg{rdx, rcx} {
+			if g := i.rm + uint32(k); g != 31 {
+				b.set(g, false, true, r)
+			}
+		}
+		return
+	}
 	b.get(rsi, i.rm, false)                  // Rs
 	b.get(r9, i.rt, false)                   // Rt
 	b.loadData(rdx, at, i.size, false, true) // the old value, zero-extended

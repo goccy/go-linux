@@ -148,7 +148,10 @@ var (
 	wFPCRMask   = word(func(a *asm) { a.andW(t2, 0, fpcrBits) })
 	wIRQ        = word(func(a *asm) { a.ldrImm(2, t0, t0, 0) })
 	// wAlign[k]: the alignment test's AND of t0's low k bits into t2.
-	wAlign = [4]uint32{1: word(func(a *asm) { a.andLowBits(t2, t0, 1) }), 2: word(func(a *asm) { a.andLowBits(t2, t0, 2) }), 3: word(func(a *asm) { a.andLowBits(t2, t0, 3) })}
+	wAlign = [5]uint32{
+		1: word(func(a *asm) { a.andLowBits(t2, t0, 1) }), 2: word(func(a *asm) { a.andLowBits(t2, t0, 2) }),
+		3: word(func(a *asm) { a.andLowBits(t2, t0, 3) }), 4: word(func(a *asm) { a.andLowBits(t2, t0, 4) }), // 4: CASP of X registers
+	}
 )
 
 // alignOf is k if w is wAlign[k], else 0.
@@ -1312,7 +1315,7 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 			return nil, true, err
 		}
 		return all(r), true, nil
-	case w&0x3f200c00 == 0x38200000, w&0x3fa07c00 == 0x08a07c00: // LSE: LD<op>, SWP; CAS
+	case w&0x3f200c00 == 0x38200000, w&0x3fa07c00 == 0x08a07c00, w&0xbfa07c00 == 0x08207c00: // LSE: LD<op>, SWP; CAS; CASP
 		d := decode(w)
 		if d.op != opAtomic || d.rn != uint32(t1) {
 			return nil, true, v.fail(i, "an atomic access not through x17")
@@ -1321,29 +1324,43 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 		if c.k != kHostAddr {
 			return nil, true, v.fail(i, "an atomic access without a TLB check of its address")
 		}
-		if err := checked(c, true, int64(1)<<d.size); err != nil {
+		// CASP: of two registers each (Rs, Rs+1; Rt, Rt+1), the bytes of
+		// both.
+		bits, regs := d.size, uint32(1)
+		if d.pair {
+			bits, regs = bits+1, 2
+		}
+		if err := checked(c, true, int64(1)<<bits); err != nil {
 			return nil, true, err
 		}
 		// An unaligned atomic faults on the host (no FEAT_LSE2 needed):
 		// t0, whose offset in its page x17 holds, was tested aligned.
-		if a := r.get(uint32(t0)); a.k != kGuest || a.ver != c.ver || uint32(a.aligned) < d.size {
+		if a := r.get(uint32(t0)); a.k != kGuest || a.ver != c.ver || uint32(a.aligned) < bits {
 			return nil, true, v.fail(i, "an atomic access whose address was not tested aligned")
 		}
-		if d.rm == uint32(t1) || d.rt == uint32(t1) {
-			return nil, true, v.fail(i, "an atomic access with its address as an operand")
+		for k := range regs {
+			if d.rm+k == uint32(t1) || d.rt+k == uint32(t1) {
+				return nil, true, v.fail(i, "an atomic access with its address as an operand")
+			}
 		}
-		if err := read(d.rm, false); err != nil {
-			return nil, true, err
-		}
-		if d.cas {
-			if err := read(d.rt, false); err != nil {
+		for k := range regs {
+			if err := read(d.rm+k, false); err != nil {
 				return nil, true, err
 			}
-			if err := write(d.rm, false); err != nil {
+			if d.cas {
+				if err := read(d.rt+k, false); err != nil {
+					return nil, true, err
+				}
+			}
+		}
+		for k := range regs {
+			g := d.rt + k
+			if d.cas {
+				g = d.rm + k
+			}
+			if err := write(g, false); err != nil {
 				return nil, true, err
 			}
-		} else if err := write(d.rt, false); err != nil {
-			return nil, true, err
 		}
 		return all(r), true, nil
 	case w&0xbfbf0000 == 0x0c000000, w&0xbf9f0000 == 0x0d000000: // load or store structures, no post-index

@@ -191,6 +191,21 @@ func translateMetered(pc uint64, insns []uint32, features uint64) translation {
 	return translate(pc, insns, true, features, nil)
 }
 
+// arm64Takes says whether the arm64 translator takes instruction i
+// (decoded): all but a CASP of a register pair that is not in its homes
+// (a host pair: an even register and the next), which it runs as it is.
+func arm64Takes(i insn) bool {
+	if i.op != opAtomic || !i.pair {
+		return true
+	}
+	for _, g := range []uint32{i.rm, i.rm + 1, i.rt, i.rt + 1} {
+		if g != 31 && home[g] != reg(g) {
+			return false
+		}
+	}
+	return true
+}
+
 // translate translates the instructions from pc on that it takes: those
 // decode takes, of the guest's features enabled.
 func translate(pc uint64, insns []uint32, metered bool, features uint64, start func(pc uint64) bool) translation {
@@ -201,7 +216,7 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, start f
 			break
 		}
 		i := decode(w)
-		if i.op == opFallback || needs(i)&^features != 0 {
+		if i.op == opFallback || needs(i)&^features != 0 || !arm64Takes(i) {
 			break
 		}
 		ds = append(ds, i)
@@ -833,14 +848,23 @@ func (b *builder) exclusive(i insn) {
 // so that Rs = Rt works as kwemu's; 31 is XZR in both.
 func (b *builder) atomic(i insn) {
 	b.addConst(t0, b.load(i.rn, t3), 0)
-	if i.size > 0 {
-		b.a.andLowBits(t2, t0, i.size)
+	bits, total := i.size, int64(1)<<i.size
+	if i.pair {
+		bits, total = bits+1, total*2
+	}
+	if bits > 0 {
+		b.a.andLowBits(t2, t0, bits)
 		b.a.cbnz(true, t2, 0)
 		k := b.k
 		b.later(func(b *builder) { b.stepExit(k) })
 	}
-	b.tlbCheck(true, int64(1)<<i.size)
+	b.tlbCheck(true, total)
 	b.a.insertPageOffset(t1, t0)
+	if i.pair {
+		// CASP of registers in their homes (arm64Takes), as they are.
+		b.a.emit(i.word&^(0x1f<<5) | uint32(t1)<<5)
+		return
+	}
 	operand := func(g uint32, s reg, read bool) reg {
 		switch {
 		case g == 31:

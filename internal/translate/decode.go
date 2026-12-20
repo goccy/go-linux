@@ -87,7 +87,8 @@ type insn struct {
 	// kwemu's to refuse (LDAR, STLR).
 	aligned bool
 	// cas: opAtomic is a CAS (Rs the compare value and the result, Rt the
-	// new value); else an atomic memory operation (Rt the result).
+	// new value; pair: CASP, of Rs, Rs+1 and Rt, Rt+1, size each's); else
+	// an atomic memory operation (Rt the result).
 	cas bool
 	// form: the bits of the host access instruction that say what it
 	// accesses: size<31:30>, V<26>, opc<23:22> for a single register;
@@ -620,9 +621,8 @@ func decodeLoadStore(i *insn) {
 	case w&0x3f000000 == 0x08000000: // load/store exclusive, ordered
 		// LDXR, LDAXR, STXR, STLXR (o2 = 0, o1 = 0) and LDXP, LDAXP,
 		// STXP, STLXP (o1 = 1, a W or X pair), with Rt2 (where there is
-		// none) and a load's Rs 11111, as kwemu requires. CAS (opAtomic
-		// where the host has LSE) and CASP (kwemu's) leave the monitor
-		// alone.
+		// none) and a load's Rs 11111, as kwemu requires. CAS and CASP
+		// (opAtomic where the host has LSE) leave the monitor alone.
 		o2, l, o1 := bits(w, 23, 23), bits(w, 22, 22), bits(w, 21, 21)
 		size, rs, rt2 := bits(w, 31, 30), bits(w, 20, 16), bits(w, 14, 10)
 		if w&0x3fa07c00 == 0x08a07c00 { // CAS: size 001000 1 L 1 Rs o0 11111 Rn Rt
@@ -648,6 +648,17 @@ func decodeLoadStore(i *insn) {
 			i.mode = modeOffset
 			i.rn = bits(w, 9, 5)
 			i.rt = bits(w, 4, 0)
+			return
+		}
+		if w&0xbfa07c00 == 0x08207c00 { // CASP: 0 sz 001000 0 L 1 Rs o0 11111 Rn Rt, Rs and Rt even
+			if hostISA&ISALSE != 0 && rs&1 == 0 && bits(w, 4, 0)&1 == 0 {
+				i.op = opAtomic
+				i.cas, i.pair = true, true
+				i.size = 2 + bits(w, 30, 30) // of each register
+				i.rm = rs
+				i.rn = bits(w, 9, 5)
+				i.rt = bits(w, 4, 0)
+			}
 			return
 		}
 		if o2 != 0 || o1 == 1 && size < 2 || o1 == 0 && rt2 != 31 || l == 1 && rs != 31 {

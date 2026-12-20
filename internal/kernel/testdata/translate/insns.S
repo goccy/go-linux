@@ -636,6 +636,43 @@ body:
 2:	ldr	x16, [x0]
 	DUMP
 
+	// ---- CASP: X and W pairs, in homes or not, x30 with XZR ----
+	adr	x0, data
+	add	x0, x0, #1536
+	movz	x2, #0x11
+	movz	x3, #0x22
+	stp	x2, x3, [x0]
+	stp	x2, x3, [x0, #16]
+	movz	x4, #0x33
+	movz	x5, #0x44
+	casp	x2, x3, x4, x5, [x0]		// passes: x2, x3 = 0x11, 0x22
+	ldp	x6, x7, [x0]
+	casp	x2, x3, x4, x5, [x0]		// fails: x2, x3 = 0x33, 0x44
+	mov	x16, x4
+	mov	x17, x5
+	movz	x24, #0x55
+	movz	x25, #0x66
+	caspal	x16, x17, x24, x25, [x0]	// passes, of registers in the state
+	ldp	x8, x9, [x0]
+	add	x10, x0, #16
+	movz	w12, #0x77
+	movz	w13, #0x88
+	movz	x14, #0x11
+	movk	x14, #0xffff, lsl #48		// bits a W compare ignores
+	movz	x15, #0x8000, lsl #32		// low word 0: the 0x11 doubleword's upper half
+	caspa	w14, w15, w12, w13, [x10]	// passes: the low two words
+	ldr	x11, [x10]
+	mov	x30, #0x55
+	casp	x30, xzr, x2, x3, [x0]		// fails (0x66 is no 0): x30 = 0x55
+	mov	x19, x30
+	mov	x21, sp
+	sub	sp, sp, #16
+	stp	x6, x7, [sp]
+	caspl	x6, x7, x4, x5, [sp]		// sp as the base: passes
+	ldp	x22, x23, [sp]
+	mov	sp, x21
+	DUMP
+
 	// ---- SIMD&FP loads and stores of every size and mode ----
 	adr	x0, data
 	add	x0, x0, #1536

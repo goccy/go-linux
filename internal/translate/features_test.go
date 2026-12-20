@@ -1,6 +1,9 @@
 package translate
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
 // An instruction of a feature the guest turned off (kw.isa=) ends a
 // translation before it, on either host's translator: kwemu raises it
@@ -19,5 +22,45 @@ func TestFeaturesTurnedOffAreNotTranslated(t *testing.T) {
 		if n := h.isa.translateUpTo(0x401000, words, ISAKwemu&^ISALSE, nil).n; n != 1 {
 			t.Errorf("%s without LSE: translated %d instructions, want 1", h.name, n)
 		}
+	}
+}
+
+// The translator takes an optional feature's instruction only once
+// kwemu ran one: before, it leaves it to kwemu, which raises it as
+// illegal where the kernel turned the feature off.
+func TestFeaturesLearnedFromKwemu(t *testing.T) {
+	withLSE(t)
+	m := newMachine(t)
+	m.cpu.features = 0 // nothing seen yet
+	const va, data = 0x400000, 0x500000
+	p := m.page()
+	m.put(p, 0xf8210062, 0xd4000001) // ldadd x1, x2, [x3]; svc #0
+	m.mapPage(va, p, pteR|pteX)
+	dp := m.page()
+	m.mapPage(data, dp, pteR|pteW)
+	le := binary.LittleEndian
+	le.PutUint64(m.mem[testRegs+8:], 5)     // x1
+	le.PutUint64(m.mem[testRegs+24:], data) // x3
+	m.hot(va)
+	// The block is not translated with the LDADD: kwemu, asked, retires
+	// it (stand-in: the pc moves on, x2 is set) and ends the run.
+	asked := 0
+	le.PutUint64(m.mem[testRegs+regsPC:], va)
+	le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+	ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+		asked++
+		le.PutUint64(m.mem[testRegs+regsPC:], va+4)
+		le.PutUint64(m.mem[testRegs+16:], 0x77)
+		b := le.Uint64(m.mem[testCPU+cpuBudget:])
+		le.PutUint64(m.mem[testCPU+cpuBudget:], b-1)
+		return evBudget
+	}, func() {})
+	if asked != 1 || m.cpu.features != ISALSE {
+		t.Fatalf("kwemu asked %d times, event %d, features %#x; want once and LSE", asked, ev, m.cpu.features)
+	}
+	// Now the whole block is translated, the LDADD too.
+	m.hot(va)
+	if ev := m.run(va); ev != evSyscall || m.reg(2) != 0 || le.Uint64(m.mem[dp:]) != 5 {
+		t.Fatalf("event %d, x2 %#x, memory %#x; want a system call, 0, 5", ev, m.reg(2), le.Uint64(m.mem[dp:]))
 	}
 }

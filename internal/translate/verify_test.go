@@ -1110,3 +1110,64 @@ func TestVerifyRefusesStructureAccesses(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyRefusesCASP: verify refuses a CASP checked or tested aligned
+// for fewer bytes than its pair, or naming the address's register.
+func TestVerifyRefusesCASP(t *testing.T) {
+	withLSE(t)
+	// casp x2, x3, x4, x5, [x0]; svc #0
+	const pc = 0x401000
+	base := translateBlock(pc, []uint32{0x48227c04, 0xd4000001})
+	if err := verify(pc, base, len(base.links)); err != nil {
+		t.Fatalf("the unchanged block: %v", err)
+	}
+	isCASP := func(w uint32) bool { return w&0xbfa07c00 == 0x08207c00 }
+	at := func(tr translation, match func(uint32) bool) int {
+		for i, w := range tr.words {
+			if match(w) {
+				return i
+			}
+		}
+		t.Fatal("no such word")
+		return -1
+	}
+	for _, c := range []struct {
+		name   string
+		change func(tr *translation)
+	}{
+		{"a CASP tested aligned to 8 bytes", func(tr *translation) {
+			tr.words[at(*tr, func(w uint32) bool { return w == wAlign[4] })] = wAlign[3]
+		}},
+		{"a CASP whose pair is x16, x17", func(tr *translation) {
+			i := at(*tr, isCASP)
+			tr.words[i] = tr.words[i]&^(31<<16) | 16<<16
+		}},
+		{"a CASP storing x17", func(tr *translation) {
+			i := at(*tr, isCASP)
+			tr.words[i] = tr.words[i]&^31 | 16
+		}},
+	} {
+		tr := base
+		tr.words = append([]uint32(nil), base.words...)
+		c.change(&tr)
+		if err := verify(pc, tr, len(base.links)); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+	}
+	// caspa w14, w15, w12, w13, [x10]: of W registers, 8 bytes; as of X
+	// registers, 16 bytes it was checked and tested aligned for 8 of.
+	w := translateBlock(pc, []uint32{0x086e7d4c, 0xd4000001})
+	if err := verify(pc, w, len(w.links)); err != nil {
+		t.Fatalf("the unchanged block of W registers: %v", err)
+	}
+	w.words = append([]uint32(nil), w.words...)
+	i := at(w, isCASP)
+	w.words[i] |= 1 << 30
+	if err := verify(pc, w, len(w.links)); err == nil {
+		t.Error("a CASP wider than its check: accepted")
+	} else {
+		t.Logf("a CASP wider than its check: %v", err)
+	}
+}

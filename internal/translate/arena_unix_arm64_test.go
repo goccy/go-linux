@@ -9,7 +9,7 @@ import (
 
 // Close gives the code memory back, once: a second Close does nothing.
 func TestCloseReleasesTheCode(t *testing.T) {
-	c, err := New(0, ISAKwemu)
+	c, err := New(0)
 	if err != nil {
 		t.Skip(err)
 	}

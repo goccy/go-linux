@@ -33,10 +33,11 @@ func newMachine(t *testing.T) *machine {
 // newMachineOf returns a machine of size bytes of memory.
 func newMachineOf(t *testing.T, size int) *machine {
 	t.Helper()
-	c, err := New(0, ISAKwemu)
+	c, err := New(0)
 	if err != nil {
 		t.Skip(err)
 	}
+	c.features = ISAKwemu // no kwemu to learn them from (TestFeaturesLearnedFromKwemu)
 	m := &machine{t: t, mem: make([]byte, size), cpu: c, next: testPages}
 	le := binary.LittleEndian
 	le.PutUint64(m.mem[testCPU+cpuPGD:], testRoot)

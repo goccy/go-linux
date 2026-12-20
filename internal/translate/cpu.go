@@ -55,8 +55,12 @@ const maxRun = 1 << 16
 type CPU struct {
 	st    *state
 	arena *arena
-	// features: the guest's optional features enabled (ISAAES ...), whose
-	// instructions alone of theirs are translated.
+	// features: the guest's optional features (ISAAES ...) kwemu was seen
+	// to run an instruction of (kwemuRun), which are enabled: their
+	// instructions alone of theirs are translated. kwemu, which the
+	// kernel told which are (kw_set_isa: kw.isa= on its command line),
+	// runs an instruction of each first, as it runs all cold code, or
+	// raises it as illegal.
 	features uint64
 	// filled: the TLB sets setTLB wrote since the TLB was last emptied
 	// (up to maxFilled, past which FlushAll clears every set), so that
@@ -195,10 +199,9 @@ type chunkMeta struct {
 
 // New returns a CPU whose translations may use codeMemory bytes (code,
 // block records, link slots and tables; DefaultCodeMemory if 0, rounded
-// to chunks, between minChunks and maxChunks of them), of a guest with
-// the optional features features (ISAAES ...) enabled, or an error where
+// to chunks, between minChunks and maxChunks of them), or an error where
 // translated code cannot run.
-func New(codeMemory int64, features uint64) (*CPU, error) {
+func New(codeMemory int64) (*CPU, error) {
 	chunks := chunksFor(codeMemory)
 	a, err := newArena(chunks)
 	if err != nil {
@@ -209,7 +212,7 @@ func New(codeMemory int64, features uint64) (*CPU, error) {
 		a.release() //nolint:errcheck // the error above is the one to report
 		return nil, err
 	}
-	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1, features: features}
+	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
 	c.chunks = make([]chunkMeta, chunks)
 	c.budget = chunks * arenaChunk
 	c.st.clearTLB()
@@ -699,6 +702,39 @@ func (c *CPU) mayStore(w uint32) bool {
 	return ok
 }
 
+// learnFeatures adds to the features enabled those of the n instructions
+// from pc kwemu retired (in one page: kwemuRun's are up to a branch or
+// one instruction).
+func (c *CPU) learnFeatures(cpu, pc, n uint64) {
+	if n == 0 || c.features == ISAKwemu {
+		return
+	}
+	lin, ok := c.fetchPage(cpu, pc)
+	if !ok || pc&3 != 0 {
+		return
+	}
+	seen := uint64(0)
+	for k := range n {
+		at := pc&0xfff + 4*k
+		if at >= pageSize {
+			break
+		}
+		seen |= needs(decode(c.le32(lin + at)))
+	}
+	if seen&^c.features == 0 {
+		return
+	}
+	c.features |= seen
+	// The blocks found untranslatable so far may be of an instruction of
+	// it: forgotten, they are counted and translated afresh (they have no
+	// code, so no link goes to them).
+	for id := range c.blocks {
+		if b := &c.blocks[id]; b.n == 0 && b.gen != dead {
+			c.forget(uint32(id))
+		}
+	}
+}
+
 // kwemuRun has kwemu run n instructions from pc (fewer if the budget
 // ends first). Only the first may be a store. ok is false when that
 // ended the run with an event (returned).
@@ -707,6 +743,7 @@ func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n in
 	if n == 0 {
 		return 0, true // Run returns the budget's end
 	}
+	pc := c.pc
 	c.storeRegs(regs)
 	c.invalidateStoreTarget(cpu)
 	c.put64(cpu+cpuBudget, uint64(n))
@@ -714,6 +751,7 @@ func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n in
 	retired := uint64(n) - c.le64(cpu+cpuBudget)
 	*left -= retired
 	c.stats.Kwemu += int(retired)
+	c.learnFeatures(cpu, pc, retired)
 	if ev != evBudget || retired != uint64(n) {
 		c.put64(cpu+cpuBudget, *left)
 		return ev, false
@@ -849,6 +887,9 @@ func (c *CPU) fill(cpu uint64) bool {
 		}
 	case opAtomic: // a store for the TLB (lse.zig)
 		va, total = c.st.regs[i.rn], 1<<i.size
+		if i.pair {
+			total *= 2
+		}
 	default:
 		return false
 	}
