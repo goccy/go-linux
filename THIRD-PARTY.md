@@ -7,7 +7,7 @@ MIT licensed ([LICENSE](LICENSE)).
 
 ## The kernel
 
-`github.com/goccy/linuxwasm2go` v0.3.0, the Go module go-linux requires,
+`github.com/goccy/linuxwasm2go` v0.3.1, the Go module go-linux requires,
 is the Linux kernel and initramfs that
 [unkernel](https://github.com/pithings/unkernel)'s sources build for
 WebAssembly (the wasm64 kernel),
@@ -54,10 +54,10 @@ Its complete source, at the revisions built:
   [b52cea3a](https://gitlab.alpinelinux.org/alpine/aports/-/tree/b52cea3aa8201f39769a614bd1a3d422eafc8a1c/main/busybox),
   the package's build of `1.37.0-r32`.
 - The build and translation: [linux-wasm](https://github.com/goccy/linux-wasm)
-  v0.3.0, which builds the kernel and the initramfs from the source
+  v0.3.1, which builds the kernel and the initramfs from the source
   above, rewrites the kernel (`cmd/kwslots`), translates it and attests
   its output, and the module it publishes,
-  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.3.0.
+  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.3.1.
 
 ## Go
 
