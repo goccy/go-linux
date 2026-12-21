@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ func TestRestoredKernelsShareTheSnapshotsMemory(t *testing.T) {
 	k := start(t, kernel.Config{})
 	root(t, k, "true")
 	snap := snapshot(t, k)
+	if err := kernel.SnapshotImageErr(snap); errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("restored kernels copy the snapshot's memory on this host:", err)
+	}
 	var held int
 	for _, run := range snap.Pages {
 		held += len(run.Data)
