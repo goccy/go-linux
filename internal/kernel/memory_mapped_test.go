@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/goccy/go-linux/internal/kernel"
+	"github.com/goccy/linuxwasm2go/base"
 )
 
 // The address space a kernel reserves for its memory is a mapping of
-// its own on these systems: elsewhere the memory is the Go heap's, and
+// its own on the 64-bit hosts of these systems that have guarded
+// reservations: elsewhere the memory is the Go heap's, and
 // TestClosedKernelsGiveTheirMemoryBack covers it.
 
 // A process that makes kernels faster than the garbage collector finds
@@ -24,6 +26,9 @@ import (
 func TestClosedKernelsGiveTheirAddressSpaceBack(t *testing.T) {
 	if raceDetector || testing.Short() {
 		t.Skip("makes more kernels than the address space holds, which takes seconds")
+	}
+	if !base.GuardedLinearMemory {
+		t.Skip("on this host the guest memory is the Go heap's, no reservation")
 	}
 	// Nothing but Close frees a reservation while the collector is off.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))

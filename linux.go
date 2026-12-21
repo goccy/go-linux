@@ -218,7 +218,8 @@ type ProcessConfig struct {
 // Limits bounds a machine.
 type Limits struct {
 	// MemoryBytes is the machine's RAM, at most 64 GiB (the maximum the
-	// kernel's 64-bit memory declares). Zero is
+	// kernel's 64-bit memory declares), and less than 2 GiB on a 32-bit
+	// host, whose address space holds the memory. Zero is
 	// DefaultMemoryBytes. The kernel never gets more, and the host
 	// commits it only as the guest touches it, except on Windows, where
 	// the host commits all of it when the machine is made: there a size
