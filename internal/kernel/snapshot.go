@@ -253,8 +253,8 @@ func (s *Snapshot) Validate() error {
 	if s.Kernel != linuxwasm2go.KernelDigest {
 		return fmt.Errorf("kernel: the snapshot was saved by another kernel build (%.12s, this one is %.12s)", s.Kernel, linuxwasm2go.KernelDigest)
 	}
-	if s.MemoryBytes < linuxwasm2go.InitialMemoryBytes || s.MemoryBytes > maxMemoryBytes || s.MemoryBytes%pageSize != 0 {
-		return fmt.Errorf("kernel: the snapshot's memory size %d is not one of this kernel", s.MemoryBytes)
+	if s.MemoryBytes < linuxwasm2go.InitialMemoryBytes || s.MemoryBytes > hostMemoryBytes || s.MemoryBytes%pageSize != 0 {
+		return fmt.Errorf("kernel: the snapshot's memory size %d is not one of this kernel on this host", s.MemoryBytes)
 	}
 	end := uint64(0)
 	for _, run := range s.Pages {

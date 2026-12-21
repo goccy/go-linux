@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/goccy/linuxwasm2go"
@@ -104,15 +105,19 @@ func TestMaxMemoryBytesIsTheModules(t *testing.T) {
 	}
 }
 
-// More memory than the module's may have is refused before anything is
-// allocated (where memory is allocated at the size asked, Windows, the
-// module could not refuse it before).
+// More memory than the module's may have, or than this host's slices
+// hold, is refused before anything is allocated (where memory is
+// allocated at the size asked, Windows and 32-bit hosts, the module could
+// not refuse it before).
 func TestNewKernelBaseRefusesMoreThanTheMaximum(t *testing.T) {
-	if _, _, err := newKernelBase(Config{MemoryBytes: maxMemoryBytes + pageSize}); err == nil {
-		t.Errorf("newKernelBase accepted %d bytes of memory", uint64(maxMemoryBytes+pageSize))
+	if _, _, err := newKernelBase(Config{MemoryBytes: hostMemoryBytes + 1}); err == nil {
+		t.Errorf("newKernelBase accepted %d bytes of memory", uint64(hostMemoryBytes+1))
 	}
-	if _, _, err := newKernelBase(Config{MemoryBytes: maxMemoryBytes}); err != nil {
-		t.Errorf("newKernelBase refused %d bytes of memory: %v", uint64(maxMemoryBytes), err)
+	if _, _, err := newKernelBase(Config{MemoryBytes: hostMemoryBytes}); err != nil {
+		t.Errorf("newKernelBase refused %d bytes of memory: %v", uint64(hostMemoryBytes), err)
+	}
+	if strconv.IntSize == 64 && hostMemoryBytes != maxMemoryBytes {
+		t.Errorf("a 64-bit host takes %d bytes of memory at most; the module's memory may have %d", uint64(hostMemoryBytes), uint64(maxMemoryBytes))
 	}
 }
 

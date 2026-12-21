@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -171,12 +172,17 @@ func New(cfg Config) (*Kernel, error) {
 // would allocate at the size asked.
 const maxMemoryBytes = 64 << 30
 
+// hostMemoryBytes is the most memory the kernel can be given on this
+// host: maxMemoryBytes, or, where an int has 32 bits, the whole pages an
+// int counts, as the memory is a Go slice.
+const hostMemoryBytes = min(maxMemoryBytes, math.MaxInt&^(pageSize-1))
+
 func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 	if cfg.MemoryBytes < linuxwasm2go.InitialMemoryBytes {
 		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is below the kernel image size %d", cfg.MemoryBytes, uint64(linuxwasm2go.InitialMemoryBytes))
 	}
-	if cfg.MemoryBytes > maxMemoryBytes {
-		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is more than the kernel's memory can have, %d", cfg.MemoryBytes, uint64(maxMemoryBytes))
+	if cfg.MemoryBytes > hostMemoryBytes {
+		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is more than the kernel's memory can have on this host, %d", cfg.MemoryBytes, uint64(hostMemoryBytes))
 	}
 	size := (cfg.MemoryBytes + pageSize - 1) / pageSize * pageSize
 	if len(cfg.Disks) > maxDisks {

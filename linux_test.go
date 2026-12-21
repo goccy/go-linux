@@ -9,6 +9,7 @@ import (
 	stdnet "net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +346,9 @@ func TestCmdOutputsAndPipesAsOsExec(t *testing.T) {
 // holds what was written. The host commits only the pages the guest
 // touches.
 func TestMoreThan4GiBOfMemory(t *testing.T) {
+	if strconv.IntSize == 32 {
+		t.Skip("a 32-bit host's memory holds less than 4 GiB")
+	}
 	vm := boot(t, linux.Config{Limits: linux.Limits{MemoryBytes: 5 << 30}})
 	ctx := context.Background()
 	r, err := vm.Exec(ctx, "sh", "-c", "awk '/^MemTotal:/ { print $2 }' /proc/meminfo")
