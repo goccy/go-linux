@@ -122,8 +122,8 @@ const (
 // 3, op1, CRn, CRm, op2) that has one for EL0 and the same at every read
 // (its sysreg and idReg): TPIDRRO_EL0, CNTFRQ_EL0, MIDR_EL1, MPIDR_EL1,
 // REVIDR_EL1 and the ID space Linux emulates (CRn 0, CRm 2-15), but for
-// ID_AA64ISAR0_EL1, which says what the kernel enabled, and CNTVCT_EL0,
-// the instructions retired so far: kwemu's.
+// ID_AA64ISAR0_EL1 and ID_AA64ISAR1_EL1, which say what the kernel
+// enabled, and CNTVCT_EL0, the instructions retired so far: kwemu's.
 func kwemuConstReg(op1, crn, crm, op2 uint32) (uint64, bool) {
 	if op1 == 0 && crn == 0 && crm >= 2 {
 		switch [2]uint32{crm, op2} {
@@ -131,7 +131,7 @@ func kwemuConstReg(op1, crn, crm, op2 uint32) (uint64, bool) {
 			return 0x11, true
 		case [2]uint32{5, 0}: // ID_AA64DFR0_EL1
 			return 0x6, true
-		case [2]uint32{6, 0}: // ID_AA64ISAR0_EL1
+		case [2]uint32{6, 0}, [2]uint32{6, 1}: // ID_AA64ISAR0_EL1, ID_AA64ISAR1_EL1 (JSCVT)
 			return 0, false
 		case [2]uint32{7, 0}: // ID_AA64MMFR0_EL1
 			return 0x0000_0111_ff00_0000, true
@@ -152,6 +152,9 @@ func kwemuConstReg(op1, crn, crm, op2 uint32) (uint64, bool) {
 	}
 	return 0, false
 }
+
+// isFJCVTZS says whether w is FJCVTZS Wd, Dn.
+func isFJCVTZS(w uint32) bool { return w&0xfffffc00 == 0x1e7e0000 }
 
 func bits(w uint32, hi, lo uint) uint32 { return w >> lo & (1<<(hi-lo+1) - 1) }
 
@@ -422,8 +425,9 @@ func decodeSIMD(i *insn) {
 // the host's while translated code runs): arithmetic, comparisons,
 // conditional compare and select, rounding to integral, conversions
 // between the two precisions (and to and from half precision), to and
-// from general registers and fixed point, and FMOV. Half precision
-// arithmetic and later instructions (FJCVTZS, FRINT32) are kwemu's. It says whether w is one; i.op is opCopy then.
+// from general registers and fixed point, and FMOV; and FJCVTZS (a
+// feature: ISAJSCVT). Half precision arithmetic and later instructions
+// (FRINT32) are kwemu's. It says whether w is one; i.op is opCopy then.
 func decodeFP(i *insn) bool {
 	w := i.word
 	ftype := bits(w, 23, 22)
@@ -450,6 +454,11 @@ func decodeFP(i *insn) bool {
 	case w&0x7f20fc00 == 0x1e200000: // conversion between FP and integer
 		rmode, opcode, sf := bits(w, 20, 19), bits(w, 18, 16), bits(w, 31, 31)
 		switch {
+		case isFJCVTZS(w):
+			if hostISA&ISAJSCVT == 0 {
+				return false
+			}
+			i.copy(fRd)
 		case ftype > 1 && !(ftype == 2 && sf == 1 && rmode == 1 && opcode >= 6):
 			return false // half precision; type 10 only for FMOV of the top 64 bits
 		case opcode <= 1: // FCVT{N,P,M,Z}{S,U}: FP to general
@@ -510,7 +519,7 @@ func fpEnvWord(w uint32) bool {
 	case w&0xffffffc0 == 0xd53b4400, w&0xffffffc0 == 0xd51b4400: // MRS, MSR of FPCR, FPSR
 		return true
 	case w&0x7f20fc00 == 0x1e200000: // conversion between FP and integer
-		return bits(w, 18, 16) < 6 // not FMOV
+		return bits(w, 18, 16) < 6 || isFJCVTZS(w) // not FMOV
 	case w&0xff207c00 == 0x1e204000: // one source
 		return bits(w, 20, 15) > 2 // not FMOV, FABS, FNEG
 	case w&0xff200c00 == 0x1e200c00, w&0xff201fe0 == 0x1e201000: // FCSEL, FMOV (immediate)
@@ -755,9 +764,20 @@ func decodeLoadStore(i *insn) {
 	case w&0x38000000 == 0x28000000: // load/store pair
 		decodePair(i)
 	case w&0x3f200c00 == 0x38200000: // atomic memory operations: size 111 0 00 A R 1 Rs o3 opc 00 Rn Rt
-		// LD<op> and SWP (o3 = 1, opc = 000); the rest of the o3 = 1
-		// space (LDAPR, which the kernel's kwemu raises SIGILL on, ST64B,
-		// the RCW forms) is kwemu's.
+		// LD<op> and SWP (o3 = 1, opc = 000); LDAPR (A 1, R 0, Rs 11111,
+		// o3 1, opc 100), which kwemu runs as LDAR without a feature; the
+		// rest of the o3 = 1 space (ST64B, the RCW forms) is kwemu's.
+		if w&0x3ffffc00 == 0x38bfc000 { // LDAPR: an LDAR's ordering is stronger than it needs
+			i.op = opLoadStore
+			i.load = true
+			i.aligned = true
+			i.size = bits(w, 31, 30)
+			i.form = i.size<<30 | 1<<22
+			i.mode = modeOffset
+			i.rn = bits(w, 9, 5)
+			i.rt = bits(w, 4, 0)
+			return
+		}
 		if hostISA&ISALSE == 0 || bits(w, 15, 15) == 1 && bits(w, 14, 12) != 0 {
 			return
 		}

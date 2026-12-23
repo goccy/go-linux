@@ -48,6 +48,7 @@ const (
 	fpFromInt       // SCVTF, UCVTF from a general register (unsigned, sf, fbits)
 	fpToHalf        // FCVT Hd, Sn or Dn (double: of Dn)
 	fpFromHalf      // FCVT Sd or Dd, Hn (double: to Dd)
+	fpJSCVT         // FJCVTZS Wd, Dn (x86fpext.go, fpJS)
 )
 
 // Roundings of fpRound and fpToInt.
@@ -96,6 +97,9 @@ func decodeFPSem(w uint32) (fpSem, bool) {
 		default:
 			s.op = fpCvt
 		}
+		return s, true
+	case isFJCVTZS(w):
+		s.op = fpJSCVT
 		return s, true
 	case w&0x7f20fc00 == 0x1e200000: // conversion between FP and integer
 		if bits(w, 23, 22) > 1 {
@@ -388,6 +392,8 @@ func (b *xbuilder) fpInsn(s fpSem) {
 		a.loadZX16(r10, vlo(s.rn))
 		b.fromHalf(f)
 		b.fpStore(s.rd, rax)
+	case fpJSCVT:
+		b.fpJS(s)
 	}
 }
 

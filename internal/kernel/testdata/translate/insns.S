@@ -383,7 +383,7 @@ body:
 	mrs	x5, id_aa64pfr0_el1
 	mrs	x6, id_aa64dfr0_el1
 	mrs	x7, id_aa64mmfr0_el1
-	mrs	x8, id_aa64isar1_el1
+	mrs	x8, id_aa64isar1_el1		// kwemu's: JSCVT where enabled
 	mrs	x9, S3_0_C0_C4_4		// ID_AA64ZFR0_EL1
 	mrs	x10, S3_0_C0_C7_2		// ID_AA64MMFR2_EL1
 	mrs	x11, S3_0_C0_C15_7		// the ID space's last
@@ -492,6 +492,11 @@ body:
 	subs	x28, x28, #1
 	b.ne	1b
 2:	ldar	x14, [x6]
+	// LDAPR, which kwemu runs as LDAR (of every size; no feature)
+	.inst	0xf8bfc00f		// ldapr x15, [x0]
+	.inst	0xb8bfc010		// ldapr w16, [x0]
+	.inst	0x78bfc0d1		// ldaprh w17, [x6]
+	.inst	0x38bfc0f2		// ldaprb w18, [x7]
 	DUMP
 
 	// pairs, and mixed sizes
@@ -643,8 +648,12 @@ body:
 	ldarb	w13, [x6]
 	mov	x28, #RETRY
 1:	str	x12, [x0]
-	ldxr	x14, [x0]		// an atomic store leaves the monitor open
-	stadd	x2, [x0]
+	// An atomic store of the same value leaves the monitor open. (One
+	// that changes it is IMPLEMENTATION DEFINED: kwemu's store-exclusive
+	// compares what its load-exclusive read, translated code's only the
+	// address, and both are the architecture's.)
+	ldxr	x14, [x0]
+	stadd	xzr, [x0]
 	stxr	w15, x1, [x0]		// passes
 	cbz	w15, 2f
 	subs	x28, x28, #1
@@ -687,6 +696,93 @@ body:
 	caspl	x6, x7, x4, x5, [sp]		// sp as the base: passes
 	ldp	x22, x23, [sp]
 	mov	sp, x21
+	DUMP
+
+	// ---- FJCVTZS (JSCVT): kwemu's own cases, under FPCR 0 and FZ ----
+	// Each case's result in the low word of x0-x15, its NZCV (from N, C,
+	// V set before) shifted to bits 32-35, its FPSR (from DZC) to 40 on.
+.macro JS d, k
+	ldr	d31, [x23, #8*\k]
+	msr	nzcv, x26
+	msr	fpsr, x27
+	.inst	0x1e7e03e0 + \d		// fjcvtzs w\d, d31
+	mrs	x24, nzcv
+	mrs	x25, fpsr
+	orr	x\d, x\d, x24, lsl #4
+	orr	x\d, x\d, x25, lsl #40
+.endm
+.macro JSALL
+	JS	0, 0
+	JS	1, 1
+	JS	2, 2
+	JS	3, 3
+	JS	4, 4
+	JS	5, 5
+	JS	6, 6
+	JS	7, 7
+	JS	8, 8
+	JS	9, 9
+	JS	10, 10
+	JS	11, 11
+	JS	12, 12
+	JS	13, 13
+	JS	14, 14
+	JS	15, 15
+.endm
+	adr	x23, jsvals
+	movz	x26, #0xb000, lsl #16		// N, C, V
+	mov	x27, #2				// DZC
+	msr	fpcr, xzr
+	JSALL
+	DUMP
+	movz	x20, #0x100, lsl #16		// FZ
+	msr	fpcr, x20
+	JSALL
+	.inst	0x1e7e03ff			// fjcvtzs wzr, d31: NZCV and FPSR only
+	mrs	x16, nzcv
+	mrs	x17, fpsr
+	msr	fpcr, xzr
+	msr	fpsr, xzr
+	DUMP
+
+	// ---- SDOT, UDOT (DOTPROD): bytes at their edges, accumulators at
+	// the wrap, vector and by element (Vm past v15) ----
+	.arch_extension dotprod
+	adr	x0, data
+	add	x0, x0, #2048
+	movi	v0.16b, #0x80
+	movi	v1.16b, #0xff
+	movz	x1, #0x7f81
+	movk	x1, #0x01fe, lsl #16
+	movk	x1, #0x80ff, lsl #32
+	movk	x1, #0x407f, lsl #48
+	fmov	d2, x1
+	fmov	v2.d[1], x1
+	movz	x2, #0xffff, lsl #16		// 0xffff0000
+	movz	x3, #0x8000, lsl #16		// 0x80000000
+	mov	x4, #0x7fffffff
+	mov	x5, #-1
+	stp	w4, w5, [x0]
+	stp	w3, w2, [x0, #8]
+	ldr	q3, [x0]			// the accumulators
+	mov	v20.16b, v3.16b
+	sdot	v20.4s, v0.16b, v0.16b
+	mov	v21.16b, v3.16b
+	udot	v21.2s, v1.8b, v1.8b		// the upper half cleared
+	mov	v22.16b, v3.16b
+	sdot	v22.4s, v2.16b, v1.16b
+	mov	v23.16b, v3.16b
+	udot	v23.4s, v2.16b, v0.16b
+	mov	v31.16b, v2.16b
+	mov	v24.16b, v3.16b
+	sdot	v24.4s, v1.16b, v31.4b[3]
+	mov	v25.16b, v3.16b
+	udot	v25.2s, v2.8b, v31.4b[1]
+	mov	v17.16b, v0.16b
+	mov	v26.16b, v3.16b
+	sdot	v26.4s, v2.16b, v17.4b[0]
+	mov	v27.16b, v3.16b
+	udot	v27.4s, v27.16b, v2.4b[2]	// Vd as an operand
 	DUMP
 
 	// ---- SIMD&FP loads and stores of every size and mode ----
@@ -817,6 +913,24 @@ movz42:	movz	x0, #42
 movz43:	movz	x0, #43
 	.balign 16
 litq:	.quad	0x0123456789abcdef, 0xfedcba9876543210
+	// FJCVTZS's operands: kwemu's own cases (src/a64/fp.zig)
+jsvals:
+	.quad	0x0
+	.quad	0x8000000000000000
+	.quad	0x41dfffffffc00000
+	.quad	0xc1e0000000000000
+	.quad	0xc1e0000000180000
+	.quad	0x41f0000000180000
+	.quad	0xc1f0000000100000
+	.quad	0x43e0000000000000
+	.quad	0xc3e0000000000000
+	.quad	0x4530000000000000
+	.quad	0x4520000000000001
+	.quad	0x7fefffffffffffff
+	.quad	0x7ff0000000000000
+	.quad	0x7ff0000000000001
+	.quad	0x7ff8000000000001
+	.quad	0x1
 lit:	.quad	0x8899aabbccddeeff
 
 // dump: append x0-x30, sp (as the caller had it), NZCV and q0-q31 to

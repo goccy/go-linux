@@ -50,6 +50,7 @@ func randomInc() string {
 	b.WriteString(randomAdvInc())
 	b.WriteString(randomSIMDInc())
 	b.WriteString(randomStructInc())
+	b.WriteString(randomFeatureInc())
 	return b.String()
 }
 
@@ -888,44 +889,80 @@ func randomSIMDInc() string {
 	}
 	var b strings.Builder
 	for g := range simdGroups {
-		var v [32][2]uint64
-		var ints [9]uint64
-		for r := range v {
-			v[r][0], v[r][1] = randomLanes(rng)
+		simdGroup(&b, rng, fmt.Sprintf("AdvSIMD, all classes, group %d", g), words[10*g:10*g+10])
+	}
+	return b.String()
+}
+
+// simdGroup writes a group of AdvSIMD instructions words as
+// randomSIMDInc's are: under a random FPCR (rounding, FZ, DN, AHP), of
+// random v0-v31 and x0-x8, FPSR read after each.
+func simdGroup(b *strings.Builder, rng *rand.Rand, title string, words []uint32) {
+	var v [32][2]uint64
+	var ints [9]uint64
+	for r := range v {
+		v[r][0], v[r][1] = randomLanes(rng)
+	}
+	for r := range ints {
+		ints[r] = randomValue(rng)
+	}
+	fpcr := uint64(rng.IntN(4)) << 22
+	if rng.IntN(4) == 0 {
+		fpcr |= fz
+	}
+	if rng.IntN(4) == 0 {
+		fpcr |= dn
+	}
+	if rng.IntN(8) == 0 {
+		fpcr |= 1 << 26 // AHP
+	}
+	fmt.Fprintf(b, "\t// %s\n\tadr\tx28, 2f\n", title)
+	for r := range 32 {
+		fmt.Fprintf(b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
+	}
+	b.WriteString("\tadd\tx28, x28, #512\n")
+	for r := 0; r < 8; r += 2 {
+		fmt.Fprintf(b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 8*r)
+	}
+	b.WriteString("\tldr\tx8, [x28, #64]\n\tldr\tx9, [x28, #72]\n\tmsr\tfpcr, x9\n\tmsr\tfpsr, xzr\n")
+	for k, w := range words {
+		fmt.Fprintf(b, "\t.inst\t%#08x\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", w, 10+k)
+	}
+	b.WriteString("\tDUMP\n\tmsr\tfpcr, xzr\n\tb\t3f\n\t.balign 16\n2:\n")
+	for _, x := range v {
+		fmt.Fprintf(b, "\t.quad\t%#x, %#x\n", x[0], x[1])
+	}
+	for _, x := range ints {
+		fmt.Fprintf(b, "\t.quad\t%#x\n", x)
+	}
+	fmt.Fprintf(b, "\t.quad\t%#x\n3:\n", fpcr)
+}
+
+const featureGroups = 32
+
+// randomFeatureInc: groups of random instructions of the optional
+// features beyond the crypto ones, written as randomSIMDInc's: SDOT and
+// UDOT, vector and by element (DOTPROD), and FJCVTZS (JSCVT), of every
+// register and form, into v20-v27 (w20-w27 for FJCVTZS, whose NZCV the
+// group's last one leaves).
+func randomFeatureInc() string {
+	rng := rand.New(rand.NewPCG(0x52, 0xd1))
+	field := func(n int) uint32 { return uint32(rng.IntN(n)) }
+	var b strings.Builder
+	for g := range featureGroups {
+		words := make([]uint32, 10)
+		for k := range words {
+			d := 20 + field(8)
+			switch field(3) {
+			case 0: // SDOT, UDOT (vector): 0 Q U 01110 10 0 Rm 1 0010 1 Rn Rd
+				words[k] = 0x0e809400 | field(2)<<30 | field(2)<<29 | field(32)<<16 | field(32)<<5 | d
+			case 1: // by element: 0 Q U 01111 10 L M Rm 1110 H 0 Rn Rd
+				words[k] = 0x0f80e000 | field(2)<<30 | field(2)<<29 | field(2)<<21 | field(32)<<16 | field(2)<<11 | field(32)<<5 | d
+			default: // FJCVTZS Wd, Dn
+				words[k] = 0x1e7e0000 | field(32)<<5 | d
+			}
 		}
-		for r := range ints {
-			ints[r] = randomValue(rng)
-		}
-		fpcr := uint64(rng.IntN(4)) << 22
-		if rng.IntN(4) == 0 {
-			fpcr |= fz
-		}
-		if rng.IntN(4) == 0 {
-			fpcr |= dn
-		}
-		if rng.IntN(8) == 0 {
-			fpcr |= 1 << 26 // AHP
-		}
-		fmt.Fprintf(&b, "\t// AdvSIMD, all classes, group %d\n\tadr\tx28, 2f\n", g)
-		for r := range 32 {
-			fmt.Fprintf(&b, "\tldr\tq%d, [x28, #%d]\n", r, 16*r)
-		}
-		b.WriteString("\tadd\tx28, x28, #512\n")
-		for r := 0; r < 8; r += 2 {
-			fmt.Fprintf(&b, "\tldp\tx%d, x%d, [x28, #%d]\n", r, r+1, 8*r)
-		}
-		b.WriteString("\tldr\tx8, [x28, #64]\n\tldr\tx9, [x28, #72]\n\tmsr\tfpcr, x9\n\tmsr\tfpsr, xzr\n")
-		for k, w := range words[10*g : 10*g+10] {
-			fmt.Fprintf(&b, "\t.inst\t%#08x\n\tmrs\tx%d, fpsr\n\tmsr\tfpsr, xzr\n", w, 10+k)
-		}
-		b.WriteString("\tDUMP\n\tmsr\tfpcr, xzr\n\tb\t3f\n\t.balign 16\n2:\n")
-		for _, x := range v {
-			fmt.Fprintf(&b, "\t.quad\t%#x, %#x\n", x[0], x[1])
-		}
-		for _, x := range ints {
-			fmt.Fprintf(&b, "\t.quad\t%#x\n", x)
-		}
-		fmt.Fprintf(&b, "\t.quad\t%#x\n3:\n", fpcr)
+		simdGroup(&b, rng, fmt.Sprintf("SDOT, UDOT and FJCVTZS, group %d", g), words)
 	}
 	return b.String()
 }

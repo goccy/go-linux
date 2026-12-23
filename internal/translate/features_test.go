@@ -97,3 +97,42 @@ func TestFeaturesNotLearnedFromAWrittenWord(t *testing.T) {
 		t.Fatalf("features %#x; want none", m.cpu.features)
 	}
 }
+
+// Each optional feature's instructions are its own: FJCVTZS of JSCVT,
+// SDOT and UDOT (vector and by element) of DOTPROD, and LDAPR, which
+// kwemu runs as LDAR, of none.
+func TestFeaturesOfInstructions(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		w    uint32
+		want uint64
+	}{
+		{"fjcvtzs w0, d1", 0x1e7e0020, ISAJSCVT},
+		{"sdot v0.4s, v1.16b, v2.16b", 0x4e829420, ISADOTPROD},
+		{"udot v0.2s, v1.8b, v2.8b", 0x2e829420, ISADOTPROD},
+		{"sdot v0.4s, v1.16b, v31.4b[3]", 0x4fbfe820, ISADOTPROD},
+		{"udot v0.2s, v1.8b, v2.4b[0]", 0x2f82e020, ISADOTPROD},
+		{"ldapr x0, [x1]", 0xf8bfc020, 0},
+		{"ldaprb w0, [x1]", 0x38bfc020, 0},
+	} {
+		i := decode(c.w)
+		if i.op == opFallback {
+			if hostISA&c.want != c.want {
+				continue // an arm64 host without the feature
+			}
+			t.Errorf("%s: not decoded", c.name)
+			continue
+		}
+		if got := needs(i); got != c.want {
+			t.Errorf("%s: of features %#x, want %#x", c.name, got, c.want)
+		}
+	}
+	// Neighbours kwemu refuses: FJCVTZS's (a reserved encoding), SDOT of
+	// halfwords, SDOT by element of 8-bit lanes (size 01), scalar by
+	// element, LDAPR with Rs not 11111.
+	for _, w := range []uint32{0x1e7f0020, 0x4e429420, 0x4f42e820, 0x5f82e020, 0xf8bec020} {
+		if i := decode(w); i.op != opFallback {
+			t.Errorf("%#08x: decoded (op %d); kwemu refuses it", w, i.op)
+		}
+	}
+}

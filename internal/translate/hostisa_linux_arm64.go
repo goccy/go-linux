@@ -11,7 +11,7 @@ const atHWCAP = 16
 
 var hwcapBits = map[uint64]uint64{
 	1 << 3: ISAAES, 1 << 4: ISAPMULL, 1 << 5: ISASHA1, 1 << 6: ISASHA2, 1 << 7: ISACRC32, 1 << 8: ISALSE,
-	1 << 17: ISASHA3, 1 << 21: ISASHA512,
+	1 << 13: ISAJSCVT, 1 << 17: ISASHA3, 1 << 20: ISADOTPROD, 1 << 21: ISASHA512,
 }
 
 // The host's optional features.

@@ -748,3 +748,115 @@ func (b *xbuilder) recpx(f fpFormat) {
 	b.processNaN(f, r10)
 	a.patch32(done, a.pos())
 }
+
+// fpJS emits FJCVTZS Wd, Dn (s.rd, s.rn; FEAT_JSCVT) as kwemu's
+// toFixedJS (fparith.zig): Dn truncated toward zero, modulo 2^32, into
+// Wd; Z alone of NZCV is set where the result is exact (an int32, not
+// -0); FPSR takes IOC past int32 (NaNs and infinities among them), IXC
+// for a fraction dropped, and IDC instead for a denormal under FPCR.FZ
+// (rsi). In rax, rcx, rdx, rdi, r8, r10 and r11.
+func (b *xbuilder) fpJS(s fpSem) {
+	a := &b.a
+	a.load(true, r10, vlo(s.rn))
+	a.movImm(rax, 0) // the result
+	a.movImm(r8, 0)  // NZCV
+	a.movImm(rdi, 0) // FPSR's flags
+	a.movRR(true, rdx, r10)
+	a.shiftRI(true, shShl, rdx, 1)
+	a.shiftRI(true, shShr, rdx, 1) // the magnitude
+	var done []int
+	toDone := func() { done = append(done, a.jmp()) }
+	flag := func(v int32) { a.aluRI(false, aluOr, rdi, v) }
+	a.testRR(true, rdx, rdx)
+	nonzero := a.jcc(ccNE)
+	// A zero: exact unless negative.
+	a.testRR(true, r10, r10)
+	done = append(done, a.jcc(ccNE))
+	a.movImm(r8, 1<<30)
+	toDone()
+	a.patch32(nonzero, a.pos())
+	a.movRR(true, rcx, rdx)
+	a.shiftRI(true, shShr, rcx, 52) // the biased exponent
+	a.aluRI(true, aluCmp, rcx, 1023)
+	whole := a.jcc(ccAE)
+	// Below 1: zero, inexact, or a denormal flushed under FZ.
+	a.testRR(true, rcx, rcx)
+	inexact := a.jcc(ccNE)
+	a.btRI(rsi, fpcrFZ)
+	inexact2 := a.jcc(ccAE)
+	flag(fpsrIDC)
+	toDone()
+	a.patch32(inexact, a.pos())
+	a.patch32(inexact2, a.pos())
+	flag(fpsrIXC)
+	toDone()
+	a.patch32(whole, a.pos())
+	a.aluRI(true, aluCmp, rcx, 1023+84)
+	small := a.jcc(ccB)
+	// At 2^84 even an ulp is a multiple of 2^32 (and NaNs, infinities):
+	// zero, invalid.
+	flag(fpsrIOC)
+	toDone()
+	a.patch32(small, a.pos())
+	// The significand in rdx, the exponent in r11, the integer in rax
+	// and whether a fraction was dropped in rcx.
+	a.movImm(r11, 1<<52-1)
+	a.aluRR(true, aluAnd, rdx, r11)
+	a.movImm(r11, 1<<52)
+	a.aluRR(true, aluOr, rdx, r11)
+	a.aluRI(true, aluSub, rcx, 1023)
+	a.movRR(true, r11, rcx)
+	a.movRR(true, rax, rdx)
+	a.aluRI(true, aluCmp, rcx, 52)
+	left := a.jcc(ccAE)
+	a.movImm(rcx, 52)
+	a.aluRR(true, aluSub, rcx, r11)
+	a.shiftRCL(true, shShr, rax)
+	a.movRR(true, r8, rax)
+	a.shiftRCL(true, shShl, r8)
+	a.movImm(rcx, 0)
+	a.aluRR(true, aluCmp, r8, rdx)
+	a.setcc(ccNE, rcx)
+	a.movImm(r8, 0)
+	shifted := a.jmp()
+	a.patch32(left, a.pos())
+	a.aluRI(true, aluSub, rcx, 52)
+	a.shiftRCL(true, shShl, rax)
+	a.movImm(rcx, 0)
+	a.patch32(shifted, a.pos())
+	// Past int32 (2^31 for a negative one): invalid; else inexact if a
+	// fraction was dropped, exact if not.
+	a.aluRI(true, aluCmp, r11, 31)
+	over := a.jcc(ccA)
+	a.movRR(true, rdx, r10)
+	a.shiftRI(true, shShr, rdx, 63)
+	a.aluRI(true, aluAdd, rdx, 0x7fffffff)
+	a.aluRR(true, aluCmp, rax, rdx)
+	over2 := a.jcc(ccA)
+	a.testRR(false, rcx, rcx)
+	exact := a.jcc(ccE)
+	flag(fpsrIXC)
+	value := a.jmp()
+	a.patch32(exact, a.pos())
+	a.movImm(r8, 1<<30)
+	value2 := a.jmp()
+	a.patch32(over, a.pos())
+	a.patch32(over2, a.pos())
+	flag(fpsrIOC)
+	a.patch32(value, a.pos())
+	a.patch32(value2, a.pos())
+	// The low word, negated for a negative operand.
+	a.movRR(false, rax, rax)
+	a.testRR(true, r10, r10)
+	positive := a.jcc(ccNS)
+	a.unary(false, unNeg, rax)
+	a.patch32(positive, a.pos())
+	for _, p := range done {
+		a.patch32(p, a.pos())
+	}
+	a.load(false, rdx, fpsrMem())
+	a.aluRR(false, aluOr, rdx, rdi)
+	a.store(false, fpsrMem(), rdx)
+	a.store(true, memOf(xS, 8*miscNZCV), r8)
+	b.set(s.rd, false, false, rax)
+}

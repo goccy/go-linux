@@ -435,6 +435,21 @@ func (b *xbuilder) advElem(s advSem, k uint32) {
 		b.loadLane(r, s.rm, sz, j, signed)
 	}
 	switch s.op {
+	case advDot:
+		// Lane k of Vd plus the products of Vn's bytes of lane k and Vm's
+		// (by element: of its lane index), signed or unsigned, wrapping at
+		// 32 bits (place keeps the low ones).
+		b.loadLane(rax, s.rd, 2, k, false)
+		for j := range uint32(4) {
+			m := 4*k + j
+			if s.byElem {
+				m = 4*s.index + j
+			}
+			b.loadLane(rcx, s.rn, 0, 4*k+j, signed)
+			b.loadLane(rdx, s.rm, 0, m, signed)
+			a.imulRR(true, rcx, rdx)
+			a.aluRR(true, aluAdd, rax, rcx)
+		}
 	// ---- of one size
 	case advMul, advMla, advMls:
 		b.loadLane(rax, s.rn, sz, k, false)

@@ -4,9 +4,10 @@ package translate
 // simd_move.zig, simd_shift.zig, simd_long.zig and simd_int.zig): three
 // same, vector and scalar; three different; two-register miscellaneous;
 // across lanes; scalar pairwise; shift by immediate; by element; copy
-// (DUP, INS, UMOV, SMOV, scalar DUP); permute, extract and table lookup.
-// decodeAdv accepts exactly the encodings kwemu runs (ARMv8.0's, without
-// the PMULL of 64-bit elements, a crypto feature), so that a translated
+// (DUP, INS, UMOV, SMOV, scalar DUP); permute, extract and table lookup;
+// and the dot products. decodeAdv accepts exactly the encodings kwemu
+// runs (ARMv8.0's, without the PMULL of 64-bit elements, a crypto
+// feature, and with SDOT and UDOT where the host has them), so that a translated
 // one never runs where kwemu would raise an illegal instruction. The
 // floating-point parts of these classes are advfp.go's. An arm64 host
 // copies them (decodeSIMD); the amd64 translator computes them
@@ -138,6 +139,10 @@ const (
 	advPmull // of bytes
 	advAddhn // ADDHN, RADDHN (round)
 	advSubhn // SUBHN, RSUBHN (round)
+
+	// SDOT, UDOT (unsigned), vector and by element (a feature:
+	// ISADOTPROD): each 32-bit lane plus the four products of its bytes.
+	advDot
 
 	// Permute (part: the "2" forms), extract, table lookup.
 	advUzp
@@ -310,6 +315,12 @@ func decodeAdv(w uint32) (advSem, bool) {
 		ok = s.shiftImm(w, u)
 	case w&0x9f000400 == 0x0f000000, w&0xdf000400 == 0x5f000000:
 		ok = s.byElement(w, u)
+	case w&0x9fe0fc00 == 0x0e809400: // three same extra: SDOT, UDOT (size 10, opcode 0010)
+		if hostISA&ISADOTPROD == 0 {
+			return advSem{}, false
+		}
+		s.op, s.unsigned = advDot, u
+		ok = true
 	case w&0xbf208c00 == 0x0e000000: // TBL, TBX
 		if s.size != 0 {
 			return advSem{}, false
@@ -697,10 +708,17 @@ func (s *advSem) byElement(w uint32, u bool) bool {
 		0b1011: {advSqdmull, true},
 		0b1100: {advSqdmulh, true},
 		0b1101: {advSqrdmulh, true},
+		0b1110: {advDot, false},
 	}[bits(w, 15, 12)]
 	switch {
 	case !ok, s.scalar && !f.scalar:
 		return false
+	case f.op == advDot:
+		// Both signednesses, of 32-bit lanes (H:L the index, Vm any of
+		// V0-V31).
+		if s.size != 2 || hostISA&ISADOTPROD == 0 {
+			return false
+		}
 	case f.op == advMla || f.op == advMls:
 		if !u {
 			return false
