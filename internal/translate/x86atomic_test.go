@@ -68,6 +68,7 @@ func TestX86DecodeAtomics(t *testing.T) {
 // address through the TLB's write half, with guest values, and a call of
 // stubCAS16 (CASP of X registers) the same.
 func TestX86VerifyRefusesAtomics(t *testing.T) {
+	withLSE(t)
 	// ldaddal x1, x2, [x3]; ldsetb w4, w5, [x6]; stlr x7, [x8];
 	// caspal x10, x11, x12, x13, [x9]
 	guestWords := []uint32{0xf8e10062, 0x382430c5, 0xc89ffd07, 0x486afd2c}

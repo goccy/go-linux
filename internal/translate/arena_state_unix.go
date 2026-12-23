@@ -1,4 +1,4 @@
-//go:build (darwin || linux) && (arm64 || amd64)
+//go:build (arm64 || amd64) && ((darwin && !ios) || linux)
 
 package translate
 

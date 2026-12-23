@@ -13,11 +13,12 @@ func init() {
 		"hw.optional.arm.FEAT_SHA256":  ISASHA2,
 		"hw.optional.arm.FEAT_SHA512":  ISASHA512,
 		"hw.optional.arm.FEAT_SHA3":    ISASHA3,
-		"hw.optional.arm.FEAT_JSCVT":   ISAJSCVT,
 		"hw.optional.arm.FEAT_DotProd": ISADOTPROD,
 	} {
 		if v, err := syscall.SysctlUint32(name); err == nil && v == 1 {
 			hostISA |= bit
 		}
 	}
+	v, err := syscall.SysctlUint32("hw.optional.arm.FEAT_JSCVT")
+	hostISA |= hostJSCVT(err == nil && v == 1)
 }
