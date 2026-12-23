@@ -6,8 +6,11 @@
 # their linux/arm64 variant, or an OCI layout), so that no registry is
 # asked while timing.
 #
-#   GOLINUX=path/to/golinux ALPINE=alpine.tar [DOTNET=sdk.tar] \
-#     JITS="none basicblock" ROUNDS=3 tools/bench.sh
+#   GOLINUX=path/to/golinux ALPINE=alpine.tar [PYTHON=python.tar] \
+#     [DOTNET=sdk.tar] JITS="none basicblock" ROUNDS=3 tools/bench.sh
+#
+# With PYTHON, an image with python3, CPython's recursive fib(30) is
+# timed too.
 #
 # With DOTNET, the .NET SDK's steps (dotnet --version, new console,
 # build, run) are timed in the guest, one machine per JIT, once.
@@ -58,6 +61,38 @@ for p in "${!programs[@]}"; do
   for k in "${!jits[@]}"; do row+=" $(printf '%.2f' "${best[$k]}") |"; done
   echo "$row"
 done
+
+if [ -n "${PYTHON:-}" ]; then
+  # fib(30) in CPython, timed by Python itself: 5 runs in one machine,
+  # the first left out (its code is not translated yet); the cell is the
+  # fastest of the others in ROUNDS machines.
+  fib='import time
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+t = time.perf_counter()
+r = fib(30)
+t = time.perf_counter() - t
+assert r == 832040, r
+print("%.3f" % t)'
+  best=()
+  for _ in $(seq "$ROUNDS"); do
+    for k in "${!jits[@]}"; do
+      t=$("$GOLINUX" run -jit "${jits[$k]}" -m 1024 -e "FIB=$fib" "$PYTHON" \
+        sh -c 'for i in 1 2 3 4 5; do python3 -c "$FIB" || exit; done' | sed 1d | sort -n | head -1)
+      if [ -z "${best[$k]:-}" ] || [ "$(echo "$t < ${best[$k]}" | bc)" = 1 ]; then
+        best[$k]=$t
+      fi
+    done
+  done
+  echo
+  echo "Seconds of Python's \`fib(30)\` as Python times it, the fastest of runs 2-5 of $ROUNDS machines:"
+  echo
+  echo "$header"
+  echo "$rule"
+  row="| \`fib(30)\` in CPython |"
+  for k in "${!jits[@]}"; do row+=" ${best[$k]} |"; done
+  echo "$row"
+fi
 
 if [ -n "${DOTNET:-}" ]; then
   steps='cd "$(mktemp -d)" && export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 &&

@@ -64,11 +64,13 @@ jobs:
             docker save --platform linux/arm64 -o "$2" "$1"
           }
           save public.ecr.aws/docker/library/alpine:3.22 alpine.tar
+          save public.ecr.aws/docker/library/python:3.14-alpine python.tar
           if [ -n "$DOTNET" ]; then save "$DOTNET" dotnet.tar; fi
       - name: Time the programs
         env:
           GOLINUX: ./golinux
           ALPINE: alpine.tar
+          PYTHON: python.tar
           DOTNET: ${{ inputs.dotnet && 'dotnet.tar' || '' }}
           JITS: ${{ matrix.jits }}
           ROUNDS: 3
