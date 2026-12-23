@@ -404,12 +404,13 @@ and compile code the guest chooses.
   1.1 times (after its first runs, which translate). On an amd64 host
   each instruction is translated to x86-64 code, vector ones to SSE or
   to general registers: on a GitHub runner (AMD EPYC 7763) a shell loop
-  ran 5.0 times as fast, `sha256sum` 3.3 times and `gzip` 6.7 times.
+  ran 4.9 times as fast, `sha256sum` 3.1 times and `gzip` 6.3 times.
   Every instruction the emulator runs is translated but the system
   instructions without a fixed value (the counter `CNTVCT_EL0` among
   them), the forms the architecture leaves unpredictable, which
-  compilers do not emit, and on an amd64 host those whose x86-64
-  counterparts its processor lacks (FMA, AES-NI, PCLMULQDQ). Each
+  compilers do not emit, on an amd64 host those whose x86-64
+  counterparts its processor lacks (FMA, AES-NI, PCLMULQDQ), and on an
+  arm64 host whose FJCVTZS is not the architecture's, FJCVTZS. Each
   translation is proved on its machine code before it runs: every memory
   access goes
   through a check of the guest's page tables with the right permission,
