@@ -124,8 +124,8 @@ func (t *translation) copyCode() {
 // (host, by the build).
 type isa struct {
 	unit             int // bytes of a position in a translation
-	translateUpTo    func(pc uint64, insns []uint32, features uint64, start func(pc uint64) bool) translation
-	translateMetered func(pc uint64, insns []uint32, features uint64) translation
+	translateUpTo    func(pc uint64, insns []uint32, features uint64, cpus bool, start func(pc uint64) bool) translation
+	translateMetered func(pc uint64, insns []uint32, features uint64, cpus bool) translation
 	// verify checks a translation whose links may take the slots from
 	// lo to hi.
 	verify func(pc uint64, t translation, lo, hi int, metered bool) error
@@ -170,14 +170,14 @@ type linkRef struct {
 // translateBlock translates the guest instructions insns, which start
 // at pc and stay in one page.
 func translateBlock(pc uint64, insns []uint32) translation {
-	return translate(pc, insns, false, ISAKwemu, nil)
+	return translate(pc, insns, false, ISAKwemu, false, nil)
 }
 
 // translateUpTo is translateBlock that also ends the block before an
 // instruction at whose pc a block starts already (start), and links to
 // it: superblocks share their tails rather than copy them.
-func translateUpTo(pc uint64, insns []uint32, features uint64, start func(pc uint64) bool) translation {
-	return translate(pc, insns, false, features, start)
+func translateUpTo(pc uint64, insns []uint32, features uint64, cpus bool, start func(pc uint64) bool) translation {
+	return translate(pc, insns, false, features, cpus, start)
 }
 
 // translateMetered translates the block at pc as translateBlock does,
@@ -187,8 +187,8 @@ func translateUpTo(pc uint64, insns []uint32, features uint64, start func(pc uin
 // fit the budget left, so that translated code retires exactly the
 // budget (KW_EV_BUDGET at exactly 0) where kwemu would otherwise run
 // the rest.
-func translateMetered(pc uint64, insns []uint32, features uint64) translation {
-	return translate(pc, insns, true, features, nil)
+func translateMetered(pc uint64, insns []uint32, features uint64, cpus bool) translation {
+	return translate(pc, insns, true, features, cpus, nil)
 }
 
 // arm64Takes says whether the arm64 translator takes instruction i
@@ -207,8 +207,9 @@ func arm64Takes(i insn) bool {
 }
 
 // translate translates the instructions from pc on that it takes: those
-// decode takes, of the guest's features enabled.
-func translate(pc uint64, insns []uint32, metered bool, features uint64, start func(pc uint64) bool) translation {
+// decode takes, of the guest's features enabled, for a guest with one
+// CPU or with several (cpus; forCPUs).
+func translate(pc uint64, insns []uint32, metered bool, features uint64, cpus bool, start func(pc uint64) bool) translation {
 	var buf [maxBlock]insn
 	ds := buf[:0]
 	for _, w := range insns {
@@ -216,6 +217,9 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, start f
 			break
 		}
 		i := decode(w)
+		if cpus {
+			i = forCPUs(i)
+		}
 		if i.op == opFallback || needs(i)&^features != 0 || !arm64Takes(i) {
 			break
 		}
@@ -257,6 +261,19 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, start f
 		c.emit(b)
 	}
 	return translation{words: b.a.w, refs: b.refs, n: len(ds), sites: b.sites, links: b.links, metered: metered}
+}
+
+// forCPUs is what a guest with several CPUs makes of i (shared.go): its
+// barriers are the host's, and Go runs its exclusives, with atomic
+// operations, and its ISBs, which take the code other CPUs changed.
+func forCPUs(i insn) insn {
+	switch {
+	case i.op == opNOP && isBarrier(i.word):
+		i.op = opBarrier
+	case i.op == opNOP && isISB(i.word), i.op == opExclusive, i.op == opCLREX:
+		i.op = opFallback
+	}
+	return i
 }
 
 func endsBlock(o op) bool {
@@ -458,6 +475,8 @@ func (b *builder) insn(i insn) bool {
 	case opCopy:
 		b.copyInsn(i)
 	case opNOP:
+	case opBarrier:
+		b.a.dmbISH()
 	case opADR:
 		if i.rt != 31 {
 			v := b.insnPC() + uint64(i.off)

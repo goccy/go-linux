@@ -58,6 +58,7 @@ func guestBytes(mem []byte, addr, n uint64) ([]byte, bool) {
 // Wasm_driver_block_info describes disk dev to the kernel's probe, which
 // asks for indexes in turn until one is absent.
 func (d *devices) Wasm_driver_block_info(m *base.Module, dev int32, info int64) int32 {
+	d.cpu0Only("wasm_driver_block_info")
 	if dev < 0 || int(dev) >= len(d.k.cfg.Disks) {
 		return enodev
 	}
@@ -80,6 +81,7 @@ func (d *devices) Wasm_driver_block_info(m *base.Module, dev int32, info int64) 
 // returns its status (0 or a negative errno): every request completes
 // before the call returns, so the kernel has nothing to reap.
 func (d *devices) Wasm_driver_block_submit(m *base.Module, reqPtr int64) int32 {
+	d.cpu0Only("wasm_driver_block_submit")
 	mem := m.Memory
 	req, ok := guestBytes(mem, uint64(reqPtr), blockReqSegList)
 	if !ok {
@@ -113,7 +115,7 @@ func (d *devices) Wasm_driver_block_submit(m *base.Module, reqPtr int64) int32 {
 		return eio
 	}
 	offset := int64(sector * blockSectorSize)
-	for i := uint32(0); i < segs; i++ {
+	for i := range uint64(segs) {
 		seg := list[i*blockSegSize:]
 		buf, ok := guestBytes(mem, binary.LittleEndian.Uint64(seg), binary.LittleEndian.Uint64(seg[8:]))
 		if !ok {

@@ -48,13 +48,12 @@ func TestKWRunGoesThroughItsSlot(t *testing.T) {
 
 // A table without the guest CPU's functions in their slots is refused.
 func TestTakeGuestCPURefusesAnotherEntry(t *testing.T) {
-	k := &Kernel{}
-	m := &base.Module{T0: make([]any, linuxwasm2go.KWFlushTLBRangeSlot+1)}
-	if _, err := takeGuestCPU(k, m); err == nil {
+	c := &vcpu{k: &Kernel{}, mod: &base.Module{T0: make([]any, linuxwasm2go.KWFlushTLBRangeSlot+1)}}
+	if _, err := takeGuestCPU(c); err == nil {
 		t.Error("empty slots were taken")
 	}
-	m.T0 = m.T0[:linuxwasm2go.KWRunSlot]
-	if _, err := takeGuestCPU(k, m); err == nil {
+	c.mod.T0 = c.mod.T0[:linuxwasm2go.KWRunSlot]
+	if _, err := takeGuestCPU(c); err == nil {
 		t.Error("a table without the slots was taken")
 	}
 }

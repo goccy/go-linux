@@ -86,6 +86,7 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 		a.testRR(false, rax, rax)
 		irq := a.jcc(ccNE)
 		// A pc of 2^48 or more, or not word-aligned, has no translation.
+		lookup := a.pos()
 		a.movRR(true, rax, rcx)
 		a.shiftRI(true, shShr, rax, 48)
 		high := a.jcc(ccNE)
@@ -129,11 +130,23 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 			a.patch32(full, a.pos())
 		}
 		a.jmpR(rax)
-		for _, m := range miss {
+		// Such a pc is the address a branch reaches untagged (untag: a top
+		// byte under a clear bit 55 reads as zero, as kwemu's BR, BLR and
+		// RET read it); a tagged one is looked up again untagged, any
+		// other exits.
+		for _, m := range miss[:2] {
 			a.patch32(m, a.pos())
 		}
+		x86Untag(&a, rax, rcx, rax)
+		a.aluRR(true, aluCmp, rax, rcx)
+		same := a.jcc(ccE)
+		a.movRR(true, rcx, rax)
+		a.patch32(a.jmp(), lookup)
+		a.patch32(same, a.pos())
+		a.patch32(missJ, a.pos())
 		toExit(exitLookup)
 		a.patch32(irq, a.pos())
+		x86Untag(&a, rcx, rcx, rax)
 		toExit(exitIRQ)
 	}
 	offs[stubDispatch] = a.pos()
@@ -232,4 +245,17 @@ func x86FPSRFlags(a *xasm, f, t xreg) {
 	a.shiftRI(false, shShr, f, 1)
 	a.aluRI(false, aluAnd, f, 0x1e)
 	a.aluRR(false, aluOr, f, t)
+}
+
+// x86Untag sets d to the address a branch to n reaches (untag), with t
+// (which may be d, not n) to work in; it changes the flags.
+func x86Untag(a *xasm, d, n, t xreg) {
+	// n & (n << 8 >> 8, arithmetic): bits 56-63 are bit 55's.
+	a.movRR(true, t, n)
+	a.shiftRI(true, shShl, t, 8)
+	a.shiftRI(true, shSar, t, 8)
+	a.aluRR(true, aluAnd, t, n)
+	if d != t {
+		a.movRR(true, d, t)
+	}
 }

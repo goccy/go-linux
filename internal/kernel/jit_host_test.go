@@ -44,13 +44,13 @@ func TestJITOffRefusesEverything(t *testing.T) {
 	k := newKernel(t, Config{})
 	s := newScratch(k)
 	module := s.put(jitModule(0x42, 0)) // i64.const 0
-	if caps := k.jit.caps(); caps != 0 {
+	if caps := k.cpus[0].jit.caps(); caps != 0 {
 		t.Errorf("caps %d without Config.JIT, want none", caps)
 	}
-	if got := k.jit.compile(k.mod, int64(module), int64(len(jitModule(0x42, 0))), jitSlotOf(t, k)); got != -1 {
+	if got := k.cpus[0].jit.compile(k.mod, int64(module), int64(len(jitModule(0x42, 0))), jitSlotOf(t, k)); got != -1 {
 		t.Errorf("compile: %d, want a refusal", got)
 	}
-	k.jit.free(k.mod, jitSlotOf(t, k))
+	k.cpus[0].jit.free(k.mod, jitSlotOf(t, k))
 	if st := k.JITStats(); st.Enabled || st.Refused != 2 || st.Compiled != 0 {
 		t.Errorf("stats %+v, want two refusals and nothing compiled", st)
 	}
@@ -63,7 +63,7 @@ func TestJITOffRefusesEverything(t *testing.T) {
 func TestJITCompilesOnlyWhatItCan(t *testing.T) {
 	nativeCode(t)
 	k := newKernel(t, Config{JIT: true})
-	h, s := k.jit, newScratch(k)
+	h, s := k.cpus[0].jit, newScratch(k)
 	slot := jitSlotOf(t, k)
 	stub := k.mod.T0[slot]
 	valid := jitModule(0x42, 7) // i64.const 7
@@ -121,7 +121,7 @@ func TestJITCompilesOnlyWhatItCan(t *testing.T) {
 func TestCompiledCodeTrapsAndUnwinds(t *testing.T) {
 	nativeCode(t)
 	k := newKernel(t, Config{JIT: true})
-	h, s := k.jit, newScratch(k)
+	h, s := k.cpus[0].jit, newScratch(k)
 	slot := jitSlotOf(t, k)
 	trap := jitModule(0x00) // unreachable
 	if got := h.compile(k.mod, int64(s.put(trap)), int64(len(trap)), slot); got != 0 {
@@ -173,7 +173,7 @@ func nativeCode(t testing.TB) {
 func TestJITSlotWindow(t *testing.T) {
 	nativeCode(t)
 	k := newKernel(t, Config{JIT: true})
-	h := k.jit
+	h := k.cpus[0].jit
 	for _, c := range []struct {
 		slot int
 		want bool

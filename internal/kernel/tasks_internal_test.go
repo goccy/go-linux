@@ -28,14 +28,14 @@ func TestInterruptedStack(t *testing.T) {
 			}
 			defer func() {
 				k.exit(Result{Kind: ExitStopped})
-				k.tasks.running.Wait()
+				k.running.Wait()
 				linuxwasm2go.ReleaseMemory(k.mod)
 			}()
 			if c.closed {
 				k.exit(Result{Kind: ExitStopped})
 			}
-			k.tasks.spawn(func() { panic(base.ErrInterrupted) })
-			k.tasks.running.Wait()
+			k.cpus[0].tasks.spawn(func() { panic(base.ErrInterrupted) })
+			k.running.Wait()
 			if got := k.fault != nil && errors.Is(k.fault, errTrap); got != c.wantFault {
 				t.Errorf("fault %v, want one: %v", k.fault, c.wantFault)
 			}

@@ -16,10 +16,10 @@ func TestFeaturesTurnedOffAreNotTranslated(t *testing.T) {
 		name string
 		isa  isa
 	}{{"arm64", arm64ISA}, {"amd64", amd64ISA}} {
-		if n := h.isa.translateUpTo(0x401000, words, ISAKwemu, nil).n; n != 3 {
+		if n := h.isa.translateUpTo(0x401000, words, ISAKwemu, false, nil).n; n != 3 {
 			t.Errorf("%s with LSE: translated %d instructions, want 3", h.name, n)
 		}
-		if n := h.isa.translateUpTo(0x401000, words, ISAKwemu&^ISALSE, nil).n; n != 1 {
+		if n := h.isa.translateUpTo(0x401000, words, ISAKwemu&^ISALSE, false, nil).n; n != 1 {
 			t.Errorf("%s without LSE: translated %d instructions, want 1", h.name, n)
 		}
 	}

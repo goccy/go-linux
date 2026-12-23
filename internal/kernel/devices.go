@@ -11,11 +11,14 @@ import (
 // the device's other imports.
 const enodev = -19
 
-// devices is the "unkernel" import module: task switching, snapshots,
-// and one group of hooks per paravirtual device. The console is the
-// only device this host has so far; every other probe answers ENODEV.
+// devices is the "unkernel" import module of one CPU's instance (c):
+// task switching, the CPUs (smp.go), snapshots, and one group of hooks per
+// paravirtual device, which only CPU 0 serves (cpu0Only). The devices
+// this host has are the disks, the network, AF_VSOCK and the console;
+// every other probe answers ENODEV.
 type devices struct {
 	k *Kernel
+	c *vcpu
 }
 
 // absent reports a call into a device whose probe answered ENODEV: the
@@ -26,15 +29,15 @@ func absent(name string) {
 }
 
 func (d *devices) Wasm_switch_to(m *base.Module, prev, next int64, isNew, prevDead int32) int64 {
-	return d.k.tasks.switchTo(m, prev, next, isNew != 0, prevDead != 0)
+	return d.c.tasks.switchTo(m, prev, next, isNew != 0, prevDead != 0)
 }
 
 // Wasm_dump_stacktrace fills buf with the host's view of the kernel
 // stack for a kernel backtrace. This host has none to add: an empty
 // string.
 func (d *devices) Wasm_dump_stacktrace(m *base.Module, buf, max int64) {
-	if max > 0 {
-		m.Memory[uint32(buf)] = 0
+	if b, ok := guestBytes(m.Memory, uint64(buf), 1); ok && max > 0 {
+		b[0] = 0
 	}
 }
 
@@ -45,12 +48,14 @@ func (d *devices) Wasm_driver_console_size(*base.Module) int32 { return 0 }
 // The JIT of the guest CPU compiles hot guest code to wasm at run time,
 // which this host compiles to native code with Config.JIT (jit.go), and
 // otherwise refuses: the guest CPU then stays on its interpreter.
-func (d *devices) Kw_host_jit_caps(*base.Module) int32 { return d.k.jit.caps() }
+// Each CPU's kwemu compiles into its own instance's function table, through
+// its own JIT host.
+func (d *devices) Kw_host_jit_caps(*base.Module) int32 { return d.c.jit.caps() }
 func (d *devices) Kw_host_jit_free(m *base.Module, slot int32) {
-	d.k.jit.free(m, slot)
+	d.c.jit.free(m, slot)
 }
 func (d *devices) Kw_host_jit_compile(m *base.Module, ptr, n int64, slot, flags int32) int32 {
-	return d.k.jit.compile(m, ptr, n, slot)
+	return d.c.jit.compile(m, ptr, n, slot)
 }
 
 // Framebuffer.

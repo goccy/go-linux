@@ -127,17 +127,22 @@ func TestRestoreRefusesWhatIsNotItsKernelsMemory(t *testing.T) {
 	root(t, k, "true")
 	snap := snapshot(t, k)
 
-	otherBuild := *snap
-	otherBuild.Kernel = "0000"
-	outside := *snap
-	outside.Pages = append(append([]kernel.PageRun(nil), snap.Pages...), kernel.PageRun{Offset: snap.MemoryBytes, Data: make([]byte, 4096)})
-	unordered := *snap
-	unordered.Pages = []kernel.PageRun{snap.Pages[1], snap.Pages[0]}
-	partial := *snap
-	partial.Pages = []kernel.PageRun{{Offset: 0, Data: make([]byte, 100)}}
+	// changed is snap with change made.
+	changed := func(change func(*kernel.Snapshot)) *kernel.Snapshot {
+		c := &kernel.Snapshot{Kernel: snap.Kernel, MemoryBytes: snap.MemoryBytes, CPUs: snap.CPUs, Pages: snap.Pages,
+			MonotonicNs: snap.MonotonicNs, Vsock: snap.Vsock, Network: snap.Network}
+		change(c)
+		return c
+	}
 	for name, bad := range map[string]*kernel.Snapshot{
-		"another kernel build": &otherBuild, "a run outside the memory": &outside,
-		"runs out of order": &unordered, "a partial page": &partial,
+		"another kernel build": changed(func(s *kernel.Snapshot) { s.Kernel = "0000" }),
+		"a run outside the memory": changed(func(s *kernel.Snapshot) {
+			s.Pages = append(append([]kernel.PageRun(nil), snap.Pages...), kernel.PageRun{Offset: snap.MemoryBytes, Data: make([]byte, 4096)})
+		}),
+		"runs out of order": changed(func(s *kernel.Snapshot) { s.Pages = []kernel.PageRun{snap.Pages[1], snap.Pages[0]} }),
+		"a partial page":    changed(func(s *kernel.Snapshot) { s.Pages = []kernel.PageRun{{Offset: 0, Data: make([]byte, 100)}} }),
+		"no CPU":            changed(func(s *kernel.Snapshot) { s.CPUs = 0 }),
+		"too many CPUs":     changed(func(s *kernel.Snapshot) { s.CPUs = 17 }),
 	} {
 		if _, err := kernel.Restore(kernel.Config{}, bad); err == nil {
 			t.Errorf("Restore accepted a snapshot with %s", name)
@@ -145,5 +150,14 @@ func TestRestoreRefusesWhatIsNotItsKernelsMemory(t *testing.T) {
 	}
 	if _, err := kernel.Restore(kernel.Config{MemoryBytes: snap.MemoryBytes * 2}, snap); err == nil {
 		t.Error("Restore accepted another memory size than the snapshot's")
+	}
+	if _, err := kernel.Restore(kernel.Config{CPUs: snap.CPUs + 1}, snap); err == nil {
+		t.Error("Restore accepted another CPU count than the snapshot's")
+	}
+	// Validate, which Restore calls before it maps anything, refuses a
+	// memory larger than the kernel's can be.
+	tooLarge := kernel.Snapshot{Kernel: snap.Kernel, MemoryBytes: 65 << 30}
+	if err := tooLarge.Validate(); err == nil {
+		t.Error("Validate accepted a snapshot of 65 GiB of memory")
 	}
 }

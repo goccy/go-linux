@@ -123,6 +123,7 @@ func (n *netDevice) deliverBatch(frames [][]byte) {
 // Wasm_driver_net_init is the driver's probe: it is given where to put
 // the device's hardware address. A negative answer means no device.
 func (d *devices) Wasm_driver_net_init(m *base.Module, mac int64) int64 {
+	d.cpu0Only("wasm_driver_net_init")
 	n := d.k.net
 	if n == nil {
 		return -1
@@ -139,6 +140,7 @@ func (d *devices) Wasm_driver_net_init(m *base.Module, mac int64) int64 {
 // Wasm_driver_net_send takes one frame from the guest; it is copied
 // out before the call returns unless the host supports borrowed input.
 func (d *devices) Wasm_driver_net_send(m *base.Module, buf, size int64) int64 {
+	d.cpu0Only("wasm_driver_net_send")
 	n := d.k.net
 	if n == nil {
 		return size
@@ -158,6 +160,7 @@ func (d *devices) Wasm_driver_net_send(m *base.Module, buf, size int64) int64 {
 // Wasm_driver_net_rx_len is the length of the next frame for the
 // guest, or 0 when none waits.
 func (d *devices) Wasm_driver_net_rx_len(*base.Module) int64 {
+	d.cpu0Only("wasm_driver_net_rx_len")
 	n := d.k.net
 	if n == nil {
 		return 0
@@ -174,6 +177,7 @@ func (d *devices) Wasm_driver_net_rx_len(*base.Module) int64 {
 // bytes of it are copied to buf (none when buf is 0), and its length
 // is returned (0 when none waits).
 func (d *devices) Wasm_driver_net_recv(m *base.Module, buf, max int64) int64 {
+	d.cpu0Only("wasm_driver_net_recv")
 	n := d.k.net
 	if n == nil {
 		return 0

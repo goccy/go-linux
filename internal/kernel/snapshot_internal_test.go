@@ -86,7 +86,7 @@ func TestSnapshotCallsGiveUp(t *testing.T) {
 // one.
 func TestGivingUpLeavesTheNextCallersRequest(t *testing.T) {
 	k := newKernel(t, Config{})
-	d := &devices{k: k}
+	d := &devices{k: k, c: k.cpus[0]}
 	ctx, cancel := context.WithCancel(context.Background())
 	first := callSnapshot(ctx, k)
 	// The kernel takes the first request, and its snapshot cycle runs.
@@ -118,7 +118,7 @@ func TestGivingUpLeavesTheNextCallersRequest(t *testing.T) {
 // error, and a cycle that succeeded with the memory.
 func TestSnapshotPointAnswersTheWaitingRequest(t *testing.T) {
 	k := newKernel(t, Config{})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	end := int64(len(s.mem))
 
 	call := callSnapshot(context.Background(), k)
@@ -161,8 +161,8 @@ func TestSnapshotPointAnswersTheWaitingRequest(t *testing.T) {
 // network device exactly when it had one, disks New accepts.
 func TestRestoreNeedsTheSnapshotsDevices(t *testing.T) {
 	network := func(func([]byte)) Network { return &wire{} }
-	withNetwork := &Snapshot{Kernel: linuxwasm2go.KernelDigest, MemoryBytes: 128 << 20, Network: true}
-	without := &Snapshot{Kernel: linuxwasm2go.KernelDigest, MemoryBytes: 128 << 20}
+	withNetwork := &Snapshot{Kernel: linuxwasm2go.KernelDigest, MemoryBytes: 128 << 20, CPUs: 1, Network: true}
+	without := &Snapshot{Kernel: linuxwasm2go.KernelDigest, MemoryBytes: 128 << 20, CPUs: 1}
 	for name, c := range map[string]struct {
 		cfg  Config
 		snap *Snapshot

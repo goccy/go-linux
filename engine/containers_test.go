@@ -52,6 +52,52 @@ busybox awk '/^MemTotal:/ { print ($2 > 128 * 1024) ? "more than 128 MiB" : "128
 	}
 }
 
+// A container has as many processors as the processor time it asks for
+// takes, and one when it asks for none. One that asks for more than a
+// machine can have, or for less than a machine can run on, is refused.
+func TestContainerHasTheProcessorsItAsksFor(t *testing.T) {
+	d := serve(t)
+	for _, c := range []struct {
+		name       string
+		nanoCPUs   int64
+		processors string
+	}{
+		{"none", 0, "1\n"},
+		{"two", 2_000_000_000, "2\n"},
+		{"one-and-a-half", 1_500_000_000, "2\n"},
+		{"half", 500_000_000, "1\n"},
+	} {
+		id := d.create(c.name, map[string]any{
+			"Cmd": []string{"busybox nproc"}, "HostConfig": map[string]any{"NanoCpus": c.nanoCPUs},
+		})
+		var inspected struct {
+			HostConfig struct{ NanoCpus int64 }
+		}
+		d.ask("GET", "/containers/"+id+"/json", nil, &inspected)
+		if got := inspected.HostConfig.NanoCpus; got != c.nanoCPUs {
+			t.Errorf("the container was made with %d billionths of a processor, and inspect tells %d", c.nanoCPUs, got)
+		}
+		d.ask("POST", "/containers/"+id+"/start", nil, nil)
+		if code := d.wait(id); code != 0 {
+			t.Errorf("the container's end: %d", code)
+		}
+		if stdout, stderr := d.logs(id); stdout != c.processors {
+			t.Errorf("%d billionths of a processor: the container has %q, want %q (%q)", c.nanoCPUs, stdout, c.processors, stderr)
+		}
+	}
+	for nanoCPUs, want := range map[int64]int{
+		-1:             http.StatusBadRequest,
+		9_999_999:      http.StatusBadRequest,
+		10_000_000:     http.StatusCreated,
+		16_000_000_000: http.StatusCreated,
+		16_000_000_001: http.StatusBadRequest,
+	} {
+		if status, answer := d.do("POST", "/containers/create", map[string]any{"Image": d.image, "HostConfig": map[string]any{"NanoCpus": nanoCPUs}}); status != want {
+			t.Errorf("%d billionths of a processor: status %d, want %d: %s", nanoCPUs, status, want, answer)
+		}
+	}
+}
+
 // A start that cannot be done is refused with the reason, and leaves
 // the container created, to be removed.
 func TestStartRefusesWhatCannotRun(t *testing.T) {

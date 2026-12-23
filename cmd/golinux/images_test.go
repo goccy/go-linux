@@ -180,6 +180,34 @@ func TestSaveWritesAnImageThatReadOpens(t *testing.T) {
 	}
 }
 
+func TestSaveReplacesTheExistingImage(t *testing.T) {
+	useTestCache(t)
+	dir := t.TempDir()
+	output := filepath.Join(dir, "image.erofs")
+	for _, workingDir := range []string{"/original", "/replacement"} {
+		config := ocitest.ARM64
+		config.Config.WorkingDir = workingDir
+		layout := ocitest.Layout(t, map[string]*ocitest.Image{"linux/arm64": ocitest.Small(t, config, workingDir+"\n")})
+		if code, _, stderr := call(t, "", func() int { return save([]string{"-o", output, layout}) }); code != 0 || stderr != "" {
+			t.Fatalf("save %s: exit %d: %s", workingDir, code, stderr)
+		}
+		content, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, err := oci.Read(bytes.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := image.Config().WorkingDir; got != workingDir {
+			t.Errorf("saved image working directory = %q, want %q", got, workingDir)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(output) {
+		t.Fatalf("overwrite left other files: %v, %v", entries, err)
+	}
+}
+
 // Without a cache directory it can make, the command has no images to
 // list, pull or remove.
 func TestImagesNeedACacheDirectory(t *testing.T) {

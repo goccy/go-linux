@@ -20,11 +20,12 @@ import (
 )
 
 // New refuses a Config the kernel cannot run: less memory than the
-// kernel takes itself, and an image that is no whole number of
-// sectors.
+// kernel takes itself, more than it can be given, and an image that is
+// no whole number of sectors.
 func TestNewRefusesWhatTheKernelCannotRun(t *testing.T) {
 	for name, config := range map[string]linux.Config{
 		"a megabyte of memory":        {Limits: linux.Limits{MemoryBytes: 1 << 20}},
+		"65 GiB of memory":            {Limits: linux.Limits{MemoryBytes: 65 << 30}},
 		"an image of 1000 bytes":      {Image: memoryImage(make([]byte, 1000))},
 		"an image of no bytes at all": {Image: memoryImage(nil)},
 	} {

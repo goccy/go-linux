@@ -30,6 +30,7 @@ const (
 	opCLREX               // CLREX: close the exclusive monitor
 	opAtomic              // LSE: LD<op>, SWP (rm: Rs), CAS (cas; rm: Rs)
 	opVecStruct           // AdvSIMD load and store structures (vecstruct.go; rn, rm, load)
+	opBarrier             // DMB, DSB on several CPUs: DMB ISH (translate, forCPUs)
 )
 
 // field is a register field of a copied instruction.

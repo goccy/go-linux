@@ -57,7 +57,7 @@ func TestBlockProbeDescribesTheDisks(t *testing.T) {
 		{Reader: writable, Writer: writable, Size: 8 * blockSectorSize},
 		{Reader: bytes.NewReader(make([]byte, 1024)), Size: 1024},
 	}})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	info := s.alloc(16)
 	for dev, want := range []struct{ size, flags uint64 }{{8 * blockSectorSize, 0}, {1024, blockFlagReadOnly}} {
 		if got := d.Wasm_driver_block_info(k.mod, int32(dev), int64(info)); got != 0 {
@@ -82,7 +82,7 @@ func TestBlockProbeDescribesTheDisks(t *testing.T) {
 func TestBlockRequestsMoveDataBetweenMemoryAndDisk(t *testing.T) {
 	disk := diskFile(t, 8*blockSectorSize, os.O_RDWR)
 	k := newKernel(t, Config{Disks: []Disk{{Reader: disk, Writer: disk, Size: 8 * blockSectorSize}}})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 
 	first, second := s.put(bytes.Repeat([]byte{0xaa}, 600)), s.put(bytes.Repeat([]byte{0xbb}, 424))
 	write := s.blockRequest(0, blockOpWrite, 2, 1024, uint64(first), 600, uint64(second), 424)
@@ -128,7 +128,7 @@ func TestBlockRequestsThatFail(t *testing.T) {
 		// The writer fails every write.
 		{Reader: readOnly, Writer: readOnly, Size: 8 * blockSectorSize},
 	}})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	buf := uint64(s.alloc(blockSectorSize))
 	end := uint64(len(s.mem))
 	// A segment count whose list reaches past the memory.

@@ -9,6 +9,7 @@ import (
 	stdnet "net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -337,5 +338,32 @@ func TestCmdOutputsAndPipesAsOsExec(t *testing.T) {
 	set.Stdout = io.Discard
 	if _, err := set.StdoutPipe(); err == nil {
 		t.Error("StdoutPipe with Stdout set succeeded")
+	}
+}
+
+// A machine may have more than 4 GiB of RAM (the kernel's memory is a
+// 64-bit one): the guest's kernel sees all of it, and memory it fills
+// holds what was written. The host commits only the pages the guest
+// touches.
+func TestMoreThan4GiBOfMemory(t *testing.T) {
+	if strconv.IntSize == 32 {
+		t.Skip("a 32-bit host's memory holds less than 4 GiB")
+	}
+	vm := boot(t, linux.Config{Limits: linux.Limits{MemoryBytes: 5 << 30}})
+	ctx := context.Background()
+	r, err := vm.Exec(ctx, "sh", "-c", "awk '/^MemTotal:/ { print $2 }' /proc/meminfo")
+	if err != nil || r.ExitCode != 0 {
+		t.Fatalf("meminfo: %+v, %v", r, err)
+	}
+	var kib uint64
+	if _, err := fmt.Sscan(r.Stdout, &kib); err != nil {
+		t.Fatalf("MemTotal %q: %v", r.Stdout, err)
+	}
+	if kib<<10 <= 4<<30 || kib<<10 > 5<<30 {
+		t.Errorf("MemTotal is %d KiB; want more than 4 GiB and at most the 5 GiB given", kib)
+	}
+	r, err = vm.Exec(ctx, "sh", "-c", "mount -t tmpfs -o size=128m tmpfs /mnt && dd if=/dev/urandom of=/mnt/x bs=1M count=32 2>/dev/null && cp /mnt/x /mnt/y && cmp /mnt/x /mnt/y && wc -c < /mnt/y")
+	if err != nil || r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "33554432" {
+		t.Errorf("a copy of 32 MiB in tmpfs: %+v, %v; want it the same, of 33554432 bytes", r, err)
 	}
 }

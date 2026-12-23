@@ -3,6 +3,7 @@ package kernel
 import (
 	"bytes"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ func (w *wire) frames() [][]byte {
 // the driver sends anyway is taken and goes nowhere, and none comes.
 func TestNetworkDriverWithoutADevice(t *testing.T) {
 	k := newKernel(t, Config{})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	frame := s.put(make([]byte, 60))
 	if got := d.Wasm_driver_net_init(k.mod, int64(s.alloc(6))); got >= 0 {
 		t.Errorf("probe: %d, want no device", got)
@@ -62,7 +63,7 @@ func TestNetworkDeviceCarriesFramesBothWays(t *testing.T) {
 		w.deliver = deliver
 		return w
 	}})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	end := int64(len(s.mem))
 
 	mac := s.alloc(6)
@@ -145,7 +146,7 @@ func (w *fastWire) InputBorrowed(frame []byte) {
 func TestNetworkDeviceBatchRecycleAndIRQCoalescing(t *testing.T) {
 	w := &fastWire{}
 	k := newKernel(t, Config{Network: func(func([]byte)) Network { return w }})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 
 	if w.deliverBatch == nil {
 		t.Fatal("SetBatchOutput was not wired by netDevice.attach")
@@ -159,16 +160,16 @@ func TestNetworkDeviceBatchRecycleAndIRQCoalescing(t *testing.T) {
 	}
 
 	// Clear any initial IRQ state, then deliver a batch to an empty queue.
-	k.pendingIRQs.Store(0)
+	takeIRQs(k)
 	w.deliverBatch([][]byte{[]byte("one"), []byte("two")})
-	if k.pendingIRQs.Swap(0)&(1<<irqNet) == 0 {
+	if takeIRQs(k)&(1<<irqNet) == 0 {
 		t.Fatal("expected irqNet when queue transitioned from empty to non-empty")
 	}
 
 	// Delivering another batch while the queue is already non-empty must
 	// not raise irqNet again.
 	w.deliverBatch([][]byte{[]byte("three")})
-	if got := k.pendingIRQs.Swap(0); got&(1<<irqNet) != 0 {
+	if got := takeIRQs(k); got&(1<<irqNet) != 0 {
 		t.Fatalf("unexpected irqNet while queue was non-empty: %#x", got)
 	}
 
@@ -191,7 +192,7 @@ func TestNetworkDeviceBatchRecycleAndIRQCoalescing(t *testing.T) {
 
 	// Delivering after the queue is empty raises irqNet again.
 	w.deliverBatch([][]byte{[]byte("four")})
-	if k.pendingIRQs.Swap(0)&(1<<irqNet) == 0 {
+	if takeIRQs(k)&(1<<irqNet) == 0 {
 		t.Fatal("expected irqNet after queue was drained and refilled")
 	}
 	d.Wasm_driver_net_recv(k.mod, 0, 0)
@@ -218,7 +219,7 @@ func TestNetworkDeviceBatchRecycleAndIRQCoalescing(t *testing.T) {
 // queued the driver gets nothing.
 func TestVsockDeviceRefusesBuffersOutsideTheMemory(t *testing.T) {
 	k := newKernel(t, Config{})
-	d, s := &devices{k: k}, newScratch(k)
+	d, s := &devices{k: k, c: k.cpus[0]}, newScratch(k)
 	end := int64(len(s.mem))
 	header := s.alloc(64)
 	if got := d.Wasm_driver_vsock_send(k.mod, end-10, int64(header), 0); got != eio {
@@ -238,4 +239,23 @@ func TestVsockDeviceRefusesBuffersOutsideTheMemory(t *testing.T) {
 	if got := d.Wasm_driver_vsock_rx_len(k.mod); got != 0 {
 		t.Errorf("rx_len after the lost packet: %d, want none", got)
 	}
+}
+
+// A frame the Network delivers while the kernel is being made, before its
+// interrupt word is there, raises the interrupt once the word is: the
+// device raises again only after the guest has emptied its queue.
+func TestFrameDeliveredDuringNewRaisesTheInterrupt(t *testing.T) {
+	k := newKernel(t, Config{Network: func(deliver func([]byte)) Network {
+		deliver(make([]byte, 60))
+		return &wire{deliver: deliver}
+	}})
+	if takeIRQs(k)&(1<<irqNet) == 0 {
+		t.Error("a frame queued before the interrupt word was there raised no interrupt")
+	}
+}
+
+// takeIRQs returns the interrupts pending for CPU 0 and clears them, as the
+// kernel takes them.
+func takeIRQs(k *Kernel) uint32 {
+	return atomic.SwapUint32(k.irqWord, 0)
 }

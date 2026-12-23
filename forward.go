@@ -129,8 +129,8 @@ const forwarderStart = `setsid "$1" < /dev/null > /dev/null 2>&1 &`
 // dialForwarder connects to the guest's end that takes the host's
 // connections, starting it if the guest does not run it.
 func (vm *Machine) dialForwarder(ctx context.Context) (*vsock.Conn, error) {
-	const retry = 2 * time.Millisecond
 	started := false
+	var start time.Time
 	for {
 		conn, err := vm.kernel.DialVsock(ctx, wire.ForwardPort)
 		switch {
@@ -150,14 +150,14 @@ func (vm *Machine) dialForwarder(ctx context.Context) (*vsock.Conn, error) {
 			if err := vm.runSystem(ctx, "sh", "-c", forwarderStart, "sh", guestForward); err != nil {
 				return nil, fmt.Errorf("linux: start the guest's end for connections: %w", err)
 			}
-			started = true
+			started, start = true, time.Now()
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-vm.kernel.Done():
 			return nil, vm.stopped()
-		case <-time.After(retry):
+		case <-time.After(redialAfter(time.Since(start))):
 		}
 	}
 }

@@ -127,6 +127,15 @@ func (a *asm) ubfx(d, n reg, lsb, width uint32) {
 	a.emit(0xd3400000 | lsb<<16 | (lsb+width-1)<<10 | uint32(n)<<5 | uint32(d))
 }
 
+// sbfx emits SBFX Xd, Xn, #lsb, #width.
+func (a *asm) sbfx(d, n reg, lsb, width uint32) {
+	// SBFM Xd, Xn, #lsb, #(lsb+width-1)
+	a.emit(0x93400000 | lsb<<16 | (lsb+width-1)<<10 | uint32(n)<<5 | uint32(d))
+}
+
+// andReg emits AND Xd, Xn, Xm.
+func (a *asm) andReg(d, n, m reg) { a.emit(0x8a000000 | uint32(m)<<16 | uint32(n)<<5 | uint32(d)) }
+
 // movz emits MOVZ Xd, #imm16, LSL #(16*hw).
 func (a *asm) movz(d reg, imm16 uint32, hw uint32) {
 	a.emit(0xd2800000 | hw<<21 | imm16<<5 | uint32(d))
@@ -256,6 +265,13 @@ func (a *asm) br(n reg) { a.emit(0xd61f0000 | uint32(n)<<5) }
 
 // ret emits RET (X30).
 func (a *asm) ret() { a.emit(0xd65f03c0) }
+
+// dmbISH is DMB ISH: a full barrier for the CPUs of the inner shareable
+// domain, which the host's and so the guest's CPUs are.
+func (a *asm) dmbISH() { a.emit(wDMBISH) }
+
+// wDMBISH is the word of DMB ISH.
+const wDMBISH = 0xd5033bbf
 
 // mrsNZCV emits MRS Xt, NZCV.
 func (a *asm) mrsNZCV(t reg) { a.emit(0xd53b4200 | uint32(t)) }

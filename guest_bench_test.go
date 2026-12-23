@@ -2,6 +2,7 @@ package linux_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	linux "github.com/goccy/go-linux"
@@ -48,6 +49,33 @@ func benchmarkGuest(b *testing.B, kind linux.JIT) {
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
 				if res, err := vm.Exec(ctx, "sh", "-c", c.script); err != nil || res.ExitCode != 0 {
+					b.Fatal(err, res)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkGuestParallel measures how the guest's work spreads over its
+// processors: four copies of the loop benchmark run at once, on machines
+// of one, two and four processors, with BasicBlockJIT (where it runs;
+// elsewhere it is skipped).
+func BenchmarkGuestParallel(b *testing.B) {
+	kind := linux.BasicBlockJIT
+	nativeCode(b, kind)
+	for _, cpus := range []int{1, 2, 4} {
+		b.Run(fmt.Sprintf("cpus=%d", cpus), func(b *testing.B) {
+			vm, err := linux.New(linux.Config{CPU: linux.CPUConfig{JIT: kind, Count: cpus}})
+			if err != nil {
+				b.Fatal(err)
+			}
+			closeAtEnd(b, vm)
+			ctx := context.Background()
+			// The machine brings its processors after the first up shortly
+			// after boot; Exec waits until every one is.
+			script := `for j in 1 2 3 4; do (` + guestBenchmarks[0].script + `) & done; wait`
+			for b.Loop() {
+				if res, err := vm.Exec(ctx, "sh", "-c", script); err != nil || res.ExitCode != 0 {
 					b.Fatal(err, res)
 				}
 			}

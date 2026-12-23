@@ -54,11 +54,11 @@ type JITStats struct {
 	CompileTime time.Duration
 }
 
-// jitHost is the host side of kwemu's JIT for one kernel.
+// jitHost is the host side of kwemu's JIT for one CPU of a kernel.
 type jitHost struct {
 	k *Kernel
-	// frame is the memory compiled code runs with. The kernel has one
-	// CPU and compiled code calls nothing, so at most one call runs at
+	// frame is the memory compiled code runs with. A JIT host serves one
+	// CPU, and compiled code calls nothing, so at most one call runs at
 	// a time and they share it.
 	frame *jit.Frame
 	// slots holds the slots that have a compiled function, with what
@@ -74,7 +74,10 @@ type jitSlot struct {
 
 func newJITHost(k *Kernel) *jitHost {
 	h := &jitHost{k: k, slots: map[int32]*jitSlot{}}
-	h.stats.Enabled = k.cfg.JIT && jit.Available() == nil
+	// Not beside BasicBlockJIT: a TLB flush another CPU leaves for the end
+	// of kwemu's compile (kw_emu.h, jit_busy / flush_all) reaches kwemu's
+	// TLB only, not the translator's.
+	h.stats.Enabled = k.cfg.JIT && !k.cfg.BasicBlockJIT && jit.Available() == nil
 	if h.stats.Enabled {
 		h.frame = new(jit.Frame)
 	}
@@ -211,8 +214,20 @@ func (h *jitHost) release() {
 	}
 }
 
-// JITStats reports what the JIT host has done. Call it after Close, or
-// from the kernel's own goroutines.
+// JITStats reports what the JIT hosts of every CPU have done together.
+// Call it after Close.
 func (k *Kernel) JITStats() JITStats {
-	return k.jit.stats
+	var sum JITStats
+	for _, c := range k.startedCPUs() {
+		s := c.jit.stats
+		sum.Enabled = sum.Enabled || s.Enabled
+		sum.Compiled += s.Compiled
+		sum.Live += s.Live
+		sum.Freed += s.Freed
+		sum.Refused += s.Refused
+		sum.WasmBytes += s.WasmBytes
+		sum.CodeBytes += s.CodeBytes
+		sum.CompileTime += s.CompileTime
+	}
+	return sum
 }

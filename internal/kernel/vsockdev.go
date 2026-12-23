@@ -50,6 +50,7 @@ func (k *Kernel) ListenVsock(port uint32, accept func(*vsock.Conn)) error {
 // Wasm_driver_vsock_init is the driver's probe: the guest's CID and the
 // largest packet the driver takes.
 func (d *devices) Wasm_driver_vsock_init(_ *base.Module, guestCID, maxPacket int32) int32 {
+	d.cpu0Only("wasm_driver_vsock_init")
 	d.k.vsock.host.GuestReady(uint64(uint32(guestCID)), int(uint32(maxPacket)))
 	return 0
 }
@@ -57,6 +58,7 @@ func (d *devices) Wasm_driver_vsock_init(_ *base.Module, guestCID, maxPacket int
 // Wasm_driver_vsock_send takes one packet from the guest: its header
 // and payload are copied out before the call returns.
 func (d *devices) Wasm_driver_vsock_send(m *base.Module, hdr, data int64, length int32) int32 {
+	d.cpu0Only("wasm_driver_vsock_send")
 	mem := m.Memory
 	head, ok := guestBytes(mem, uint64(hdr), vsock.HeaderSize)
 	if !ok {
@@ -75,6 +77,7 @@ func (d *devices) Wasm_driver_vsock_send(m *base.Module, hdr, data int64, length
 // Wasm_driver_vsock_rx_len is the length of the next packet for the
 // guest, or 0 when none waits.
 func (d *devices) Wasm_driver_vsock_rx_len(*base.Module) int32 {
+	d.cpu0Only("wasm_driver_vsock_rx_len")
 	v := d.k.vsock
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -88,6 +91,7 @@ func (d *devices) Wasm_driver_vsock_rx_len(*base.Module) int32 {
 // max bytes of it are copied to buf, and its length is returned (0 when
 // none waits).
 func (d *devices) Wasm_driver_vsock_recv(m *base.Module, buf int64, max int32) int32 {
+	d.cpu0Only("wasm_driver_vsock_recv")
 	v := d.k.vsock
 	v.mu.Lock()
 	if len(v.toGuest) == 0 {

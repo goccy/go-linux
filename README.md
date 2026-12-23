@@ -185,6 +185,7 @@ it, and the image is saved again.
 | `-v HOST:PATH` | `Config.Mounts` (`linux.OpenHostDir`, or any `io/fs.FS`) |
 | `--network`, `--name`, `--network-alias` | `linux.Network`, `NetworkConfig.Name`, `NetworkConfig.Aliases` |
 | `--memory` | `Limits.MemoryBytes` |
+| `--cpus` | `Limits.CPUs` (the processors' time, `1.5` for one and a half), `CPU.Count` (how many the guest sees; that rounded up by default) |
 | `--init` | always: a small init is the first process |
 | `-t` | `Cmd.Terminal`, `Cmd.Resize` |
 | `docker cp` | `vm.CopyTo`, `vm.CopyFrom` (tar archives), or `vm.FS`: the machine's files as an `io/fs.FS` |
@@ -244,6 +245,7 @@ golinux run -p 6379:6379 redis:7-alpine
 golinux run --allow example.com:80 alpine:3.22 wget -qO- http://example.com
 golinux run -v "$PWD":/work -w /work python:3.13-alpine python3 script.py
 golinux run -jit basicblock python:3.13-alpine python3 -c 'print(sum(range(10**7)))'  # with a JIT (Config.CPU.JIT)
+golinux run --cpus 1.5 -m 1024 alpine:3.22 nproc  # one and a half processors' time (on two), 1 GiB of memory
 golinux save -o redis.img redis:7-alpine          # one file for a program to embed (oci.Read)
 ```
 
@@ -289,6 +291,11 @@ start, attach, wait, logs, inspect, list, stop, kill, remove), exec,
 and by their aliases (docker compose's service names).
 Building images, volumes and events are not.
 
+`docker run --memory` and `--cpus` size a container's machine. With
+`--cpus 1.5` the container sees two processors, which may run one and a
+half processors' time together. Each processor takes about 9 MiB of the
+machine's memory, so many of them need more than a small `--memory`.
+
 ## The Config
 
 A `Config`'s zero value is a machine that can do nothing outside
@@ -301,8 +308,8 @@ itself. Each field gives it one thing:
 | `Network` | what it may reach: `net.Allow("api.example.com").Port(443)`, `net.Deny(...)`, and `Permit`, a Go function for what no rule decides; nothing by default. `Connect` carries an allowed connection, to the host's network or to a server in the process |
 | `Programs` | Go functions of the host that run as processes of the guest |
 | `Process` | the environment, working directory and user of its programs |
-| `Limits` | memory, a time limit and an output limit for `Exec`, the number of host programs at once |
-| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` (arm64 Linux and macOS) or `BasicBlockJIT` (amd64 and arm64 Linux and macOS); `CodeMemoryBytes`: the memory `BasicBlockJIT`'s translations take at most (256 MiB by default; past it the oldest are dropped) |
+| `Limits` | memory, the processors' time (`CPUs`), a time limit and an output limit for `Exec`, the number of host programs at once |
+| `CPU` | `JIT`: how the guest's code is compiled to native code: `NoJIT` (the default), `RegionJIT` (arm64 Linux and macOS) or `BasicBlockJIT` (amd64 and arm64 Linux and macOS); `CodeMemoryBytes`: the memory `BasicBlockJIT`'s translations take at most on each processor (256 MiB by default; past it the oldest are dropped); `Count`: how many processors the guest has, 1 to 16 (by default `Limits.CPUs` rounded up, or 1 without that limit) |
 | `System` | how the guest's system boots: `RandomizeAddresses`, the processes' address space layout randomization (off by default) |
 
 `Mounts`, `Network` and `Programs` are the only ways a machine reaches
@@ -414,6 +421,26 @@ and compile code the guest chooses.
   Each compiled function is proved on its machine code to keep its
   memory accesses inside the guest's memory and its branches inside its
   code before it runs.
+
+`Config.CPU.Count` gives the guest more than one processor, each run by a
+goroutine of its own, so the guest's threads and processes run at once
+on the host's cores. Four copies of a shell loop, with `BasicBlockJIT`,
+took 1.30 s on one processor, 0.83 s on two and 0.45 s on four. The
+kernel brings the processors after the first up shortly after boot, and
+each takes about 9 MiB of the machine's memory. A machine of one
+processor runs the same kernel: against the earlier kernel of one
+processor, programs run as fast and writing and reading files of the
+guest's memory takes about 1.4 times as long.
+
+`Limits.CPUs` bounds the host's processor time the guest's processors use
+together: `Limits{CPUs: 1.5}` is a guest of two processors that use one
+and a half of the host's cores over a while, and with `CPU.Count: 4` it
+sees four that share that time. A guest that has used its time is stopped
+until it is made up for, so its programs, and the boot, take longer. What
+the host does beside running the guest is not counted: its network
+connections, host programs, and the Go scheduler's and collector's work,
+which a guest whose processors wake each other all the time can make as
+much as half a core.
 
 ## Requirements
 

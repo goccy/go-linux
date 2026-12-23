@@ -83,7 +83,10 @@ type createRequest struct {
 		PublishAllPorts bool                     `json:"PublishAllPorts"`
 		AutoRemove      bool                     `json:"AutoRemove"`
 		Memory          int64                    `json:"Memory"`
-		Mounts          []mountRequest           `json:"Mounts"`
+		// NanoCPUs is how much processor time the container may take, in
+		// billionths of a processor (docker run --cpus).
+		NanoCPUs int64          `json:"NanoCpus"`
+		Mounts   []mountRequest `json:"Mounts"`
 	} `json:"HostConfig"`
 	NetworkingConfig struct {
 		EndpointsConfig map[string]endpointRequest `json:"EndpointsConfig"`
@@ -273,6 +276,10 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, http.StatusCreated, map[string]any{"Id": c.id, "Warnings": []string{}})
 }
 
+// cpus is the processor time the client allows the container, in
+// processors; zero is no limit.
+func (request *createRequest) cpus() float64 { return float64(request.HostConfig.NanoCPUs) / 1e9 }
+
 // valid says what of the request cannot be, if anything.
 func (request *createRequest) valid() error {
 	for _, text := range request.HostConfig.Binds {
@@ -292,6 +299,9 @@ func (request *createRequest) valid() error {
 				return badRequest("the host port %q of %s is not a port", binding.HostPort, name)
 			}
 		}
+	}
+	if cpus := request.cpus(); cpus != 0 && (cpus < linux.MinCPUs || cpus > linux.MaxCPUs) {
+		return badRequest("%g CPUs asked for: a container may have %g to %d", cpus, linux.MinCPUs, linux.MaxCPUs)
 	}
 	if text := request.StopSignal; text != "" {
 		if _, err := linux.ParseSignal(text); err != nil {
@@ -366,7 +376,7 @@ func (c *container) boot() error {
 		Image:   c.image,
 		Network: s.outside(),
 		Process: linux.ProcessConfig{Env: request.Env, WorkDir: request.WorkingDir, User: request.User},
-		Limits:  linux.Limits{MemoryBytes: s.opts.MemoryBytes},
+		Limits:  linux.Limits{MemoryBytes: s.opts.MemoryBytes, CPUs: request.cpus()},
 	}
 	if request.HostConfig.Memory > 0 {
 		config.Limits.MemoryBytes = uint64(request.HostConfig.Memory)
@@ -1263,6 +1273,7 @@ func (s *Server) containerInspect(w http.ResponseWriter, r *http.Request) error 
 		"HostConfig": map[string]any{
 			"NetworkMode": c.request.HostConfig.NetworkMode, "AutoRemove": c.request.HostConfig.AutoRemove,
 			"PortBindings": c.request.HostConfig.PortBindings, "Binds": c.request.HostConfig.Binds,
+			"NanoCpus": c.request.HostConfig.NanoCPUs,
 		},
 		"NetworkSettings": map[string]any{"Ports": ports, "Networks": networks, "IPAddress": ""},
 		"Mounts":          []any{},

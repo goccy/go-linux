@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/goccy/go-linux/internal/translate"
 	"github.com/goccy/linuxwasm2go"
 	"github.com/goccy/linuxwasm2go/base"
 )
@@ -53,14 +55,22 @@ type Config struct {
 	JIT bool
 	// BasicBlockJIT runs the guest's code translated, a basic block at
 	// a time, to host code (package translate, kwrun.go) in place of
-	// kwemu's interpreter; kwemu's own JIT then sees no hot code. It
-	// takes effect only where package translate runs: amd64 and arm64
-	// on Linux and macOS.
+	// kwemu's interpreter; kwemu's own JIT is then off (JIT does not take
+	// effect). It takes effect only where package translate runs: amd64
+	// and arm64 on Linux and macOS.
 	BasicBlockJIT bool
-	// CodeMemoryBytes is what BasicBlockJIT's translations may use: their
-	// code, block records, link slots and tables (translate.New; 0:
-	// translate.DefaultCodeMemory). Past it the oldest go.
+	// CodeMemoryBytes is what BasicBlockJIT's translations may use on
+	// each CPU: their code, block records, link slots and tables
+	// (translate.New; 0: translate.DefaultCodeMemory). Past it the oldest
+	// go.
 	CodeMemoryBytes int64
+	// CPUs is how many CPUs the guest has, at most MaxCPUs; 0 is one. The
+	// kernel brings them up itself, after boot.
+	CPUs int
+	// CPULimit is how much of the host's processor time the CPUs may use
+	// together, per time on the clock: 1.5 is one and a half processors'
+	// worth. Zero, or CPUs or more, is no limit (cpulimit.go).
+	CPULimit float64
 }
 
 // ExitKind says how a kernel run ended.
@@ -88,22 +98,40 @@ type Result struct {
 // Kernel is one booted (or bootable) kernel instance.
 type Kernel struct {
 	cfg Config
+	// mod is CPU 0's instance, whose memory is the kernel's (smp.go).
 	mod *base.Module
-	// entry is where the kernel starts running: its boot, or the
-	// resumption of a snapshot.
-	entry func(*base.Module)
+	// entry is where CPU 0 starts running: the kernel's boot, or the
+	// resumption of a snapshot; secondaryEntry is where every other CPU
+	// starts, from its idle task.
+	entry          func(*base.Module)
+	secondaryEntry func(*base.Module, int64)
 	// start is the host time of the kernel's monotonic clock's zero.
 	start time.Time
 
 	wasi  *wasi
-	tasks *tasks
-	jit   *jitHost
 	vsock *vsockDevice
 	net   *netDevice
 
-	// pendingIRQs are interrupt bits raised by the host and not yet
-	// written into the kernel's word (see raiseIRQ).
-	pendingIRQs atomic.Uint32
+	// cpus are the guest's CPUs by number, as many as the kernel may bring
+	// up; a CPU's entry is set once it has started (cpusMu). CPU 0's is set
+	// by New.
+	cpusMu sync.Mutex
+	cpus   []*vcpu
+	// running counts the goroutines that may still run or resume guest
+	// code, every CPU's; Close waits for it.
+	running sync.WaitGroup
+
+	// translators is what the CPUs' translators share with
+	// Config.BasicBlockJIT and several CPUs (nil otherwise).
+	translators *translate.Shared
+
+	// limit is the CPUs' limit of time (nil without one).
+	limit *cpuLimit
+
+	// irqWord is CPU 0's word of pending interrupts, which raiseIRQs sets,
+	// until the memory goes (irqMu).
+	irqMu   sync.RWMutex
+	irqWord *uint32
 
 	// done is closed once the kernel has exited or was stopped. Every
 	// suspension point of the kernel watches it and unwinds its stack.
@@ -136,8 +164,9 @@ type Kernel struct {
 	inputMu sync.Mutex
 	input   []byte
 
-	// cpu is the host's side of the guest CPU (kwrun.go).
-	cpu *guestCPU
+	// consoleMu keeps the console writes of the CPUs, and the panic text,
+	// whole.
+	consoleMu sync.Mutex
 }
 
 // New instantiates the kernel without running it.
@@ -150,25 +179,46 @@ func New(cfg Config) (*Kernel, error) {
 	// kernel sizes its RAM from memory.size at boot. The instance starts
 	// with the kernel image's pages and is grown to the configured size
 	// before anything runs; MaxMem then keeps the guest from growing it.
-	mod, err := instantiate(k, size)
+	c := k.cpus[0]
+	mod, err := instantiate(k, c, size)
 	if err != nil {
 		return nil, err
 	}
 	mod.MaxMem = size
-	if k.cpu, err = takeGuestCPU(k, mod); err != nil {
+	c.mod = mod
+	if c.guest, err = takeGuestCPU(c); err != nil {
 		return nil, err
 	}
-	if grow := (size - linuxwasm2go.InitialMemoryBytes) / pageSize; linuxwasm2go.GrowMemory(mod, int32(grow)) < 0 {
-		k.cpu.release()
+	if grow := (size - linuxwasm2go.InitialMemoryBytes) / pageSize; linuxwasm2go.GrowMemory(mod, int64(grow)) < 0 {
+		c.guest.release()
 		return nil, fmt.Errorf("kernel: cannot give the guest %d bytes of memory", size)
 	}
 	k.mod = mod
+	k.takeIRQWord(mod)
+	k.raiseQueued()
 	return k, nil
 }
+
+// maxMemoryBytes is the most memory the kernel can be given: the maximum
+// its memory declares (64 GiB, which linux-wasm's build sets in place of
+// the 16 GiB unkernel's link gives a wasm64 kernel), which the module
+// states only once made (base.Module.MaxMem,
+// checked by a test). Asked for more, New refuses before it makes the
+// module, whose memory a host without a guarded reservation (Windows)
+// would allocate at the size asked.
+const maxMemoryBytes = 64 << 30
+
+// hostMemoryBytes is the most memory the kernel can be given on this
+// host: maxMemoryBytes, or, where an int has 32 bits, the whole pages an
+// int counts, as the memory is a Go slice.
+const hostMemoryBytes = min(maxMemoryBytes, math.MaxInt&^(pageSize-1))
 
 func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 	if cfg.MemoryBytes < linuxwasm2go.InitialMemoryBytes {
 		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is below the kernel image size %d", cfg.MemoryBytes, uint64(linuxwasm2go.InitialMemoryBytes))
+	}
+	if cfg.MemoryBytes > hostMemoryBytes {
+		return nil, 0, fmt.Errorf("kernel: MemoryBytes %d is more than the kernel's memory can have on this host, %d", cfg.MemoryBytes, uint64(hostMemoryBytes))
 	}
 	size := (cfg.MemoryBytes + pageSize - 1) / pageSize * pageSize
 	if len(cfg.Disks) > maxDisks {
@@ -178,6 +228,12 @@ func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 		if disk.Reader == nil || disk.Size <= 0 || disk.Size%blockSectorSize != 0 {
 			return nil, 0, fmt.Errorf("kernel: disk %d needs a Reader and a size that is a positive multiple of %d bytes", i, blockSectorSize)
 		}
+	}
+	if cfg.CPUs < 0 || cfg.CPUs > MaxCPUs {
+		return nil, 0, fmt.Errorf("kernel: %d CPUs asked for, the kernel runs on 1 to %d", cfg.CPUs, MaxCPUs)
+	}
+	if cfg.CPUs == 0 {
+		cfg.CPUs = 1
 	}
 	if cfg.Cmdline == "" {
 		cfg.Cmdline = linuxwasm2go.Cmdline
@@ -194,16 +250,26 @@ func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 		cfg.Console = io.Discard
 	}
 	k := &Kernel{
-		cfg:       cfg,
-		entry:     linuxwasm2go.Start,
-		start:     time.Now(),
-		done:      make(chan struct{}),
-		wake:      make(chan struct{}, 1),
-		snapshots: make(chan *snapshotRequest, 1),
+		cfg:            cfg,
+		entry:          linuxwasm2go.Start,
+		secondaryEntry: linuxwasm2go.KwSecondaryEntry,
+		start:          time.Now(),
+		done:           make(chan struct{}),
+		wake:           make(chan struct{}, 1),
+		snapshots:      make(chan *snapshotRequest, 1),
+		cpus:           make([]*vcpu, cfg.CPUs),
+	}
+	if cfg.BasicBlockJIT && cfg.CPUs > 1 {
+		k.translators = translate.NewShared()
+	}
+	if cfg.CPULimit > 0 && cfg.CPULimit < float64(cfg.CPUs) {
+		if _, err := threadTime(); err != nil {
+			return nil, 0, fmt.Errorf("kernel: a limit of the CPUs' time needs the processor time of a thread: %w", err)
+		}
+		k.limit = newCPULimit(cfg.CPULimit)
 	}
 	k.wasi = newWASI(k)
-	k.tasks = newTasks(k)
-	k.jit = newJITHost(k)
+	k.cpus[0] = newVCPU(k, 0)
 	k.vsock = newVsockDevice(k)
 	if cfg.Network != nil {
 		k.net = &netDevice{k: k}
@@ -212,26 +278,26 @@ func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 	return k, size, nil
 }
 
-// instantiate makes the kernel's module instance with room for size
-// bytes of memory. The generated constructor panics when the host has
-// no address space left for the memory; that is the caller's error to
-// handle, not the end of the process.
-func instantiate(k *Kernel, size uint64) (mod *base.Module, err error) {
+// instantiate makes CPU 0's instance, c's, with room for size bytes of
+// memory. The generated constructor panics when the host has no address
+// space left for the memory; that is the caller's error to handle, not
+// the end of the process.
+func instantiate(k *Kernel, c *vcpu, size uint64) (mod *base.Module, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			mod, err = nil, fmt.Errorf("kernel: cannot make the guest's memory: %v", r)
 		}
 	}()
-	return linuxwasm2go.NewWithWASIReserve(k.wasi, env{}, &devices{k: k}, int(size)), nil
+	return linuxwasm2go.NewWithWASIReserve(c.wasiImports(), env{}, &devices{k: k, c: c}, int(size)), nil
 }
 
-func instantiateFromSnapshot(k *Kernel, mem []byte, size uint64) (mod *base.Module, err error) {
+func instantiateFromSnapshot(k *Kernel, c *vcpu, mem []byte, size uint64) (mod *base.Module, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			mod, err = nil, fmt.Errorf("kernel: cannot adopt the guest's memory: %v", r)
 		}
 	}()
-	return linuxwasm2go.NewFromSnapshot(k.wasi, env{}, &devices{k: k}, mem, size, nil), nil
+	return linuxwasm2go.NewFromSnapshot(c.wasiImports(), env{}, &devices{k: k, c: c}, mem, size, nil), nil
 }
 
 func unmapKernelMemory(mem []byte) {
@@ -251,8 +317,8 @@ func (k *Kernel) Run(ctx context.Context) (Result, error) {
 	defer stop()
 	k.starting.Lock()
 	if !k.exited() {
-		mod := k.mod
-		k.tasks.spawn(func() { k.entry(mod) })
+		mod, entry := k.mod, k.entry
+		k.cpus[0].tasks.spawn(func() { entry(mod) })
 	}
 	k.starting.Unlock()
 	<-k.done
@@ -263,24 +329,27 @@ func (k *Kernel) Run(ctx context.Context) (Result, error) {
 }
 
 // Close stops the kernel if it still runs, waits until every kernel
-// task has left guest code, after which nothing touches the guest
-// memory any more, and gives the memory back. A running task leaves
-// at its next entry into the host (a task switch, the idle wait, a
-// yield or a clock read), or where the kernel's code next takes a
-// slice of steps, within 65536 steps (base.Module.Interrupt): a
-// kernel that runs a loop without entering the host, as one whose
-// memory a guest program corrupted might, is stopped there too.
+// task of every CPU has left guest code, after which nothing touches the
+// guest memory any more, and gives the memory back. A running task
+// leaves at its next entry into the host (a task switch, the idle wait,
+// a yield or a clock read), at its wait for another CPU, or where the
+// kernel's code next takes a slice of steps, within 65536 steps
+// (base.Module.Interrupt): a kernel that runs a loop without entering
+// the host, as one whose memory a guest program corrupted might, is
+// stopped there too.
 func (k *Kernel) Close() error {
 	k.exit(Result{Kind: ExitStopped})
 	// Once: every call returns when the first has given everything
 	// back, and the module is not touched after that.
 	k.release.Do(func() {
-		k.mod.Interrupt()
 		// A Run that is starting has started its first task or seen the
 		// exit before the tasks are waited for.
 		k.starting.Lock()
 		k.starting.Unlock() //nolint:staticcheck // empty on purpose (SA2001): it waits for a Run that is starting
-		k.tasks.running.Wait()
+		// The exit stopped every CPU (stopCPUs); none starts after it
+		// (startCPU).
+		k.running.Wait()
+		k.dropIRQWord()
 		// Where the guest's memory is address space reserved for its
 		// largest size plus guard pages (Unix), it goes back now rather
 		// than when the garbage collector gets to the instance.
@@ -293,8 +362,12 @@ func (k *Kernel) Close() error {
 		} else {
 			linuxwasm2go.ReleaseMemory(k.mod)
 		}
-		k.jit.release()
-		k.cpu.release()
+		for _, c := range k.startedCPUs() {
+			c.jit.release()
+			c.guest.release()
+			// Every CPU's instance goes with CPU 0's: none runs again.
+			c.mod = nil
+		}
 		// Elsewhere the memory is the Go heap's, which the collector
 		// frees once the instance is unreachable: a closed kernel that
 		// is kept holds it no longer.
@@ -327,7 +400,20 @@ func (k *Kernel) exit(r Result) {
 		k.result = r
 		close(k.done)
 		k.closeDevices()
+		k.stopCPUs()
 	})
+}
+
+// stopCPUs has every CPU leave guest code: a CPU that waits in the kernel
+// for another one (memory.atomic.wait) or for an interrupt stops waiting
+// and unwinds its stack, and one that runs stops where its code next takes
+// a slice of steps. Every other entry into the host unwinds once the
+// kernel has ended.
+func (k *Kernel) stopCPUs() {
+	for _, c := range k.startedCPUs() {
+		c.mod.Interrupt()
+	}
+	base.EndAgents(k.mod, stackDropped{})
 }
 
 // closeDevices ends the host's side of the devices that hold
@@ -346,6 +432,7 @@ func (k *Kernel) fail(err error) {
 		k.fault = err
 		close(k.done)
 		k.closeDevices()
+		k.stopCPUs()
 	})
 }
 

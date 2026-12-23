@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/goccy/linuxwasm2go"
 	"github.com/goccy/linuxwasm2go/base"
 )
 
@@ -130,11 +131,6 @@ func (w *wasi) Clock_time_get(m *base.Module, id int32, _ int64, out int32) int3
 		return errnoInval
 	}
 	binary.LittleEndian.PutUint64(m.Memory[uint32(out):], w.clockNs(uint32(id)))
-	if id != clockRealtime {
-		// The kernel reads the monotonic clock right before it looks
-		// at its interrupt word.
-		w.k.deliverIRQs()
-	}
 	return errnoSuccess
 }
 
@@ -160,6 +156,9 @@ func (w *wasi) Fd_write(m *base.Module, fd, iovs, n, nwritten int32) int32 {
 	}
 	mem := m.Memory
 	total := 0
+	// Every CPU writes the console; a write goes out whole.
+	w.k.consoleMu.Lock()
+	defer w.k.consoleMu.Unlock()
 	for i := int32(0); i < n; i++ {
 		buf := iovec(mem, iovs, i)
 		if len(buf) == 0 {
@@ -380,12 +379,17 @@ func writeEvents(mem []byte, out, nevents int32, events []pollEvent) {
 	binary.LittleEndian.PutUint32(mem[uint32(nevents):], uint32(len(events)))
 }
 
-// Poll_oneoff is the kernel's idle wait: it blocks until a subscription
-// is ready, console input arrives or the kernel is stopped. A wake-up
-// may report no event at all.
+// Poll_oneoff is CPU 0's idle wait: it blocks until a subscription is
+// ready, an interrupt is pending for CPU 0 (the host's devices raise them,
+// the other CPUs send theirs, and both notify the word), console input
+// arrives or the kernel is stopped. A wake-up may report no event at all.
+// The other CPUs idle in the kernel (memory.atomic.wait32).
 func (w *wasi) Poll_oneoff(m *base.Module, in, out, nsubs, nevents int32) int32 {
 	if w.k.exited() {
 		panic(stackDropped{})
+	}
+	if m != w.k.mod {
+		panic("kernel called poll_oneoff on a CPU other than CPU 0")
 	}
 	if nsubs == 0 {
 		return errnoInval
@@ -394,6 +398,14 @@ func (w *wasi) Poll_oneoff(m *base.Module, in, out, nsubs, nevents int32) int32 
 	subs := w.subscriptions(mem, in, nsubs)
 	if now := w.ready(subs); len(now) > 0 {
 		writeEvents(mem, out, nevents, now)
+		return errnoSuccess
+	}
+	// Parked before the word is read, so that a notify after the read
+	// ends the wait.
+	notified, withdraw := base.WaitNotify(m, uint64(linuxwasm2go.WasmHostIrqs(m)))
+	defer withdraw()
+	if w.k.irqsPending() {
+		writeEvents(mem, out, nevents, nil)
 		return errnoSuccess
 	}
 	// The earliest clock subscription bounds the wait; without one the
@@ -417,10 +429,13 @@ func (w *wasi) Poll_oneoff(m *base.Module, in, out, nsubs, nevents int32) int32 
 	select {
 	case <-timeout:
 	case <-w.k.wake:
+	case <-notified:
 	case <-w.k.done:
 		panic(stackDropped{})
 	}
-	w.k.deliverIRQs()
+	if w.k.exited() {
+		panic(stackDropped{})
+	}
 	writeEvents(mem, out, nevents, w.ready(subs))
 	return errnoSuccess
 }
@@ -431,14 +446,17 @@ func (w *wasi) Sched_yield(_ *base.Module) int32 {
 		panic(stackDropped{})
 	}
 	runtime.Gosched()
-	w.k.deliverIRQs()
 	return errnoSuccess
 }
 
 // Proc_exit ends the kernel: nothing may run after it.
 func (w *wasi) Proc_exit(_ *base.Module, code int32) {
 	if code == exitPanic {
-		w.k.exit(Result{Kind: ExitPanic, Code: code, Message: string(w.panicText)})
+		// The text another CPU may still be writing (Fd_write).
+		w.k.consoleMu.Lock()
+		text := string(w.panicText)
+		w.k.consoleMu.Unlock()
+		w.k.exit(Result{Kind: ExitPanic, Code: code, Message: text})
 	} else {
 		w.k.exit(Result{Kind: ExitHalt, Code: code})
 	}

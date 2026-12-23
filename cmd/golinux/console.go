@@ -16,6 +16,7 @@ import (
 func console(args []string) {
 	flags := flag.NewFlagSet("golinux console", flag.ExitOnError)
 	memMiB := flags.Uint64("mem", 256, "guest memory in MiB")
+	cpus := flags.Int("cpus", 1, fmt.Sprintf("guest processors, 1 to %d", kernel.MaxCPUs))
 	cmdline := flags.String("append", "", "kernel command line (default: the bundle's)")
 	timeout := flags.Duration("timeout", 0, "stop the guest after this long (0: never)")
 	image := flags.String("image", "", "distro image file (erofs or ext4 labelled kwroot), attached read-only as /dev/wda")
@@ -39,6 +40,7 @@ func console(args []string) {
 
 	k, err := kernel.New(kernel.Config{
 		MemoryBytes: *memMiB << 20,
+		CPUs:        *cpus,
 		Cmdline:     *cmdline,
 		Disks:       disks,
 		Console:     os.Stdout,

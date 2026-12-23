@@ -7,9 +7,10 @@ MIT licensed ([LICENSE](LICENSE)).
 
 ## The kernel
 
-`github.com/goccy/linuxwasm2go` v0.2.0, the Go module go-linux requires,
+`github.com/goccy/linuxwasm2go` v0.3.1, the Go module go-linux requires,
 is the Linux kernel and initramfs that
-[unkernel](https://github.com/pithings/unkernel) builds for WebAssembly,
+[unkernel](https://github.com/pithings/unkernel)'s sources build for
+WebAssembly (the wasm64 kernel),
 translated into Go by [wasm2go](https://github.com/goccy/wasm2go). It is
 licensed GPL-2.0-only as a whole: the full text is
 [licenses/unkernel/LICENSE](licenses/unkernel/LICENSE), and unkernel's
@@ -20,7 +21,7 @@ It holds:
 
 - **Linux** v7.3.8 with unkernel's patches and its `arch/wasm`, and
   unkernel's own code of the kernel (GPL-2.0).
-- **BusyBox** 1.37.0, Alpine Linux's `busybox-static-1.37.0-r31` package,
+- **BusyBox** 1.37.0, Alpine Linux's `busybox-static-1.37.0-r32` package,
   in the initramfs (GPL-2.0), linked statically with Alpine's **musl**.
 - **unkernel's own programs** of the initramfs, its `kw` layer (`kwbox`,
   `kw-overlay`, `/usr/lib/kw/`, `libvulkan_kw.so`, `kw_drv_video.so` and
@@ -36,27 +37,27 @@ It holds:
 
 Its complete source, at the revisions built:
 
-- unkernel's release
-  [v0.3.0-261207-8a09fc1](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261207-8a09fc1)
-  (commit
-  [8a09fc1](https://github.com/pithings/unkernel/tree/8a09fc177abc18a8b5b92dba0ddb2f1ee2a0ae2f)),
-  whose asset `unkernel-up.wasm` (SHA-256
-  `74d63419e054458a1a7934b220f74afa78958db161644be58e8f6fed4da418e9`) is
-  the kernel translated, once linux-wasm (below) has routed four of its
-  functions (`kw_run` and the TLB's) through entries of its function
-  table. Its tree has the kernel's patches
+- unkernel at the commit of its release
+  [v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)
+  ([8c60aa6](https://github.com/pithings/unkernel/tree/8c60aa603a3e57e385b2abc7217702faf9a6cf81)),
+  from which linux-wasm (below) builds the kernel (`vmlinux`, the wasm64
+  module, with its `kernel/build.sh kernel`) and the initramfs (with its
+  `guest/build.sh base`), and translates the kernel once it has routed
+  four of its functions (`kw_run` and the TLB's) through entries of its
+  function table. Its tree has the kernel's patches
   (`kernel/patches/linux`), unkernel's own code, and how the kernel and
   its initramfs are built (`kernel/build.sh`, `guest/base/pins.sh`).
 - Linux at the stable commit
   [5c986616994475d0e5f56f22dfddd2fadcd2c07b](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/commit/?id=5c986616994475d0e5f56f22dfddd2fadcd2c07b)
   (v7.3.8), from kernel.org, which unkernel's build patches.
 - BusyBox 1.37.0: <https://busybox.net>, and Alpine's aports at
-  [c3ef5d10](https://gitlab.alpinelinux.org/alpine/aports/-/tree/c3ef5d10e6ef6528852c51f0564963e2f8c1be19/main/busybox),
-  the package's build of `1.37.0-r31`.
-- The translation: [linux-wasm](https://github.com/goccy/linux-wasm)
-  v0.2.0, which rewrites the asset above (`cmd/kwslots`), translates it
-  and attests its output, and the module it publishes,
-  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.2.0.
+  [b52cea3a](https://gitlab.alpinelinux.org/alpine/aports/-/tree/b52cea3aa8201f39769a614bd1a3d422eafc8a1c/main/busybox),
+  the package's build of `1.37.0-r32`.
+- The build and translation: [linux-wasm](https://github.com/goccy/linux-wasm)
+  v0.3.1, which builds the kernel and the initramfs from the source
+  above, rewrites the kernel (`cmd/kwslots`), translates it and attests
+  its output, and the module it publishes,
+  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.3.1.
 
 ## Go
 

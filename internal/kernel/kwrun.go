@@ -15,19 +15,19 @@ import (
 // The host takes those entries: with Config.BasicBlockJIT (where package
 // translate runs) kw_run runs the guest's code translated to host code,
 // and the flushes reach the translator's TLB; otherwise every call goes
-// to kwemu.
+// to kwemu. Each CPU has its instance's table, its own struct kw_cpu, and
+// so its own guestCPU.
 
-// The types of the functions in the table. Link-time optimisation of
-// the uniprocessor kernel folded the one struct kw_cpu into kw_set_pgd
-// (pgd) and kw_flush_tlb_all (no parameter).
+// The types of the functions in the table: each takes the CPU's struct
+// kw_cpu.
 type (
 	kwRunFunc        = func(m *base.Module, cpu, regs int64) int32
-	kwSetPgdFunc     = func(m *base.Module, pgd int64)
-	kwFlushAllFunc   = func(m *base.Module)
+	kwSetPgdFunc     = func(m *base.Module, cpu, pgd int64)
+	kwFlushAllFunc   = func(m *base.Module, cpu int64)
 	kwFlushRangeFunc = func(m *base.Module, cpu, start, end int64)
 )
 
-// guestCPU is the host's side of the guest CPU's functions.
+// guestCPU is the host's side of one CPU's guest CPU functions.
 type guestCPU struct {
 	k          *Kernel
 	tr         *translate.CPU
@@ -50,8 +50,18 @@ func slotFunc[T any](m *base.Module, slot int, name string) (T, error) {
 	return f, nil
 }
 
-// takeGuestCPU puts the host's functions into the slots of m's table.
-func takeGuestCPU(k *Kernel, m *base.Module) (*guestCPU, error) {
+// takeGuestCPU puts the host's functions into the slots of the table of
+// c's instance.
+func takeGuestCPU(c *vcpu) (*guestCPU, error) {
+	g, err := newGuestCPU(c)
+	if err == nil && c.k.limit != nil {
+		limitUserCode(c)
+	}
+	return g, err
+}
+
+func newGuestCPU(c *vcpu) (*guestCPU, error) {
+	k, m := c.k, c.mod
 	g := &guestCPU{k: k}
 	var err error
 	if g.run, err = slotFunc[kwRunFunc](m, linuxwasm2go.KWRunSlot, "kw_run"); err != nil {
@@ -67,7 +77,14 @@ func takeGuestCPU(k *Kernel, m *base.Module) (*guestCPU, error) {
 		return nil, err
 	}
 	if k.cfg.BasicBlockJIT {
-		if tr, err := translate.New(k.cfg.CodeMemoryBytes); err == nil {
+		// The translators of several CPUs share what keeps their
+		// translations right beside each other (translate.Shared); one
+		// CPU's translates for one CPU.
+		newCPU := translate.New
+		if k.translators != nil {
+			newCPU = k.translators.NewCPU
+		}
+		if tr, err := newCPU(k.cfg.CodeMemoryBytes); err == nil {
 			g.tr = tr
 		}
 	}
@@ -80,12 +97,12 @@ func takeGuestCPU(k *Kernel, m *base.Module) (*guestCPU, error) {
 			return uint32(g.run(m, cpu, regs))
 		}, g.yield))
 	})
-	m.T0[linuxwasm2go.KWSetPgdSlot] = kwSetPgdFunc(func(m *base.Module, pgd int64) {
-		g.setPgd(m, pgd)
+	m.T0[linuxwasm2go.KWSetPgdSlot] = kwSetPgdFunc(func(m *base.Module, cpu, pgd int64) {
+		g.setPgd(m, cpu, pgd)
 		g.tr.FlushAll()
 	})
-	m.T0[linuxwasm2go.KWFlushTLBAllSlot] = kwFlushAllFunc(func(m *base.Module) {
-		g.flushAll(m)
+	m.T0[linuxwasm2go.KWFlushTLBAllSlot] = kwFlushAllFunc(func(m *base.Module, cpu int64) {
+		g.flushAll(m, cpu)
 		g.tr.FlushAll()
 	})
 	m.T0[linuxwasm2go.KWFlushTLBRangeSlot] = kwFlushRangeFunc(func(m *base.Module, cpu, start, end int64) {
@@ -110,11 +127,15 @@ func (g *guestCPU) yield() {
 	}
 }
 
-// TranslateStats returns the translator's counters (zero without it).
-// The kernel's tasks update them while it runs: read them after Close.
+// TranslateStats returns the translators' counters, every CPU's together
+// (zero without them). The kernel's tasks update them while it runs: read
+// them after Close.
 func (k *Kernel) TranslateStats() translate.Stats {
-	if k.cpu == nil || k.cpu.tr == nil {
-		return translate.Stats{}
+	var sum translate.Stats
+	for _, c := range k.startedCPUs() {
+		if c.guest != nil && c.guest.tr != nil {
+			sum.Add(c.guest.tr.Stats())
+		}
 	}
-	return k.cpu.tr.Stats()
+	return sum
 }

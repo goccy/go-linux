@@ -883,6 +883,12 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return all(r), nil
 	}
 
+	// DMB ISH, a guest's DMB or DSB on several CPUs (forCPUs): it reads
+	// and writes no register and no memory, and goes on.
+	if w == wDMBISH {
+		return all(r), nil
+	}
+
 	// ADR of a word of the block, into x17.
 	if w&0x9f000000 == 0x10000000 {
 		d := w & 31

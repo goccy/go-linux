@@ -1415,3 +1415,119 @@ func TestExclusiveOutsideMemoryIsKwemus(t *testing.T) {
 		}
 	}
 }
+
+// untag clears the top byte of an address whose bit 55 is clear and
+// keeps one whose bit 55 is set whole, the kernel's own addresses among
+// them.
+func TestUntag(t *testing.T) {
+	for _, c := range []struct{ in, want uint64 }{
+		{0x400000, 0x400000},
+		{0x400000 | 1<<60, 0x400000},
+		{0xff<<56 | 0x400000, 0x400000},
+		{0xffff800000001000, 0xffff800000001000},
+		{0x0080000000001000, 0x0080000000001000},
+		{0x1280000000001000, 0x1280000000001000},
+	} {
+		if got := untag(c.in); got != c.want {
+			t.Errorf("untag(%#x) = %#x, want %#x", c.in, got, c.want)
+		}
+	}
+}
+
+// BR, BLR and RET to an address with a top byte under a clear bit 55
+// reach the address without it (TBI0), as kwemu's do: the translation
+// there runs. With bit 55 set the address is kept whole, and kwemu
+// faults there. kw_run's entry reads its pc the same way.
+func TestTaggedBranchTargets(t *testing.T) {
+	const va, vb = 0x400000, 0x500000
+	setup := func(t *testing.T) *machine {
+		m := newMachine(t)
+		a, b := m.page(), m.page()
+		m.put(a, 0xd2800020, 0xd4000001) // movz x0, #1; svc #0
+		m.put(b, 0xd61f0020)             // br x1
+		m.mapPage(va, a, pteR|pteX)
+		m.mapPage(vb, b, pteR|pteX)
+		m.hot(va)
+		m.hot(vb)
+		return m
+	}
+	le := binary.LittleEndian
+	for _, tag := range []uint64{1 << 60, 0xff << 56} {
+		m := setup(t)
+		le.PutUint64(m.mem[testRegs+8:], va|tag)
+		if ev := m.run(vb); ev != evSyscall || m.reg(0) != 1 || le.Uint64(m.mem[testRegs+regsPC:]) != va+8 {
+			t.Errorf("br to %#x: event %d, x0 %d, pc %#x; want a system call with x0 1 at %#x", va|tag, ev, m.reg(0), le.Uint64(m.mem[testRegs+regsPC:]), va+8)
+		}
+		// va is translated now: the stub finds it, untagged, in the
+		// jump cache, with no exit to Go.
+		lookups := m.cpu.stats.Lookups
+		le.PutUint64(m.mem[testRegs:], 0)
+		if ev := m.run(vb); ev != evSyscall || m.reg(0) != 1 || m.cpu.stats.Lookups != lookups {
+			t.Errorf("br to %#x again: event %d, x0 %d, %d lookups in Go; want a system call with x0 1 and none", va|tag, ev, m.reg(0), m.cpu.stats.Lookups-lookups)
+		}
+		m = setup(t)
+		if ev := m.run(va | tag); ev != evSyscall || m.reg(0) != 1 || le.Uint64(m.mem[testRegs+regsPC:]) != va+8 {
+			t.Errorf("entry at %#x: event %d, x0 %d, pc %#x; want a system call with x0 1 at %#x", va|tag, ev, m.reg(0), le.Uint64(m.mem[testRegs+regsPC:]), va+8)
+		}
+	}
+	for _, target := range []uint64{va | 1<<55, va | 1<<55 | 1<<60} {
+		m := setup(t)
+		le.PutUint64(m.mem[testRegs+8:], target)
+		le.PutUint64(m.mem[testRegs+regsPC:], vb)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40)
+		var at uint64
+		m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			at = le.Uint64(m.mem[testRegs+regsPC:])
+			return evFault
+		}, func() {})
+		if at != target {
+			t.Errorf("br to %#x: kwemu asked at %#x; want it asked at the whole address", target, at)
+		}
+	}
+}
+
+// An interrupt seen at a tagged branch leaves the address the branch
+// reaches in struct kw_regs, not the tagged one.
+func TestInterruptAtATaggedBranch(t *testing.T) {
+	m := newMachine(t)
+	const vb = 0x500000
+	b := m.page()
+	m.put(b, 0xd61f0020) // br x1, to itself with a tag
+	m.mapPage(vb, b, pteR|pteX)
+	m.hot(vb)
+	le := binary.LittleEndian
+	le.PutUint64(m.mem[testRegs+8:], vb|1<<60)
+	le.PutUint64(m.mem[testRegs+regsPC:], vb)
+	// yield, which raises the interrupt, comes after maxRun instructions
+	// of translated code; a few times that is budget enough, and ends a
+	// run that never yields (each branch back in Go) with the budget.
+	le.PutUint64(m.mem[testCPU+cpuBudget:], 4*maxRun)
+	ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+		t.Fatalf("kwemu asked at pc %#x", le.Uint64(m.mem[testRegs+regsPC:]))
+		return 0
+	}, func() { le.PutUint32(m.mem[testIRQ:], 1) })
+	if pc := le.Uint64(m.mem[testRegs+regsPC:]); ev != evInterrupt || pc != vb {
+		t.Errorf("event %d at pc %#x; want an interrupt at %#x", ev, pc, uint64(vb))
+	}
+}
+
+// kw_run's entry untags the pc in struct kw_regs also when it stops at
+// once, for the budget or an interrupt, as kwemu's does.
+func TestEntryThatStopsAtOnceUntagsThePC(t *testing.T) {
+	le := binary.LittleEndian
+	for name, setup := range map[string]func(m *machine){
+		"no budget":    func(m *machine) { le.PutUint64(m.mem[testCPU+cpuBudget:], 0) },
+		"an interrupt": func(m *machine) { le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40); le.PutUint32(m.mem[testIRQ:], 1) },
+	} {
+		m := newMachine(t)
+		le.PutUint64(m.mem[testRegs+regsPC:], 0x400000|1<<60)
+		setup(m)
+		m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			t.Fatalf("%s: kwemu asked", name)
+			return 0
+		}, func() {})
+		if pc := le.Uint64(m.mem[testRegs+regsPC:]); pc != 0x400000 {
+			t.Errorf("%s: pc %#x after kw_run; want %#x", name, pc, 0x400000)
+		}
+	}
+}

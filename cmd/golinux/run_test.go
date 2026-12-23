@@ -89,6 +89,29 @@ busybox awk '/^MemTotal:/ { print ($2 > 128 * 1024) ? "more than 128 MiB" : "128
 	}
 }
 
+// --cpus gives the machine its processor time, and as many processors as
+// that takes; it has one otherwise. More than a machine can have is
+// refused.
+func TestRunOnSeveralProcessors(t *testing.T) {
+	useTestCache(t)
+	image := testImage(t)
+	for _, c := range []struct {
+		flags  []string
+		code   int
+		stdout string
+	}{
+		{nil, 0, "1\n"},
+		{[]string{"--cpus", "2"}, 0, "2\n"},
+		{[]string{"--cpus", "1.5"}, 0, "2\n"},
+		{[]string{"--cpus", "17"}, 125, ""},
+	} {
+		code, stdout, stderr := call(t, "", func() int { return run(append(c.flags, image, "busybox nproc")) })
+		if code != c.code || stdout != c.stdout || (stderr != "") != (c.code != 0) {
+			t.Errorf("run %q: exit code %d, stdout %q, stderr %q", c.flags, code, stdout, stderr)
+		}
+	}
+}
+
 // -t runs the program on a terminal of the machine, which has one
 // stream for output and errors, and this side's TERM; without a
 // terminal on this side, it is of the default size.

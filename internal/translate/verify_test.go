@@ -50,7 +50,7 @@ func TestTranslationsVerify(t *testing.T) {
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("block at word %d: %v", k, err)
 		}
-		if mt := translateMetered(pc, code[k:k+tr.n], ISAKwemu); mt.n != tr.n {
+		if mt := translateMetered(pc, code[k:k+tr.n], ISAKwemu, false); mt.n != tr.n {
 			t.Fatalf("metered block at word %d: %d instructions, want %d", k, mt.n, tr.n)
 		} else if err := verify(pc, mt, len(mt.links)); err != nil {
 			t.Fatalf("metered block at word %d: %v", k, err)
@@ -74,7 +74,7 @@ func TestTranslationsVerify(t *testing.T) {
 		if err := verify(pc, tr, len(tr.links)); err != nil {
 			t.Fatalf("random block %#08x: %v", words[:tr.n], err)
 		}
-		if mt := translateMetered(pc, words[:tr.n], ISAKwemu); mt.n != tr.n {
+		if mt := translateMetered(pc, words[:tr.n], ISAKwemu, false); mt.n != tr.n {
 			t.Fatalf("metered random block %#08x: %d instructions", words[:tr.n], mt.n)
 		} else if err := verify(pc, mt, len(mt.links)); err != nil {
 			t.Fatalf("metered random block %#08x: %v", words[:tr.n], err)
@@ -576,7 +576,7 @@ func TestVerifyMeteredBlocks(t *testing.T) {
 	const pc = 0x401000
 	// nop; cbz x0, .+12; nop; ldr x1, [x2]; svc #0
 	insns := []uint32{0xd503201f, 0xb4000060, 0xd503201f, 0xf9400041, 0xd4000001}
-	base := translateMetered(pc, insns, ISAKwemu)
+	base := translateMetered(pc, insns, ISAKwemu, false)
 	if base.n != len(insns) {
 		t.Fatalf("translated %d of %d instructions", base.n, len(insns))
 	}
@@ -854,7 +854,7 @@ func TestVerifyPageCaches(t *testing.T) {
 func TestVerifyMeteredMeterListAndMode(t *testing.T) {
 	const pc = 0x401000
 	insns := []uint32{0xd503201f, 0xd503201f, 0xd503201f, 0xd4000001} // nop x3; svc #0
-	base := translateMetered(pc, insns, ISAKwemu)
+	base := translateMetered(pc, insns, ISAKwemu, false)
 	if err := verifyAs(pc, base, len(base.links), true); err != nil {
 		t.Fatalf("the unchanged block: %v", err)
 	}

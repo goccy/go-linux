@@ -27,10 +27,14 @@ func faults(mem []byte, offset uint64) (faulted bool) {
 // sink keeps the probe read of faults from being optimized away.
 var sink byte
 
-// The kernel addresses its memory with 32-bit addresses and static
-// offsets and no bounds checks, so the sandbox relies on every address
-// they can form, up to 2^33 - 2 from the start of the memory, being either
-// guest RAM or an inaccessible page.
+// The kernel's memory is a memory64: the translation compares each
+// address with the most this machine's memory may have, its size, and
+// adds a static offset and the width of the access, together at most the
+// guard after it (4 GiB and 64 KiB; a larger offset is compared too). So
+// the sandbox relies on the memory's reservation holding all of that, and
+// on every address in it past the guest's RAM being an inaccessible page.
+// The reservation is the machine's own, not the 64 GiB the kernel may
+// have.
 func TestAddressesPastGuestMemoryAreInaccessible(t *testing.T) {
 	if !base.GuardedLinearMemory {
 		t.Skip("on this host the guest memory is no guarded reservation")
@@ -49,7 +53,11 @@ func TestAddressesPastGuestMemoryAreInaccessible(t *testing.T) {
 			t.Errorf("reading guest memory at offset %#x faulted", offset)
 		}
 	}
-	for _, offset := range []uint64{size, size + pageSize, 1 << 30, 1 << 31, 1<<32 - 1, 1 << 32, 1<<33 - 2} {
+	const reach = size + 1<<32 + 1<<16
+	if got := uint64(len(k.mod.MemReserve)); got < reach || got >= maxMemoryBytes {
+		t.Fatalf("the memory's reservation is %d bytes, want at least %d and less than %d", got, uint64(reach), uint64(maxMemoryBytes))
+	}
+	for _, offset := range []uint64{size, size + pageSize, 1 << 30, 1 << 31, 1<<32 - 1, 1 << 32, reach - 1} {
 		if !faults(mem, offset) {
 			t.Errorf("reading past guest memory at offset %#x did not fault", offset)
 		}
@@ -69,7 +77,7 @@ func TestAccessPastGuestMemoryInGuestCodeIsATrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	const outside = 0xf000_0000
-	k.tasks.spawn(func() { linuxwasm2go.RetFromFork(k.mod, outside, outside) })
+	k.cpus[0].tasks.spawn(func() { linuxwasm2go.RetFromFork(k.mod, outside, outside) })
 	select {
 	case <-k.done:
 	case <-time.After(time.Minute):
