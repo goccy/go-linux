@@ -19,6 +19,11 @@ func init() {
 			hostISA |= bit
 		}
 	}
+	hostISA |= hostJSCVT(hostHasJSCVT())
+}
+
+// hostHasJSCVT says whether the host has FEAT_JSCVT (FJCVTZS).
+func hostHasJSCVT() bool {
 	v, err := syscall.SysctlUint32("hw.optional.arm.FEAT_JSCVT")
-	hostISA |= hostJSCVT(err == nil && v == 1)
+	return err == nil && v == 1
 }

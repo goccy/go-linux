@@ -22,8 +22,14 @@ func init() {
 			hostISA |= bit
 		}
 	}
+	hostISA |= hostJSCVT(hostHasJSCVT())
+}
+
+// hostHasJSCVT says whether the host has FEAT_JSCVT (FJCVTZS): AT_HWCAP's
+// HWCAP_JSCVT.
+func hostHasJSCVT() bool {
 	const hwcapJSCVT = 1 << 13
-	hostISA |= hostJSCVT(h&hwcapJSCVT != 0)
+	return hwcap()&hwcapJSCVT != 0
 }
 
 // hwcap is the process's AT_HWCAP, or 0 if it cannot be read.
