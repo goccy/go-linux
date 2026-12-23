@@ -20,13 +20,11 @@ LINT := go tool -modfile=tools/go.mod golangci-lint
 # The files of no platform it lints are formatted all the same (gofmt),
 # and those of the race detector's build are linted as such once.
 #
-# Only platforms whose build takes the kernel's translation as assembly
-# are linted: arm64, and amd64 at GOAMD64=v2, which lint sets. Elsewhere
-# (amd64 at v1, the default) the translation is Go source of hundreds of
-# megabytes, which the linter does not get through.
+# Windows takes the kernel's translation as Go source (some 150 MB),
+# where Linux and macOS take it as assembly, so it takes the linter
+# minutes instead of seconds.
 LINT_PLATFORMS ?= linux/arm64 linux/amd64 darwin/arm64 windows/amd64
 lint: export GOWORK = off
-lint: export GOAMD64 = v2
 lint:
 	@set -e; unformatted=$$(gofmt -l .); \
 	if [ -n "$$unformatted" ]; then echo "not gofmt-formatted:"; echo "$$unformatted"; exit 1; fi; \

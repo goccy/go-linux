@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/goccy/linuxwasm2go v0.3.1 // indirect
+	github.com/goccy/linuxwasm2go v0.3.2-0.20261223034648-0490b60227c4 // indirect
 	github.com/goccy/llamawasm2go v0.3.4 // indirect
 )
 

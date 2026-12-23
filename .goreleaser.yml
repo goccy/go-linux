@@ -22,10 +22,6 @@ builds:
     goarch:
       - amd64
       - arm64
-    # The kernel's translation has assembly for x86-64-v2 and later
-    # (amd64.v2), and plain Go below it.
-    goamd64:
-      - v2
 
 archives:
   - name_template: >-

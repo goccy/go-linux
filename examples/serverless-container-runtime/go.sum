@@ -1,6 +1,6 @@
 github.com/goccy/go-llama v0.4.3 h1:DYdY00tMGoCh6G0xy8V1EF476BDbOPYOlJf2dAgst2E=
 github.com/goccy/go-llama v0.4.3/go.mod h1:XUEaza1/OicC20nyOT48o2HLTR1p7CfQFu+CO5Ln158=
-github.com/goccy/linuxwasm2go v0.3.1 h1:JAyNA1tRXx+9uT1eMh8zB0oB+kBqiUtbW3XTnaNjiq0=
-github.com/goccy/linuxwasm2go v0.3.1/go.mod h1:zWUfv+mJ5rRb6ghj15dSuWJsJrL3ImO78Oxab91+VGg=
+github.com/goccy/linuxwasm2go v0.3.2-0.20261223034648-0490b60227c4 h1:WX+s9SnlpUnGRmUTA/INu4JLnnuE4D/03MIkVJhBTqg=
+github.com/goccy/linuxwasm2go v0.3.2-0.20261223034648-0490b60227c4/go.mod h1:zWUfv+mJ5rRb6ghj15dSuWJsJrL3ImO78Oxab91+VGg=
 github.com/goccy/llamawasm2go v0.3.4 h1:5eVWvKsgkLzlUhVHL22PMksG7S5vspWyJ4X/0JuUPwQ=
 github.com/goccy/llamawasm2go v0.3.4/go.mod h1:2RraXBB/RS2RBlIol/M/rNvIcdtatKWzt8g7q63MPm0=
