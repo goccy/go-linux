@@ -79,9 +79,8 @@ func TestStartRefusesWhatCannotRun(t *testing.T) {
 		config map[string]any
 		status int
 	}{
-		// A bind of a file, which docker serves, is not: a machine
-		// mounts directories.
-		"a bind of a file": {map[string]any{"Image": d.image, "HostConfig": map[string]any{"Binds": []string{file + ":/data"}}}, http.StatusBadRequest},
+		"a bind whose source cannot be made": {map[string]any{"Image": d.image, "HostConfig": map[string]any{"Binds": []string{filepath.Join(file, "sub") + ":/data"}}}, http.StatusBadRequest},
+		"a bind of a file onto a directory":  {map[string]any{"Image": d.image, "HostConfig": map[string]any{"Binds": []string{file + ":/data"}}}, http.StatusInternalServerError},
 		"a port another program has": {map[string]any{"Image": d.image, "HostConfig": map[string]any{
 			"PortBindings": map[string]any{"80/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": takenPort}}},
 		}}, http.StatusInternalServerError},
@@ -132,6 +131,97 @@ func TestBindMakesItsHostDirectory(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(missing, "file")); err != nil || string(got) != "written\n" {
 		t.Errorf("the file written through the bind: %q, %v", got, err)
 	}
+}
+
+// Regular files can be bind-mounted through both HostConfig.Mounts
+// (docker run --mount) and HostConfig.Binds (docker run -v), read-only
+// or writable, over new or existing paths, without exposing sibling
+// files in the host directory.
+func TestContainerBindMountsRegularFiles(t *testing.T) {
+	d := serve(t)
+	dirA, dirB := t.TempDir(), t.TempDir()
+	fixture := filepath.Join(dirA, "fixture.txt")
+	sibling := filepath.Join(dirA, "secret.txt")
+	writable := filepath.Join(dirA, "writable.txt")
+	sameNameA := filepath.Join(dirA, "config.txt")
+	sameNameB := filepath.Join(dirB, "config.txt")
+	overwritten := filepath.Join(dirB, "hosts")
+	for p, body := range map[string]string{
+		fixture:     "hello\n",
+		sibling:     "host secret\n",
+		writable:    "before\n",
+		sameNameA:   "from-a\n",
+		sameNameB:   "from-b\n",
+		overwritten: "127.0.0.1 custom\n",
+	} {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	id := d.create("file-binds", map[string]any{
+		"User": "root",
+		"Cmd": []string{`set -e
+busybox sha256sum /fixture
+(echo nope > /fixture) 2>/dev/null && echo ro-failed || echo ro-ok
+cat /nested/writable.txt
+echo after > /nested/writable.txt
+cat /a/config.txt /b/config.txt /etc/hosts
+(echo nope > /b/config.txt) 2>/dev/null && echo bind-ro-failed || echo bind-ro-ok
+test ! -e /secret.txt && echo isolated`},
+		"HostConfig": map[string]any{
+			"Mounts": []map[string]any{
+				{"Type": "bind", "Source": fixture, "Target": "/fixture", "ReadOnly": true},
+				{"Type": "bind", "Source": writable, "Target": "/nested/writable.txt", "ReadOnly": false},
+			},
+			"Binds": []string{
+				sameNameA + ":/a/config.txt",
+				sameNameB + ":/b/config.txt:ro",
+				overwritten + ":/etc/hosts:ro",
+			},
+		},
+	})
+	d.ask("POST", "/containers/"+id+"/start", nil, nil)
+	if code := d.wait(id); code != 0 {
+		stdout, stderr := d.logs(id)
+		t.Fatalf("the container's end: %d; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	want := "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  /fixture\n" +
+		"ro-ok\nbefore\nfrom-a\nfrom-b\n127.0.0.1 custom\nbind-ro-ok\nisolated\n"
+	if stdout, stderr := d.logs(id); stdout != want {
+		t.Errorf("container output:\ngot:  %q\nwant: %q\nstderr: %q", stdout, want, stderr)
+	}
+	if got, err := os.ReadFile(writable); err != nil || string(got) != "after\n" {
+		t.Errorf("host writable file: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(fixture); err != nil || string(got) != "hello\n" {
+		t.Errorf("host read-only fixture changed: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(sameNameB); err != nil || string(got) != "from-b\n" {
+		t.Errorf("host read-only bind changed: %q, %v", got, err)
+	}
+	// docker cp reads a bind-mounted file with its real size.
+	if size := archivedSize(t, d, id, "/fixture"); size != 6 {
+		t.Errorf("archived /fixture size: %d, want 6", size)
+	}
+	d.ask("DELETE", "/containers/"+id, nil, nil)
+
+	// A mount source removed between create and start is refused at start.
+	ephemeral := filepath.Join(dirA, "gone.txt")
+	if err := os.WriteFile(ephemeral, []byte("bye\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missingAtStart := d.create("missing-at-start", map[string]any{
+		"Cmd":        []string{"true"},
+		"HostConfig": map[string]any{"Mounts": []map[string]any{{"Type": "bind", "Source": ephemeral, "Target": "/gone", "ReadOnly": true}}},
+	})
+	if err := os.Remove(ephemeral); err != nil {
+		t.Fatal(err)
+	}
+	if status, answer := d.do("POST", "/containers/"+missingAtStart+"/start", nil); status != http.StatusBadRequest {
+		t.Errorf("start with a removed mount source: status %d: %s", status, answer)
+	}
+	d.ask("DELETE", "/containers/"+missingAtStart, nil, nil)
 }
 
 // A request to create a container that is not JSON is refused.

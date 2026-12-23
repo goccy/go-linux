@@ -89,6 +89,9 @@ type resolvedMount struct {
 	path     string
 	fs       p9.FS
 	readOnly bool
+	// file, when non-empty, is the entry name in fs of a single host
+	// file to bind-mount at path instead of mounting fs directly.
+	file string
 }
 
 // resolveMounts validates the Config's mounts before anything boots.
@@ -110,6 +113,9 @@ func resolveMounts(mounts []Mount) ([]resolvedMount, error) {
 			return nil, fmt.Errorf("linux: mount %q: no file system", clean)
 		case *HostDir:
 			r.fs = fsys.dir
+		case *hostfs.File:
+			r.fs = fsys.FS()
+			r.file = hostfs.FileEntry
 		default:
 			r.fs = hostfs.FromIOFS(fsys)
 		}
@@ -145,6 +151,32 @@ const (
 	// mountHelper is the guest's tool box: `kwbox 9p NAME PATH [ro]`
 	// connects to the host's file server and mounts the export NAME.
 	mountHelper = "/usr/bin/kwbox"
+	// mountFile mounts a single-file 9p export at a temporary staging
+	// directory, bind-mounts its entry onto target, and lazily detaches
+	// the staging directory so only the file mount stays visible.
+	mountFile = `set -e
+export=$1 stage=$2 entry=$3 target=$4 ro=$5
+if [ -d "$target" ]; then
+	echo "cannot mount file on directory: $target" >&2
+	exit 1
+fi
+if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+	mkdir -p "$(dirname "$target")"
+	: > "$target"
+fi
+mkdir -p "$stage"
+if [ "$ro" = ro ]; then
+	/usr/bin/kwbox 9p "$export" "$stage" ro
+else
+	/usr/bin/kwbox 9p "$export" "$stage"
+fi
+if ! mount --bind "$stage/$entry" "$target"; then
+	umount -l "$stage" 2>/dev/null || true
+	rmdir "$stage" 2>/dev/null || true
+	exit 1
+fi
+umount -l "$stage"
+rmdir "$stage"`
 )
 
 // mount mounts the Config's host file systems in the booting guest.
@@ -177,6 +209,17 @@ func (vm *Machine) mount(ctx context.Context, stale []string, mounts []resolvedM
 	}
 	for _, m := range mounts {
 		export := server.Add(m.fs, m.readOnly)
+		if m.file != "" {
+			ro := ""
+			if m.readOnly {
+				ro = "ro"
+			}
+			stage := "/run/go-linux/mounts/" + export.Name()
+			if err := vm.runSystem(ctx, "sh", "-c", mountFile, "sh", export.Name(), stage, m.file, vm.root()+m.path, ro); err != nil {
+				return fmt.Errorf("linux: mount %s: %w", m.path, err)
+			}
+			continue
+		}
 		args := []string{mountHelper, "9p", export.Name(), vm.root() + m.path}
 		if m.readOnly {
 			args = append(args, "ro")
