@@ -125,8 +125,8 @@ func TestStoppedCPUTakesInterrupts(t *testing.T) {
 	})
 }
 
-// Kernel code is stopped once it has run for a period since the CPU last came
-// to user code, for one period at a time.
+// Kernel code is stopped once it has run for a period since the CPU last ran
+// user code, for one period at a time.
 func TestLongKernelCodeIsStopped(t *testing.T) {
 	k, _, word := limitedKernel(t)
 	outside := k.done

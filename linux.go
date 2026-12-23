@@ -596,7 +596,7 @@ func (vm *Machine) stopped() error {
 // dialSession connects to the guest's session service, waiting for the
 // guest to bring it up.
 func (vm *Machine) dialSession(ctx context.Context) (*vsock.Conn, error) {
-	const retry = 2 * time.Millisecond
+	start := time.Now()
 	for {
 		conn, err := vm.kernel.DialVsock(ctx, session.Port)
 		switch {
@@ -613,9 +613,17 @@ func (vm *Machine) dialSession(ctx context.Context) (*vsock.Conn, error) {
 			return nil, ctx.Err()
 		case <-vm.kernel.Done():
 			return nil, vm.stopped()
-		case <-time.After(retry):
+		case <-time.After(redialAfter(time.Since(start))):
 		}
 	}
+}
+
+// redialAfter is how long to wait before the guest is dialed again that has
+// refused for the time waited. The guest's kernel answers each dial, so the
+// waits grow with that time: a guest of little processor time
+// (Limits.CPUs) would else use it for the answers instead of coming up.
+func redialAfter(waited time.Duration) time.Duration {
+	return max(2*time.Millisecond, waited/100)
 }
 
 // Result is how a program run by Exec ended.
