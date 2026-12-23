@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/binary"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -1528,6 +1529,92 @@ func TestEntryThatStopsAtOnceUntagsThePC(t *testing.T) {
 		}, func() {})
 		if pc := le.Uint64(m.mem[testRegs+regsPC:]); pc != 0x400000 {
 			t.Errorf("%s: pc %#x after kw_run; want %#x", name, pc, 0x400000)
+		}
+	}
+}
+
+// On several CPUs, once the guest's LSE is known, a CASP of X registers
+// that translated code does not run is Go's, never kwemu's (whose
+// 16-byte compare-and-swap is two 8-byte ones under a lock of its own,
+// which the host's does not take); on one CPU, or before LSE is known,
+// kwemu's.
+func TestCASPOfXRegistersOutsideTranslatedCode(t *testing.T) {
+	le := binary.LittleEndian
+	const va, data = 0x400000, 0x600000
+	const casp = 0x4866fc04 // caspal x6, x7, x4, x5, [x0]
+	for _, c := range []struct {
+		name     string
+		cpus     bool
+		features uint64
+		addr     uint64 // x0's offset in the data page
+		held     [2]uint64
+		goRuns   bool
+	}{
+		{"equal", true, ISAKwemu, 16, [2]uint64{0x11, 0x22}, true},
+		{"unequal low", true, ISAKwemu, 16, [2]uint64{0x10, 0x22}, true},
+		{"unequal high", true, ISAKwemu, 16, [2]uint64{0x11, 0x23}, true},
+		{"not aligned", true, ISAKwemu, 8, [2]uint64{0x11, 0x22}, false},
+		{"one CPU", false, ISAKwemu, 16, [2]uint64{0x11, 0x22}, false},
+		{"LSE not known", true, ISAKwemu &^ ISALSE, 16, [2]uint64{0x11, 0x22}, false},
+	} {
+		m := newMachine(t)
+		if c.cpus {
+			m.cpu.shared = NewShared()
+		}
+		m.cpu.features = c.features
+		code, d := m.page(), m.page()
+		m.put(code, casp, 0xd4000001) // casp; svc #0
+		m.mapPage(va, code, pteR|pteX)
+		m.mapPage(data, d, pteR|pteW)
+		le.PutUint64(m.mem[d+c.addr:], c.held[0])
+		le.PutUint64(m.mem[d+c.addr+8:], c.held[1])
+		for g, v := range map[int]uint64{0: data + c.addr, 4: 0x33, 5: 0x44, 6: 0x11, 7: 0x22} {
+			le.PutUint64(m.mem[testRegs+8*g:], v)
+		}
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+		asked := false
+		ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+			pc := le.Uint64(m.mem[testRegs+regsPC:])
+			if pc == va {
+				asked = true
+				return 5 // stand-in: KW_EV_MISALIGNED, nothing retired
+			}
+			return evSyscall
+		}, func() {})
+		if asked == c.goRuns {
+			t.Errorf("%s: kwemu asked %v, want %v", c.name, asked, !c.goRuns)
+			continue
+		}
+		if !c.goRuns {
+			continue
+		}
+		want := c.held
+		if c.held == [2]uint64{0x11, 0x22} {
+			want = [2]uint64{0x33, 0x44}
+		}
+		got := [2]uint64{le.Uint64(m.mem[d+c.addr:]), le.Uint64(m.mem[d+c.addr+8:])}
+		if ev != evSyscall || got != want || m.reg(6) != c.held[0] || m.reg(7) != c.held[1] || le.Uint64(m.mem[testRegs+regsPC:]) != va+4 {
+			t.Errorf("%s: event %d, memory %#x, x6 x7 %#x %#x, pc %#x; want a system call, %#x, %#x %#x, %#x",
+				c.name, ev, got, m.reg(6), m.reg(7), le.Uint64(m.mem[testRegs+regsPC:]), want, c.held[0], c.held[1], uint64(va+4))
+		}
+	}
+}
+
+// Stats.Add adds every counter.
+func TestStatsAddAddsEveryCounter(t *testing.T) {
+	var o Stats
+	v := reflect.ValueOf(&o).Elem()
+	for k := range v.NumField() {
+		v.Field(k).SetInt(int64(k + 1))
+	}
+	var s Stats
+	s.Add(o)
+	s.Add(o)
+	got := reflect.ValueOf(s)
+	for k := range got.NumField() {
+		if n := got.Field(k).Int(); n != 2*int64(k+1) {
+			t.Errorf("%s: %d after adding %d twice", got.Type().Field(k).Name, n, k+1)
 		}
 	}
 }

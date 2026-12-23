@@ -349,7 +349,8 @@ func (b *xbuilder) dp3(s sem) {
 
 // ---- loads and stores ----------------------------------------------------
 
-// loadStore emits a general-register load or store (and LDAR, STLR):
+// loadStore emits a general-register load or store (and LDAR, STLR;
+// x86's loads are all load-acquires):
 // the address in rax, the TLB check (the page's host address in rdi),
 // the access at rdi + the address's offset in its page, the writeback.
 func (b *xbuilder) loadStore(i insn) {
@@ -411,6 +412,13 @@ func (b *xbuilder) loadStore(i insn) {
 				b.set(i.rt, false, true, rdx)
 			}
 		}
+	} else if i.aligned {
+		// STLR: a store-release, which a later load-acquire (LDAR) of
+		// another address must not pass, as x86's store buffer lets a
+		// plain store's: XCHG, which locks, orders it before every later
+		// access (what Go's atomic stores are on amd64).
+		b.get(rdx, i.rt, false)
+		a.xchgM(i.size, off, rdx)
 	} else {
 		b.get(rdx, i.rt, false)
 		b.storeData(off, rdx, i.size)

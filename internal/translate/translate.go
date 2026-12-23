@@ -54,6 +54,11 @@ const (
 	stubFPRoundZero
 	stubFPDone
 	stubFPFlags
+	// stubCAS16 (amd64 only, rdx = return address): CASP of X registers,
+	// a 16-byte compare-and-swap at rdi + r8 (a checked page's write half
+	// and the offset in it) of rax:r10 with r9:r11; rax:rdx take what the
+	// memory held.
+	stubCAS16
 	// stubPageCache: the first of 12 (stubPageCacheOf), x16 = an access's
 	// address, x17 = its site, where it goes on with x17 its page, x27
 	// = its page cache: the TLB check, and the cache filled.
@@ -705,6 +710,21 @@ func (b *builder) loadStore(i insn) {
 			if i.rt2 != 31 {
 				b.store(i.rt2, r2)
 			}
+		}
+	} else if i.aligned {
+		// LDAR, STLR: the host's own, at the host address (t1 with t0's
+		// offset in its page), for their ordering, which a guest with
+		// several CPUs sees (a store-release that a later load-acquire
+		// must not pass, and the accesses around each).
+		b.a.insertPageOffset(t1, t0)
+		r1, _ := b.dataRegs(i, t3, t3)
+		w := uint32(0x089ffc00) // STLR: size 001000 1 0 0 11111 1 11111 Rn Rt
+		if i.load {
+			w = 0x08dffc00 // LDAR
+		}
+		b.a.emit(w | i.size<<30 | uint32(t1)<<5 | uint32(r1))
+		if i.load && i.rt != 31 {
+			b.store(i.rt, r1)
 		}
 	} else {
 		// The offset in the page apart (it depends on t0 only, so the

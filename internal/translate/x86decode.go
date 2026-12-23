@@ -41,6 +41,10 @@ const (
 	xCmc          // f5
 	xRet          // c3
 	xLfence       // 0f ae e8
+	xMfence       // 0f ae f0
+	xXadd         // lock xadd [m], reg (f0 0f c0/c1), size bytes
+	xXchg         // xchg [m], reg (86, 87), size bytes
+	xCmpxchg      // lock cmpxchg [m], reg (f0 0f b0/b1), size bytes; rax compared
 	// SSE and FMA (x86sse below), on XMM0-7 and registers only:
 	xSSE        // XMM registers written from XMM registers
 	xSSEFromGen // an XMM register written from general register rm
@@ -84,6 +88,11 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 	op16 := false
 	if at(1) && code[q] == 0x66 {
 		op16 = true
+		q++
+	}
+	lock := false
+	if at(1) && code[q] == 0xf0 {
+		lock = true
 		q++
 	}
 	var rex byte
@@ -169,10 +178,38 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 		return true
 	}
 	ok := false
-	if op16 && b0 != 0x89 {
+	// rmwSize sizes an atomic's memory access: a byte form (byteOp), else
+	// 2, 4 or 8 bytes by the prefixes.
+	rmwSize := func(byteOp bool) bool {
+		switch {
+		case byteOp && (op16 || i.w):
+			return false
+		case byteOp:
+			i.size = 1
+		case op16 && i.w:
+			return false
+		case op16:
+			i.size = 2
+		case i.w:
+			i.size = 8
+		default:
+			i.size = 4
+		}
+		return true
+	}
+	rmw := b0 == 0x86 || b0 == 0x87 || b0 == 0x0f && at(1) && (code[q]&0xfe == 0xc0 || code[q]&0xfe == 0xb0)
+	if op16 && b0 != 0x89 && !rmw {
+		return i, false
+	}
+	// LOCK goes with XADD and CMPXCHG only (XCHG of memory locks without
+	// it).
+	if lock != (b0 == 0x0f && at(1) && (code[q]&0xfe == 0xc0 || code[q]&0xfe == 0xb0)) {
 		return i, false
 	}
 	switch {
+	case b0 == 0x86 || b0 == 0x87:
+		ok = modrm() && i.isMem && rmwSize(b0 == 0x86)
+		i.op = xXchg
 	case b0 == 0x89:
 		ok = modrm()
 		if i.isMem {
@@ -314,9 +351,18 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 			ok = rex == 0 && imm32()
 			i.op, i.cc = xJcc, xcond(b1-0x80)
 		case b1 == 0xae:
-			ok = rex == 0 && at(1) && code[q] == 0xe8
-			q++
+			ok = rex == 0 && at(1) && (code[q] == 0xe8 || code[q] == 0xf0)
 			i.op = xLfence
+			if ok && code[q] == 0xf0 {
+				i.op = xMfence
+			}
+			q++
+		case b1 == 0xc0 || b1 == 0xc1:
+			ok = modrm() && i.isMem && rmwSize(b1 == 0xc0)
+			i.op = xXadd
+		case b1 == 0xb0 || b1 == 0xb1:
+			ok = modrm() && i.isMem && rmwSize(b1 == 0xb0)
+			i.op = xCmpxchg
 		}
 	}
 	if !ok {
@@ -327,6 +373,7 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 	highByte := func(r xreg) bool { return rex == 0 && r >= 4 && r < 8 }
 	switch {
 	case b0 == 0x88 && highByte(i.reg),
+		(i.op == xXadd || i.op == xXchg || i.op == xCmpxchg) && i.size == 1 && highByte(i.reg),
 		i.op == xSetcc && highByte(i.rm),
 		i.op == xLoadExt && !i.isMem && i.size == 1 && highByte(i.rm):
 		return xinsn{}, false

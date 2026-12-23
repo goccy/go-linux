@@ -1,3 +1,5 @@
+//go:build arm64 || amd64
+
 package translate
 
 // cas128 is a 128-bit compare-and-swap: it stores new0 and new1 at p if

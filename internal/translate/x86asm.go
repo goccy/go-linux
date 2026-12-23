@@ -427,6 +427,55 @@ func (a *xasm) ret() { a.byte1(0xc3) }
 // earlier one is done.
 func (a *xasm) lfence() { a.byte1(0x0f, 0xae, 0xe8) }
 
+// mfence orders every load and store before it against every one after
+// it (a guest's full barrier on several CPUs).
+func (a *xasm) mfence() { a.byte1(0x0f, 0xae, 0xf0) }
+
+// ---- atomics --------------------------------------------------------------
+
+// memRMW emits an instruction that reads and writes 1 << size bytes at m
+// with register r: [66] [prefix] REX op (op8 for a byte), ModRM.
+func (a *xasm) memRMW(prefix []byte, size uint32, op8, op []byte, r xreg, m mem) {
+	if size == 1 {
+		a.byte1(0x66)
+	}
+	a.byte1(prefix...)
+	a.rex(size == 3, r, m.index, m.base, size == 0 && r >= 4 && r < 8)
+	if size == 0 {
+		a.byte1(op8...)
+	} else {
+		a.byte1(op...)
+	}
+	a.modrmMem(r, m)
+}
+
+// lockXadd: LOCK XADD [m], r, of 1 << size bytes: [m] += r, and r takes
+// what [m] held (zero-extended to 32 bits for 4 bytes; the rest of r is
+// kept for 1 and 2).
+func (a *xasm) lockXadd(size uint32, m mem, r xreg) {
+	a.memRMW([]byte{0xf0}, size, []byte{0x0f, 0xc0}, []byte{0x0f, 0xc1}, r, m)
+}
+
+// xchgM: XCHG [m], r, of 1 << size bytes, which locks without a prefix:
+// [m] takes r, and r what [m] held (as lockXadd).
+func (a *xasm) xchgM(size uint32, m mem, r xreg) {
+	a.memRMW(nil, size, []byte{0x86}, []byte{0x87}, r, m)
+}
+
+// lockCmpxchg: LOCK CMPXCHG [m], r, of 1 << size bytes: if [m] equals
+// rax's low bytes, [m] takes r and ZF is set; else rax's low bytes take
+// what [m] held (zero-extending at 4 bytes) and ZF is clear.
+func (a *xasm) lockCmpxchg(size uint32, m mem, r xreg) {
+	a.memRMW([]byte{0xf0}, size, []byte{0x0f, 0xb0}, []byte{0x0f, 0xb1}, r, m)
+}
+
+// lockCmpxchg16b: LOCK CMPXCHG16B [m] (stubs only): if the 16 bytes at m
+// equal rdx:rax, they take rcx:rbx and ZF is set; else rdx:rax take them.
+func (a *xasm) lockCmpxchg16b(m mem) {
+	a.byte1(0xf0)
+	a.opRM(true, []byte{0x0f, 0xc7}, 1, m)
+}
+
 // ---- SSE ----------------------------------------------------------------
 
 // xmmOp emits a legacy SSE instruction: an optional mandatory prefix (0

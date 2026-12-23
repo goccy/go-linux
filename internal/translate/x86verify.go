@@ -132,6 +132,10 @@ const (
 	fCmpM1   // CMP reg, -1 (reg, ver, w)
 	fStub    // a floating-point stub's own (x86stubs.go)
 	fFPState // TEST of miscFPState
+	// fRuntime: flags of the runtime's that nothing may read, neither a
+	// branch nor a computation: those of a refund of the budget, or a CMC
+	// of the runtime's flags.
+	fRuntime
 )
 
 type xflags struct {
@@ -379,11 +383,11 @@ func (v *x86verifier) targets(k int) (tgts, error) {
 	}
 	switch i.op {
 	case xJmp:
-		if fpStub(v.stub[k]) {
+		if callStub(v.stub[k]) {
 			// A call: it returns to where rdx points, the LEA right
 			// before it.
 			if k == 0 || v.ins[k-1].op != xLea || !v.ins[k-1].rip || v.ins[k-1].reg != rdx {
-				return tgts{}, v.fail(k, "a call of a floating-point stub without its return address right before it")
+				return tgts{}, v.fail(k, "a call of a stub without its return address right before it")
 			}
 			t, err := at(v.ins[k-1].rel)
 			return tgts{n: 1, t: [2]int32{t}}, err
@@ -547,7 +551,7 @@ func tlbPlace(m mem, plus int32) (int32, bool) {
 // hostFlags says whether the flags are of the runtime's own operations
 // (the budget, a TLB tag), which must not reach a guest value.
 func hostFlags(f xflags) bool {
-	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState
+	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState || f.k == fRuntime
 }
 
 // halfX86 is the TLB half (tlbOffset: read, tlbOffset+16: write) of a
@@ -672,7 +676,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			if r.refunded >= v.t.n {
 				return nil, v.fail(k, "refunds of as much as the charge")
 			}
-			clobber()
+			r.f = xflags{k: fRuntime} // of the budget's
 			return all(r)
 		}
 		x := get(i.rm)
@@ -833,22 +837,50 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		clobber()
 		return all(r)
 	case xCmc:
-		clobber()
+		// It flips CF alone: the others stay whose they are.
+		if hostFlags(r.f) {
+			r.f = xflags{k: fRuntime}
+		} else {
+			clobber()
+		}
 		return all(r)
 	case xJcc:
 		return v.jcc(k, r)
 	case xJmp:
-		if s := v.stub[k]; fpStub(s) {
+		if s := v.stub[k]; callStub(s) {
 			// It returns where rdx points: to the LEA's target (targets),
 			// an LFENCE, which a misprediction of the stub's JMP rdx
 			// reaches too (every return is to one): nothing runs there
 			// on what another place's registers held.
 			ret := v.ins[k-1].rel
 			if x := get(rdx); x.k != xkCode || x.cval != uint64(ret) {
-				return nil, v.fail(k, "a call of a floating-point stub with rdx not its return address")
+				return nil, v.fail(k, "a call of a stub with rdx not its return address")
 			}
 			if t := int(v.tg[k].t[0]); v.ins[t].op != xLfence {
-				return nil, v.fail(k, "a floating-point stub's return to other than an LFENCE")
+				return nil, v.fail(k, "a stub's return to other than an LFENCE")
+			}
+			unknown := xval{k: xkUnknown, ver: -1}
+			if s == stubCAS16 {
+				// CASP of X registers: a store of guest values (r9, r11)
+				// at a checked address, compared with guest values (rax,
+				// r10), which takes what the memory held (rax, rdx). rcx,
+				// rsi and r10 (the host's rbx) are the stub's.
+				if err := guestIn(rax, r10, r9, r11); err != nil {
+					return nil, err
+				}
+				if err := v.guestAccess(k, &r, memIdx(rdi, r8, 0), 16, true); err != nil {
+					return nil, err
+				}
+				// rax and rdx are of one version no more than a MUL's
+				// halves are (a test of one says nothing of the other);
+				// the flags are the stub's TEST of rax.
+				r.set(rax, fresh())
+				r.set(rdx, xval{k: xkGuest, ver: -1})
+				r.set(rcx, unknown)
+				r.set(rsi, unknown)
+				r.set(r10, unknown)
+				clobber()
+				return all(r)
 			}
 			if s == stubFPDone && !isGuestVal(get(rax)) {
 				return nil, v.fail(k, "flags for stubFPDone that are no guest value")
@@ -858,7 +890,6 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			}
 			// rax (fpFlags: MXCSR's flags, a guest value), rcx, rdx
 			// and the flags are the stub's.
-			unknown := xval{k: xkUnknown, ver: -1}
 			r.set(rax, unknown)
 			if s == stubFPFlags {
 				r.set(rax, fresh())
@@ -872,8 +903,32 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return nil, v.toStub(k, r, s)
 		}
 		return all(r)
-	case xLfence:
+	case xLfence, xMfence:
 		return all(r)
+	case xXadd, xXchg, xCmpxchg:
+		// An atomic read and write of the guest's memory (a store, through
+		// a checked page's write half) with a guest value, which takes
+		// what the memory held: a guest value. CMPXCHG compares rax, a
+		// guest value, and writes it.
+		if err := guestIn(i.reg); err != nil {
+			return nil, err
+		}
+		if err := v.guestAccess(k, &r, i.m, int32(i.size), true); err != nil {
+			return nil, err
+		}
+		if i.op != xXchg { // XCHG writes no flags
+			clobber() // of a guest computation
+		}
+		if i.op == xCmpxchg {
+			if err := guestIn(rax); err != nil {
+				return nil, err
+			}
+			r.set(rax, fresh())
+			// It writes the memory on one path and rax on the other;
+			// i.reg keeps what it held.
+			return all(r)
+		}
+		return v.wrote(k, &r, i.reg, fresh(), all)
 	case xSSE, xSSEFromGen, xSSEToGen, xSSEFlags, xSSELoad, xSSEStore:
 		if i.mxcsr && !r.fp {
 			return nil, v.fail(k, "floating point where the guest's MXCSR may not be loaded")
@@ -1024,6 +1079,8 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 	ts := v.tg[k].t
 	fall, taken := r, r
 	switch r.f.k {
+	case fRuntime:
+		return nil, v.fail(k, "a branch on flags of the runtime's")
 	case fTag:
 		// Equal on the JNE's fall-through, the JE's branch; a checked
 		// page loaded before the branch (the second way's) is checked
@@ -1117,11 +1174,11 @@ func (v *x86verifier) toStub(k int, r xregs, s int) error {
 	return nil
 }
 
-// fpStub says whether stub s is one of the floating-point stubs a block
-// calls (x86stubs.go): they return.
-func fpStub(s int) bool {
+// callStub says whether stub s is one a block calls (x86stubs.go): the
+// floating-point stubs and cas16, which return.
+func callStub(s int) bool {
 	switch s {
-	case stubFPLoad, stubFPSave, stubFPRoundZero, stubFPDone, stubFPFlags:
+	case stubFPLoad, stubFPSave, stubFPRoundZero, stubFPDone, stubFPFlags, stubCAS16:
 		return true
 	}
 	return false

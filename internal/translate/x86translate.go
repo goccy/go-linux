@@ -98,7 +98,7 @@ func x86Translatable(i insn) bool {
 			ok = ok && x86AdvFPOK(s)
 		}
 		return ok
-	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP:
+	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP, opBarrier:
 		return true
 	case opMRS, opMSR, opDCZVA:
 		return true
@@ -128,6 +128,9 @@ func x86Translate(pc uint64, insns []uint32, metered bool, features uint64, cpus
 			break
 		}
 		i := decode(w)
+		if cpus {
+			i = forCPUs(i)
+		}
 		if i.op == opFallback || needs(i)&^features != 0 || !x86Translatable(i) {
 			break
 		}
@@ -596,6 +599,10 @@ func (b *xbuilder) insn(i insn) bool {
 			a.store(false, fpField(i.sys), rax)
 			b.callFP(stubFPSave)
 		}
+	case opBarrier:
+		// A guest's DMB or DSB on several CPUs (forCPUs): x86 orders all
+		// but a store before a later load already, which MFENCE adds.
+		a.mfence()
 	case opLoadStore:
 		b.loadStore(i)
 	case opVecStruct:
@@ -747,14 +754,20 @@ func (b *xbuilder) closeMonitor() {
 	b.a.store(true, memOf(xS, 8*miscResvAddr), rax)
 }
 
-// atomic emits an LSE atomic memory operation (LD<op>, SWP) or CAS. One
-// guest CPU runs at a time and no exit comes between the read and the
-// write, so a read, a change and a write of the memory are atomic for
-// the guest, as kwemu's (lse.zig): the address must be aligned to the
-// access's bytes (else Go runs it, stepExit), every form needs write
-// permission (the TLB's write half, through which the read goes too),
-// and the exclusive monitor stays as it is. Rs and Rt are read before
-// anything is written, so that Rs = Rt works; 31 is XZR in both.
+// atomic emits an LSE atomic memory operation (LD<op>, SWP) or CAS as
+// one atomic access of the host's, so that other CPUs see it whole: the
+// address must be aligned to the access's bytes (else Go runs it,
+// stepExit), every form needs write permission (the TLB's write half,
+// through which the read goes too), and the exclusive monitor stays as
+// it is. A locked access orders every access around it, which every
+// ordering of these asks for at most. Rs and Rt are read before anything
+// is written, so that Rs = Rt works; 31 is XZR in both.
+//
+// LDADD is LOCK XADD and SWP XCHG. The rest, which x86 has no single
+// instruction for, read the old value, make the new one and store it by
+// LOCK CMPXCHG if the memory still holds the old value; if another CPU
+// wrote it in between, Go runs the instruction (stepExit), as it does a
+// misaligned one, rather than the block retrying in a loop.
 func (b *xbuilder) atomic(i insn) {
 	a := &b.a
 	bytes := int64(1) << i.size
@@ -772,37 +785,11 @@ func (b *xbuilder) atomic(i insn) {
 	b.tlbCheck(true, total)
 	at := memIdx(rdi, r8, 0)
 	if i.pair {
-		// CASP: if memory holds Rs:Rs+1 (Rs at the lower address), Rt:Rt+1
-		// is stored; Rs, Rs+1 take what it held (31 is XZR).
-		at2 := memIdx(rdi, r8, int32(bytes))
-		b.get(rsi, i.rm, false)
-		b.get(r10, i.rm+1, false)
-		b.get(r9, i.rt, false)
-		b.get(r11, i.rt+1, false)
-		b.loadData(rdx, at, i.size, false, true)
-		b.loadData(rcx, at2, i.size, false, true)
-		if i.size == 2 {
-			a.movRR(false, rsi, rsi)
-			a.movRR(false, r10, r10)
-		}
-		a.aluRR(true, aluCmp, rdx, rsi)
-		skip := a.jcc(ccNE)
-		a.aluRR(true, aluCmp, rcx, r10)
-		skip2 := a.jcc(ccNE)
-		b.storeData(at, r9, i.size)
-		b.storeData(at2, r11, i.size)
-		a.patch32(skip, a.pos())
-		a.patch32(skip2, a.pos())
-		for k, r := range []xreg{rdx, rcx} {
-			if g := i.rm + uint32(k); g != 31 {
-				b.set(g, false, true, r)
-			}
-		}
+		b.casp(i, at)
 		return
 	}
-	b.get(rsi, i.rm, false)                  // Rs
-	b.get(r9, i.rt, false)                   // Rt
-	b.loadData(rdx, at, i.size, false, true) // the old value, zero-extended
+	b.get(rsi, i.rm, false) // Rs
+	b.get(r9, i.rt, false)  // Rt
 	// truncate leaves the low 1 << size bytes of r, zero- or
 	// sign-extended to 64 bits.
 	truncate := func(r xreg, signed bool) {
@@ -822,56 +809,108 @@ func (b *xbuilder) atomic(i insn) {
 		}
 	}
 	if i.cas {
-		// If the old value is Rs's, Rt is stored; Rs takes the old value.
-		a.movRR(true, rcx, rsi)
-		truncate(rcx, false)
-		a.aluRR(true, aluCmp, rdx, rcx)
-		skip := a.jcc(ccNE)
-		b.storeData(at, r9, i.size)
-		a.patch32(skip, a.pos())
+		// If the old value is Rs's, Rt is stored; Rs takes the old value,
+		// which rax holds either way (CMPXCHG leaves it where they are
+		// equal).
+		a.movRR(true, rax, rsi)
+		truncate(rax, false)
+		a.lockCmpxchg(i.size, at, r9)
 		if i.rm != 31 {
-			b.set(i.rm, false, true, rdx)
+			b.set(i.rm, false, true, rax)
 		}
 		return
 	}
-	// The new value in rcx.
 	op := bits(i.word, 14, 12)
 	if bits(i.word, 15, 15) == 1 {
 		op = 8 // SWP
 	}
-	a.movRR(true, rcx, rsi)
+	// The old value in rdx, zero-extended.
 	switch op {
-	case 0: // LDADD
-		a.aluRR(true, aluAdd, rcx, rdx)
-	case 1: // LDCLR
-		a.unary(true, unNot, rcx)
-		a.aluRR(true, aluAnd, rcx, rdx)
-	case 2: // LDEOR
-		a.aluRR(true, aluXor, rcx, rdx)
-	case 3: // LDSET
-		a.aluRR(true, aluOr, rcx, rdx)
-	case 4, 5, 6, 7: // LDSMAX, LDSMIN, LDUMAX, LDUMIN: at the access's width
-		signed := op <= 5
-		a.movRR(true, r10, rdx)
-		truncate(r10, signed)
-		truncate(rcx, signed)
-		a.aluRR(true, aluCmp, r10, rcx)
-		var keep xcond // where the old value stays
-		switch op {
-		case 4:
-			keep = ccG
-		case 5:
-			keep = ccL
-		case 6:
-			keep = ccA
-		default:
-			keep = ccB
+	case 0, 8: // LDADD, SWP
+		a.movRR(true, rdx, rsi)
+		if op == 0 {
+			a.lockXadd(i.size, at, rdx)
+		} else {
+			a.xchgM(i.size, at, rdx)
 		}
-		a.cmov(true, keep, rcx, r10)
+		truncate(rdx, false)
+	default:
+		b.loadData(rax, at, i.size, false, true)
+		a.movRR(true, rcx, rsi) // the new value
+		switch op {
+		case 1: // LDCLR
+			a.unary(true, unNot, rcx)
+			a.aluRR(true, aluAnd, rcx, rax)
+		case 2: // LDEOR
+			a.aluRR(true, aluXor, rcx, rax)
+		case 3: // LDSET
+			a.aluRR(true, aluOr, rcx, rax)
+		default: // LDSMAX, LDSMIN, LDUMAX, LDUMIN: at the access's width
+			signed := op <= 5
+			a.movRR(true, r10, rax)
+			truncate(r10, signed)
+			truncate(rcx, signed)
+			a.aluRR(true, aluCmp, r10, rcx)
+			var keep xcond // where the old value stays
+			switch op {
+			case 4:
+				keep = ccG
+			case 5:
+				keep = ccL
+			case 6:
+				keep = ccA
+			default:
+				keep = ccB
+			}
+			a.cmov(true, keep, rcx, r10)
+		}
+		a.lockCmpxchg(i.size, at, rcx)
+		a.jcc(ccNE)
+		k := b.k
+		b.later(func(b *xbuilder) { b.stepExit(k) })
+		a.movRR(true, rdx, rax)
 	}
-	b.storeData(at, rcx, i.size)
 	if i.rt != 31 {
 		b.set(i.rt, false, true, rdx)
+	}
+}
+
+// casp emits CASP at the checked address at: if the memory holds
+// Rs:Rs+1 (Rs at the lower address), Rt:Rt+1 is stored; Rs, Rs+1 take
+// what it held (31 is XZR). A W pair is one 8-byte LOCK CMPXCHG; an X
+// pair the 16-byte one of stubCAS16.
+func (b *xbuilder) casp(i insn, at mem) {
+	a := &b.a
+	if i.size == 2 {
+		// rax = Rs | Rs+1 << 32, rcx = Rt | Rt+1 << 32.
+		pairOf := func(d xreg, g uint32) {
+			b.get(d, g, false)
+			b.get(rdx, g+1, false)
+			a.movRR(false, d, d)
+			a.shiftRI(true, shShl, rdx, 32)
+			a.aluRR(true, aluOr, d, rdx)
+		}
+		pairOf(rcx, i.rt)
+		pairOf(rax, i.rm)
+		a.lockCmpxchg(3, at, rcx)
+		a.movRR(true, rdx, rax)
+		a.shiftRI(true, shShr, rdx, 32)
+		for k, r := range []xreg{rax, rdx} {
+			if g := i.rm + uint32(k); g != 31 {
+				b.set(g, false, false, r)
+			}
+		}
+		return
+	}
+	b.get(rax, i.rm, false)
+	b.get(r10, i.rm+1, false)
+	b.get(r9, i.rt, false)
+	b.get(r11, i.rt+1, false)
+	b.callFP(stubCAS16)
+	for k, r := range []xreg{rax, rdx} {
+		if g := i.rm + uint32(k); g != 31 {
+			b.set(g, false, true, r)
+		}
 	}
 }
 

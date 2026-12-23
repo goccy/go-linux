@@ -4,6 +4,7 @@ package translate
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"syscall"
 	"unsafe"
@@ -35,6 +36,12 @@ type arena struct {
 
 // newArena reserves an arena of chunks chunks.
 func newArena(chunks int) (*arena, error) {
+	// CMPXCHG16B, which CASP (stubCAS16) and a store-exclusive of a pair
+	// on several CPUs (cas128) are: every x86-64 processor but the first
+	// few has it.
+	if _, _, ecx, _ := cpuid(1, 0); ecx&(1<<13) == 0 {
+		return nil, errors.New("translate: the processor has no CMPXCHG16B")
+	}
 	mem, err := syscall.Mmap(-1, 0, chunks*arenaChunk, syscall.PROT_NONE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
 		return nil, fmt.Errorf("translate: reserving code memory: %w", err)

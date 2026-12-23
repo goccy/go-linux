@@ -38,6 +38,14 @@ package translate
 // touch MXCSR through these only, and no MXCSR they load unmasks an
 // exception: blocks write no part of the state they load it from.
 // The five use rax, rcx and the flags.
+//
+// cas16 (rdx = the address to return to) is CASP of X registers: LOCK
+// CMPXCHG16B at rdi + r8 of rax:r10 (the low eight bytes first) with
+// r9:r11; rax:rdx take what the 16 bytes held. CMPXCHG16B stores
+// rcx:rbx, and rbx, which blocks never write, is the host's again when it
+// returns; it leaves the flags of a TEST of rax (CMPXCHG16B's ZF alone
+// would keep the rest of the block's). It uses rcx, rsi, r10 and the
+// flags.
 
 // x86StubCode returns the stubs' code, the offset of entry, and the
 // offset of each stub.
@@ -212,6 +220,17 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 		a.store(false, tmp, rcx)
 		a.ldmxcsr(tmp)
 	})
+
+	offs[stubCAS16] = a.pos()
+	a.movRR(true, rsi, rdx)
+	a.movRR(true, rdx, r10)
+	a.movRR(true, rcx, r11)
+	a.movRR(true, r10, rbx)
+	a.movRR(true, rbx, r9)
+	a.lockCmpxchg16b(memIdx(rdi, r8, 0))
+	a.movRR(true, rbx, r10)
+	a.testRR(true, rax, rax) // flags of a guest value alone
+	a.jmpR(rsi)
 
 	offs[stubFPFlags] = a.pos()
 	a.load(true, rcx, memOf(xS, 8*miscFPState))

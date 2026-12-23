@@ -1369,6 +1369,31 @@ func (v *verifier) guestAccess(i int, r regs, all func(regs) []edge) ([]edge, bo
 			}
 		}
 		return all(r), true, nil
+	case w&0x3ffffc00 == 0x08dffc00, w&0x3ffffc00 == 0x089ffc00: // LDAR, STLR
+		d := decode(w)
+		if d.op != opLoadStore || !d.aligned || d.rn != uint32(t1) {
+			return nil, true, v.fail(i, "an ordered access not through x17")
+		}
+		c := r.get(uint32(t1))
+		if c.k != kHostAddr {
+			return nil, true, v.fail(i, "an ordered access without a TLB check of its address")
+		}
+		if err := checked(c, !d.load, int64(1)<<d.size); err != nil {
+			return nil, true, err
+		}
+		// An unaligned one faults on the host: t0, whose offset in its
+		// page x17 holds, was tested aligned.
+		if a := r.get(uint32(t0)); a.k != kGuest || a.ver != c.ver || uint32(a.aligned) < d.size {
+			return nil, true, v.fail(i, "an ordered access whose address was not tested aligned")
+		}
+		if d.load {
+			if err := write(d.rt, false); err != nil {
+				return nil, true, err
+			}
+		} else if err := read(d.rt, false); err != nil {
+			return nil, true, err
+		}
+		return all(r), true, nil
 	case w&0xbfbf0000 == 0x0c000000, w&0xbf9f0000 == 0x0d000000: // load or store structures, no post-index
 		s, ok := decodeVecStruct(w)
 		if !ok {

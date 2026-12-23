@@ -567,12 +567,12 @@ func (c *CPU) cold(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 	n := min(len(code)/4, maxBlock)
 	k := 0
 	for k < n {
-		if w := binary.LittleEndian.Uint32(code[4*k:]); exclusiveWord(w) {
-			// Run here against the translator's monitor, never kwemu's.
+		if w := binary.LittleEndian.Uint32(code[4*k:]); c.goRuns(w) {
+			// Run here (against the translator's monitor, never kwemu's).
 			if *left == 0 {
 				return 0, true
 			}
-			if ev, ok := c.exclusiveGo(cpu, regs, left, decode(w), kwemu); !ok {
+			if ev, ok := c.runGo(cpu, regs, left, w, kwemu); !ok {
 				return ev, false
 			}
 			k++
@@ -586,7 +586,7 @@ func (c *CPU) cold(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 				n = j
 				break
 			}
-			if w := binary.LittleEndian.Uint32(code[4*j:]); c.mayStore(w) || exclusiveWord(w) {
+			if w := binary.LittleEndian.Uint32(code[4*j:]); c.mayStore(w) || c.goRuns(w) {
 				break
 			}
 		}
@@ -607,18 +607,101 @@ func exclusiveWord(w uint32) bool {
 	return (w&0x3f000000 == 0x08000000 || w&0xfffff0ff == 0xd503305f) && isExclusive(w)
 }
 
-// step runs the instruction at pc outside translated code: an exclusive
-// one in Go (exclusiveGo), any other on kwemu.
+// step runs the instruction at pc outside translated code: in Go those
+// goRuns says, any other on kwemu.
 func (c *CPU) step(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
 	if lin, ok := c.fetchPage(cpu, c.pc); ok && c.pc&3 == 0 {
-		if w := c.le32(lin + c.pc&0xfff); exclusiveWord(w) {
+		if w := c.le32(lin + c.pc&0xfff); c.goRuns(w) {
 			if *left == 0 {
 				return 0, true
 			}
-			return c.exclusiveGo(cpu, regs, left, decode(w), kwemu)
+			return c.runGo(cpu, regs, left, w, kwemu)
 		}
 	}
 	return c.kwemuRun(cpu, regs, left, kwemu, 1)
+}
+
+// goRuns says whether Go runs instruction w where translated code does
+// not, rather than kwemu: the exclusives (exclusiveGo), and on several
+// CPUs, once the guest's LSE is known enabled, CASP of X registers
+// (caspGo). kwemu does a 16-byte compare-and-swap as two 8-byte ones
+// under a lock of its own, which the host's (translated code's, and
+// cas128's) does not take: between the two another CPU's could see half
+// of its store.
+func (c *CPU) goRuns(w uint32) bool {
+	return exclusiveWord(w) || c.shared != nil && c.features&ISALSE != 0 && isCASPX(w)
+}
+
+// runGo runs instruction w, of those goRuns says, at pc.
+func (c *CPU) runGo(cpu, regs uint64, left *uint64, w uint32, kwemu func() uint32) (uint32, bool) {
+	if isCASPX(w) {
+		return c.caspGo(cpu, regs, left, w, kwemu)
+	}
+	return c.exclusiveGo(cpu, regs, left, decode(w), kwemu)
+}
+
+// isCASPX says whether w is CASP, CASPA, CASPL or CASPAL of X registers
+// as kwemu runs it (Rs and Rt even).
+func isCASPX(w uint32) bool { return w&0xffa07c00 == 0x48207c00 && w&(1<<16|1) == 0 }
+
+// caspGo runs CASP of X registers w on several CPUs as kwemu does
+// (lse.zig) but with the host's 16-byte compare-and-swap (cas128): if
+// the 16 bytes at Xn (31: SP; aligned to 16, else kwemu raises
+// KW_EV_MISALIGNED) hold Xs:Xs+1 (Xs at the lower address), they take
+// Xt:Xt+1; Xs, Xs+1 take what they held, read as one access (31 is
+// XZR). The page must be writable, as for every CASP; the faults are
+// raised here as exclusiveGo raises them.
+func (c *CPU) caspGo(cpu, regs uint64, left *uint64, w uint32, kwemu func() uint32) (uint32, bool) {
+	x := func(g uint32) uint64 {
+		if g == 31 {
+			return 0
+		}
+		return c.st.regs[g]
+	}
+	rs, rn, rt := bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+	va := c.st.regs[rn] // 31: sp
+	if va&15 != 0 {
+		return c.kwemuRun(cpu, regs, left, kwemu, 1) // KW_EV_MISALIGNED
+	}
+	lin, r := c.pageOf(cpu, va, accWrite)
+	switch r {
+	case walkKwemu:
+		return c.kwemuRun(cpu, regs, left, kwemu, 1) // kwemu traps
+	case walkOK:
+	default:
+		return c.fault(cpu, regs, *left, va, accWrite)
+	}
+	if c.pages[lin] != nil {
+		c.dropPage(lin) // a store into translated code
+	}
+	p := (*[2]uint64)(unsafe.Pointer(&c.mem[lin+va&0xfff]))
+	s0, s1, t0, t1 := x(rs), x(rs+1), x(rt), x(rt+1)
+	var old [2]uint64
+	for {
+		cur := [2]uint64{atomic.LoadUint64(&p[0]), atomic.LoadUint64(&p[1])}
+		if cur == [2]uint64{s0, s1} {
+			if cas128(p, s0, s1, t0, t1) {
+				old = cur
+				break
+			}
+			continue
+		}
+		// Unequal: what it held, as one access (a store of the same).
+		if cas128(p, cur[0], cur[1], cur[0], cur[1]) {
+			old = cur
+			break
+		}
+	}
+	if rs != 31 {
+		c.st.regs[rs] = old[0]
+	}
+	if rs+1 != 31 {
+		c.st.regs[rs+1] = old[1]
+	}
+	c.pc += 4
+	*left--
+	c.put64(cpu+cpuICount, c.le64(cpu+cpuICount)+1)
+	return 0, true
 }
 
 // exclusiveGo runs an exclusive instruction (opExclusive, opCLREX) as
@@ -1269,6 +1352,15 @@ func (c *CPU) meteredOf(b *block) *block {
 	}
 	t := host.translateMetered(b.pc, words, c.features, c.shared != nil)
 	if t.n != int(b.n) {
+		return nil
+	}
+	// The current chunk, if it fits there (making room could empty b's);
+	// else asked for again next time.
+	if !c.arena.ring.fits(t.size()) {
+		delete(c.metered, id)
+		return nil
+	}
+	if !c.linkSlots(&t) {
 		return nil
 	}
 	k := c.arena.ring.cur
