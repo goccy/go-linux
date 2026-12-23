@@ -62,6 +62,10 @@ type Config struct {
 	// CPUs is how many CPUs the guest has, at most MaxCPUs; 0 is one. The
 	// kernel brings them up itself, after boot.
 	CPUs int
+	// CPULimit is how much of the host's processor time the CPUs may use
+	// together, per time on the clock: 1.5 is one and a half processors'
+	// worth. Zero, or CPUs or more, is no limit (cpulimit.go).
+	CPULimit float64
 }
 
 // ExitKind says how a kernel run ended.
@@ -115,6 +119,9 @@ type Kernel struct {
 	// translators is what the CPUs' translators share with
 	// Config.BasicBlockJIT and several CPUs (nil otherwise).
 	translators *translate.Shared
+
+	// limit is the CPUs' limit of time (nil without one).
+	limit *cpuLimit
 
 	// irqWord is CPU 0's word of pending interrupts, which raiseIRQs sets,
 	// until the memory goes (irqMu).
@@ -250,6 +257,12 @@ func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 	if cfg.BasicBlockJIT && cfg.CPUs > 1 {
 		k.translators = translate.NewShared()
 	}
+	if cfg.CPULimit > 0 && cfg.CPULimit < float64(cfg.CPUs) {
+		if _, err := threadTime(); err != nil {
+			return nil, 0, fmt.Errorf("kernel: a limit of the CPUs' time needs the processor time of a thread: %w", err)
+		}
+		k.limit = newCPULimit(cfg.CPULimit)
+	}
 	k.wasi = newWASI(k)
 	k.cpus[0] = newVCPU(k, 0)
 	k.vsock = newVsockDevice(k)
@@ -270,7 +283,7 @@ func instantiate(k *Kernel, c *vcpu, size uint64) (mod *base.Module, err error) 
 			mod, err = nil, fmt.Errorf("kernel: cannot make the guest's memory: %v", r)
 		}
 	}()
-	return linuxwasm2go.NewWithWASIReserve(k.wasi, env{}, &devices{k: k, c: c}, int(size)), nil
+	return linuxwasm2go.NewWithWASIReserve(c.wasiImports(), env{}, &devices{k: k, c: c}, int(size)), nil
 }
 
 func instantiateFromSnapshot(k *Kernel, c *vcpu, mem []byte, size uint64) (mod *base.Module, err error) {
@@ -279,7 +292,7 @@ func instantiateFromSnapshot(k *Kernel, c *vcpu, mem []byte, size uint64) (mod *
 			mod, err = nil, fmt.Errorf("kernel: cannot adopt the guest's memory: %v", r)
 		}
 	}()
-	return linuxwasm2go.NewFromSnapshot(k.wasi, env{}, &devices{k: k, c: c}, mem, size, nil), nil
+	return linuxwasm2go.NewFromSnapshot(c.wasiImports(), env{}, &devices{k: k, c: c}, mem, size, nil), nil
 }
 
 func unmapKernelMemory(mem []byte) {

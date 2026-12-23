@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"iter"
+	"runtime"
 	"runtime/debug"
 
 	"github.com/goccy/linuxwasm2go"
@@ -97,6 +98,11 @@ func (t *tasks) spawn(fn func()) {
 	t.k.running.Add(1)
 	go func() {
 		defer t.k.running.Done()
+		if t.k.limit != nil {
+			// What the CPU uses is what its thread does (cpulimit.go).
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+		}
 		t.run(t.newStack(fn))
 	}()
 }

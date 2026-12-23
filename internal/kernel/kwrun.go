@@ -53,6 +53,14 @@ func slotFunc[T any](m *base.Module, slot int, name string) (T, error) {
 // takeGuestCPU puts the host's functions into the slots of the table of
 // c's instance.
 func takeGuestCPU(c *vcpu) (*guestCPU, error) {
+	g, err := newGuestCPU(c)
+	if err == nil && c.k.limit != nil {
+		limitUserCode(c)
+	}
+	return g, err
+}
+
+func newGuestCPU(c *vcpu) (*guestCPU, error) {
 	k, m := c.k, c.mod
 	g := &guestCPU{k: k}
 	var err error

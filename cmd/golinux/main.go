@@ -233,6 +233,7 @@ func run(args []string) int {
 	workdir := flags.String("w", "", "working directory (default: the image's)")
 	user := flags.String("u", "", "user (default: the image's)")
 	memory := flags.Uint64("m", 512, "memory of the machine in MiB")
+	cpus := flags.Float64("cpus", 1, fmt.Sprintf("processor time of the machine, in processors, up to %d: 1.5 is two processors that may run 1.5 processors' time together", linux.MaxCPUs))
 	entrypoint := flags.String("entrypoint", "", "run this program instead of the image's entrypoint")
 	terminal := flags.Bool("t", false, "run the program on a terminal, for a shell or another program that is used by hand")
 	flags.Bool("i", false, "accepted for docker's sake: the program always has this process's standard input")
@@ -252,7 +253,7 @@ func run(args []string) int {
 
 	config := linux.Config{
 		Process: linux.ProcessConfig{Env: env, WorkDir: *workdir, User: *user},
-		Limits:  linux.Limits{MemoryBytes: *memory << 20},
+		Limits:  linux.Limits{MemoryBytes: *memory << 20, CPUs: *cpus},
 	}
 	for _, spec := range allow {
 		rule, err := allowRule(spec)

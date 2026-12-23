@@ -37,7 +37,7 @@ func TestConsoleEndsWithAKernelPanic(t *testing.T) {
 }
 
 // What console cannot boot it says, and ends with 1: too little
-// memory, an image that is not there or is no disk.
+// memory, too many processors, an image that is not there or is no disk.
 func TestConsoleRefusesWhatItCannotBoot(t *testing.T) {
 	notADisk := filepath.Join(t.TempDir(), "not-a-disk")
 	if err := os.WriteFile(notADisk, []byte("not a multiple of a sector\n"), 0o644); err != nil {
@@ -45,6 +45,7 @@ func TestConsoleRefusesWhatItCannotBoot(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"-mem", "1"},
+		{"-cpus", "17"},
 		{"-image", filepath.Join(t.TempDir(), "missing.img")},
 		{"-image", notADisk},
 	} {

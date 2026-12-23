@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	stdnet "net"
 	"os"
 	"sync"
@@ -82,7 +83,8 @@ type CPUConfig struct {
 	// host, if at all. The zero value, NoJIT, interprets it.
 	JIT JIT
 	// Count is how many processors the guest has, from 1 to MaxCPUs; 0
-	// is one. Each runs on a goroutine of its own, so a guest with
+	// is as many as Limits.CPUs takes (two for 1.5), or one without that
+	// limit. Each runs on a goroutine of its own, so a guest with
 	// several runs that many of its threads and processes at once on the
 	// host's cores (as many as GOMAXPROCS lets run). The kernel brings
 	// the processors after the first up shortly after boot, and each
@@ -238,6 +240,24 @@ type Limits struct {
 	// default overcommit policy, New refuses a size above the host's RAM
 	// and swap.
 	MemoryBytes uint64
+	// CPUs is how much of the host's processor time the machine's
+	// processors may use together, in processors: 1.5 is 150 ms in every
+	// 100 ms, as docker's --cpus=1.5 is. It is from MinCPUs to MaxCPUs;
+	// zero is no limit. The number of processors the guest sees is
+	// CPU.Count, which is this rounded up unless it is set; a limit of
+	// that many or more limits nothing. The host holds the limit: a guest
+	// that has used more is stopped until the time is made up for, so it
+	// may run past the limit for a moment and keeps to it over a longer
+	// while. What counts is the time of the threads that run the guest,
+	// the boot and the guest's kernel included, and not time they wait.
+	// What the host does beside it (the machine's network connections, the
+	// Config's Programs, the Go scheduler's and collector's work on other
+	// threads) does not count. A restored machine has the limit of its own
+	// Config, not the saved machine's. On a system other than Linux,
+	// macOS, iOS, Windows and FreeBSD, New refuses a limit below the
+	// number of processors; on Windows, which counts a thread's time in
+	// steps of some 16 ms, the limit is less exact.
+	CPUs float64
 	// ExecTimeout, if non-zero, bounds the wall-clock time of one Exec or
 	// Cmd.Run: a program still running at the deadline is hung up.
 	ExecTimeout time.Duration
@@ -249,6 +269,9 @@ type Limits struct {
 	// process over the limit ends with exit code 126.
 	MaxHostPrograms int
 }
+
+// MinCPUs is the least Limits.CPUs can be: a hundredth of a processor.
+const MinCPUs = 0.01
 
 // DefaultMemoryBytes is the RAM of a machine whose Config sets none.
 const DefaultMemoryBytes = 256 << 20
@@ -392,11 +415,21 @@ func boot(config Config, snapshot *Snapshot, carrier func(*netrule.Access, egres
 	if config.CPU.Count < 0 || config.CPU.Count > MaxCPUs {
 		return nil, fmt.Errorf("linux: CPUConfig.Count %d is not 1 to %d", config.CPU.Count, MaxCPUs)
 	}
+	// (Written so that a NaN is refused.)
+	if cpus := config.Limits.CPUs; cpus != 0 && !(cpus >= MinCPUs && cpus <= MaxCPUs) {
+		return nil, fmt.Errorf("linux: Limits.CPUs %g is not %g to %d", cpus, MinCPUs, MaxCPUs)
+	}
+	// A restored machine has its snapshot's processors by default.
+	count := config.CPU.Count
+	if count == 0 && snapshot == nil {
+		count = int(math.Ceil(config.Limits.CPUs))
+	}
 	cfg := kernel.Config{
 		MemoryBytes:        config.Limits.MemoryBytes,
 		JIT:                config.CPU.JIT == RegionJIT,
 		BasicBlockJIT:      config.CPU.JIT == BasicBlockJIT,
-		CPUs:               config.CPU.Count,
+		CPUs:               count,
+		CPULimit:           config.Limits.CPUs,
 		RandomizeAddresses: config.System.RandomizeAddresses,
 	}
 	if cfg.MemoryBytes == 0 && snapshot == nil {

@@ -252,11 +252,13 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// NCPU is as many processors as a container can use at once: the
+	// host's, up to the most a machine has.
 	return reply(w, http.StatusOK, map[string]any{
 		"ID": "go-linux", "Name": "go-linux", "ServerVersion": "go-linux",
 		"Containers": total, "ContainersRunning": running, "ContainersStopped": total - running,
 		"Images": len(images), "OSType": "linux", "Architecture": "aarch64", "OperatingSystem": "go-linux",
-		"NCPU": 1, "MemTotal": s.opts.MemoryBytes, "Driver": "erofs",
+		"NCPU": min(runtime.NumCPU(), linux.MaxCPUs), "MemTotal": s.opts.MemoryBytes, "Driver": "erofs",
 	})
 }
 

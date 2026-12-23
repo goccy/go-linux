@@ -45,6 +45,7 @@ type vcpu struct {
 	tasks *tasks
 	jit   *jitHost
 	guest *guestCPU
+	use   cpuUse
 }
 
 func newVCPU(k *Kernel, n int) *vcpu {
@@ -150,7 +151,7 @@ func instantiateCPU(k *Kernel, c *vcpu) (mod *base.Module, err error) {
 			mod, err = nil, fmt.Errorf("cannot make the CPU's instance: %v", r)
 		}
 	}()
-	mod = linuxwasm2go.NewWithMemory(k.wasi, env{}, &devices{k: k, c: c}, k.mod.Memory, k.mod.MemSize.Load())
+	mod = linuxwasm2go.NewWithMemory(c.wasiImports(), env{}, &devices{k: k, c: c}, k.mod.Memory, k.mod.MemSize.Load())
 	mod.MaxMem = k.mod.MaxMem
 	base.JoinAgent(k.mod, mod)
 	return mod, nil
