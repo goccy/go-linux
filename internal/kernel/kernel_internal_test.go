@@ -82,9 +82,11 @@ func TestSwitchAfterTheEndUnwinds(t *testing.T) {
 }
 
 // maxMemoryBytes is the maximum the module's memory declares, which an
-// instance made without a limit of its own states; a machine's instance
-// has its memory size as its limit, and reserves address space for no
-// more.
+// instance on a longer memory states; a machine's instance has its memory
+// size as its limit, and reserves address space for no more. The longer
+// memory is a mapping, which takes address space only: a constructor that
+// allocates would commit the whole maximum, as the memory is shared, and
+// Linux refuses that on a host with less RAM.
 func TestMaxMemoryBytesIsTheModules(t *testing.T) {
 	k, size, err := newKernelBase(Config{MemoryBytes: 128 << 20})
 	if err != nil {
@@ -98,8 +100,23 @@ func TestMaxMemoryBytesIsTheModules(t *testing.T) {
 	if mod.MaxMem != size {
 		t.Errorf("the machine's memory may grow to %d bytes, want its size, %d", mod.MaxMem, size)
 	}
-	whole := linuxwasm2go.NewWithWASIReserve(k.wasi, env{}, &devices{k: k, c: k.cpus[0]}, 0)
-	defer linuxwasm2go.ReleaseMemory(whole)
+	if strconv.IntSize < 64 {
+		t.Skip("this host has no address space for the module's maximum")
+	}
+	longer := uint64(maxMemoryBytes + pageSize)
+	mem, err := base.MapMemory(int(longer))
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := base.UnmapMemory(mem); err != nil {
+			t.Error(err)
+		}
+	}()
+	whole := linuxwasm2go.NewWithMemory(k.wasi, env{}, &devices{k: k, c: k.cpus[0]}, mem, linuxwasm2go.InitialMemoryBytes)
 	if whole.MaxMem != maxMemoryBytes {
 		t.Errorf("the module's memory may grow to %d bytes; maxMemoryBytes is %d", whole.MaxMem, uint64(maxMemoryBytes))
 	}
