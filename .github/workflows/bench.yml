@@ -54,13 +54,23 @@ jobs:
         run: go test -count=1 ./internal/translate/ && go test -count=1 -run TranslatedCodeMatchesKwemu ./internal/kernel/
       - name: Build golinux
         run: go build -o golinux ./cmd/golinux
-      # The images as files, so that no registry is asked while timing.
+      # The images as files, so that no registry is asked while timing. A
+      # pull that fails is tried again after a wait, up to 5 times: the
+      # registry's rate limit (toomanyrequests) has refused some.
       - name: Save the images
         env:
           DOTNET: ${{ inputs.dotnet && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
         run: |
           save() {
-            docker pull -q --platform linux/arm64 "$1" >/dev/null
+            for try in 1 2 3 4 5; do
+              if docker pull -q --platform linux/arm64 "$1" >/dev/null; then
+                break
+              fi
+              if [ "$try" = 5 ]; then
+                return 1
+              fi
+              sleep $((try * 30))
+            done
             docker save --platform linux/arm64 -o "$2" "$1"
           }
           save public.ecr.aws/docker/library/alpine:3.22 alpine.tar
