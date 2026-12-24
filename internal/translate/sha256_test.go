@@ -126,9 +126,11 @@ func TestSHA256Instructions(t *testing.T) {
 // The translations with the SHA extensions verify, on any host
 // (translating and verifying runs none of them).
 func TestX86SHA256TranslationsVerify(t *testing.T) {
-	sha, ssse3, sse41 := x86SHA, x86SSSE3, x86SSE41
-	defer func() { x86SHA, x86SSSE3, x86SSE41 = sha, ssse3, sse41 }()
-	x86SHA, x86SSSE3, x86SSE41 = true, true, true
+	sha, ssse3, sse41, isa := x86SHA, x86SSSE3, x86SSE41, hostISA
+	defer func() { x86SHA, x86SSSE3, x86SSE41, hostISA = sha, ssse3, sse41, isa }()
+	// SHA2 among the host's features too: an arm64 host's may not have
+	// it (Windows reports no such feature).
+	x86SHA, x86SSSE3, x86SSE41, hostISA = true, true, true, hostISA|ISASHA2
 	var words []uint32
 	for _, i := range sha256Program {
 		words = append(words, i.word)
