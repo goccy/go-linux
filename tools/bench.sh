@@ -14,9 +14,10 @@
 # timed too.
 #
 # With OPENSSL=1, OpenSSL's hashes and AES-GCM (openssl speed, which
-# times itself) are measured in the alpine image, one machine per JIT,
-# once: with the instructions of the features the guest's CPU reports
-# (SHA1, SHA2, SHA512, AES, PMULL), and without them (OPENSSL_armcap=0).
+# times itself by the clock) are measured in the alpine image, one
+# machine per JIT, once: with the instructions of every feature the
+# guest's CPU reports (SHA1, SHA2, SHA512, AES, PMULL), and with NEON
+# alone (OPENSSL_armcap=1).
 # The machine installs openssl from Alpine's repository first: it needs
 # the network.
 #
@@ -103,14 +104,16 @@ print("%.3f" % t)'
 fi
 
 if [ -n "${OPENSSL:-}" ]; then
-  # Each line: the speed in MB/s of 16 KiB blocks, of each algorithm
-  # with the CPU's features and then without. (An empty OPENSSL_armcap
-  # would be read as 0: it is set only for the second.) openssl's
-  # progress and errors go to the standard error, the job's log.
+  # Each line: the speed in MB/s of 16 KiB blocks by the clock
+  # (-elapsed; by default openssl divides by the guest's CPU time), of
+  # each algorithm with the CPU's features and then with NEON alone
+  # (OPENSSL_armcap=1; 0 would turn NEON off too, and an empty one is
+  # read as 0: it is set only for the second). openssl's progress and
+  # errors go to the standard error, the job's log.
   speed='apk add -q openssl >/dev/null || exit
-for cap in "" 0; do
+for cap in "" 1; do
   for a in sha256 sha1 sha512 aes-128-gcm; do
-    env ${cap:+OPENSSL_armcap=$cap} openssl speed -seconds 2 -bytes 16384 -evp $a |
+    env ${cap:+OPENSSL_armcap=$cap} openssl speed -elapsed -seconds 2 -bytes 16384 -evp $a |
       awk -v a=$a "\$1 == toupper(a) || \$1 == a { v = \$2 } END { if (v == \"\") exit 1; printf \"%.0f\\n\", v / 1000 }" || exit
   done
 done'
@@ -120,13 +123,13 @@ done'
     col[$k]=$("$GOLINUX" run --allow dl-cdn.alpinelinux.org -jit "${jits[$k]}" -m 1024 "$ALPINE" sh -c "$speed" | tr '\n' ' ')
   done
   echo
-  echo "MB/s of OpenSSL's \`openssl speed -evp\` of 16 KiB blocks, with the CPU's SHA and AES instructions and without them (\`OPENSSL_armcap=0\`):"
+  echo "MB/s of OpenSSL's \`openssl speed -elapsed -evp\` of 16 KiB blocks, with the CPU's SHA, AES and PMULL instructions and with NEON alone (\`OPENSSL_armcap=1\`):"
   echo
   echo "$header"
   echo "$rule"
   for i in 0 1; do
     for o in "${!onames[@]}"; do
-      if [ "$i" = 0 ]; then row="| ${onames[$o]} |"; else row="| ${onames[$o]}, without |"; fi
+      if [ "$i" = 0 ]; then row="| ${onames[$o]} |"; else row="| ${onames[$o]}, NEON alone |"; fi
       for k in "${!jits[@]}"; do
         read -r -a v <<<"${col[$k]}"
         row+=" ${v[$((i * ${#onames[@]} + o))]} |"
