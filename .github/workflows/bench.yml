@@ -71,6 +71,7 @@ jobs:
           GOLINUX: ./golinux
           ALPINE: alpine.tar
           PYTHON: python.tar
+          OPENSSL: 1
           DOTNET: ${{ inputs.dotnet && 'dotnet.tar' || '' }}
           JITS: ${{ matrix.jits }}
           ROUNDS: 3
