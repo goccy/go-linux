@@ -390,6 +390,31 @@ body:
 	mrs	x12, id_aa64isar0_el1		// kwemu's: the features enabled
 	DUMP
 
+	// ---- CNTVCT_EL0: the instructions retired between two reads ----
+	// The count itself differs from run to run; what retired between
+	// reads does not.
+	mrs	x0, cntvct_el0
+	nop
+	mrs	x1, cntvct_el0		// in the same block
+	cbz	xzr, 1f
+	nop
+1:	mrs	x24, cntvct_el0		// past a branch within the block, homeless
+	b	2f
+	nop
+2:	mrs	x2, cntvct_el0		// in another block
+	mov	x16, #4
+3:	mrs	x3, cntvct_el0		// in a loop
+	subs	x16, x16, #1
+	b.ne	3b
+	mrs	x26, cntvct_el0
+	sub	x1, x1, x0
+	sub	x24, x24, x0
+	sub	x2, x2, x0
+	sub	x3, x3, x0
+	sub	x26, x26, x0
+	mov	x0, #0
+	DUMP
+
 	// ---- FPCR and FPSR by MRS and MSR: only the bits kwemu keeps ----
 	mrs	x19, fpcr
 	mrs	x20, fpsr

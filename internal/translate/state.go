@@ -99,6 +99,12 @@ const (
 	// put to be loaded.
 	miscMXCSRSave
 	miscMXCSRTmp
+	// miscCounter is CNTVCT_EL0 plus the budget, which Run gives each
+	// entry: struct kw_cpu's icount (the instructions this CPU retired
+	// before the entry) plus the budget the entry starts with. An MRS of
+	// CNTVCT_EL0 subtracts the budget and what the block charged of
+	// instructions it has not retired yet. Blocks only load it.
+	miscCounter
 	miscCount = 32
 )
 

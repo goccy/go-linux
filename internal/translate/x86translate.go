@@ -390,6 +390,14 @@ func (b *xbuilder) prologue() {
 	b.later(func(b *xbuilder) { b.blockExit(stubBudget) })
 }
 
+// unretired is the arm64 translator's unretired.
+func (b *xbuilder) unretired() int {
+	if b.metered {
+		return 1
+	}
+	return b.n - b.k
+}
+
 // meter charges instruction k of a metered block: an exit through
 // stubBudget with its own address (a site of instruction k) when the
 // budget went negative.
@@ -568,6 +576,11 @@ func (b *xbuilder) insn(i insn) bool {
 				a.load(true, r9, memOf(xS, 8*miscVRegs))
 				a.load(false, rcx, fpField(i.sys))
 				a.aluRR(false, aluOr, rax, rcx)
+			case sysCounter:
+				// As the arm64 translator's (miscCounter).
+				a.load(true, rax, memOf(xS, 8*miscCounter))
+				a.aluRR(true, aluSub, rax, xBudget)
+				a.aluRI(true, aluSub, rax, int32(b.unretired()))
 			}
 			b.set(i.rt, false, true, rax)
 		}

@@ -405,9 +405,9 @@ and compile code the guest chooses.
   each instruction is translated to x86-64 code, vector ones to SSE or
   to general registers: on a GitHub runner (AMD EPYC 7763) a shell loop
   ran 4.9 times as fast, `sha256sum` 3.1 times and `gzip` 6.3 times.
-  Every instruction the emulator runs is translated but the system
-  instructions without a fixed value (the counter `CNTVCT_EL0` among
-  them), the forms the architecture leaves unpredictable, which
+  Every instruction the emulator runs is translated but reads of the
+  ID registers that say which optional features the kernel enabled,
+  the forms the architecture leaves unpredictable, which
   compilers do not emit, on an amd64 host those whose x86-64
   counterparts its processor lacks (FMA, AES-NI, PCLMULQDQ), and on an
   arm64 host the optional ones its processor lacks (the cryptographic

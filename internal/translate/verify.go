@@ -54,8 +54,9 @@ import (
 //   - a value the guest may see (a guest register, the guest's memory,
 //     the pc an exit or dispatch takes) that is not a guest value:
 //     guest values are those loaded from guest registers, the guest's
-//     memory or NZCV, constants, and what copied instructions compute
-//     from guest values.
+//     memory or NZCV, constants, the counter word less the budget
+//     (CNTVCT_EL0: a count of instructions, never an address), and what
+//     copied instructions compute from guest values.
 //
 // The stubs (stubs_unix_arm64.go) are not code of a block: they are made once, by
 // fixed code, and tested on their own.
@@ -1033,6 +1034,23 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return nil, nil
 	}
 
+	// CNTVCT_EL0 (translate.go, sysCounter): SUB Xd, Xn, x26 of the
+	// counter word (a guest value) less the budget: a count of
+	// instructions, which the guest may see. No other instruction
+	// reads the budget into a register.
+	if w&0xfffffc00 == 0xcb000000|uint32(regBudget)<<16 {
+		d, n := w&31, bits(w, 9, 5)
+		if r.get(uint32(regBudget)).k != kBudget || n == 31 || !isGuest(n) || forbidden(n) || !writable(d) {
+			return nil, v.fail(i, "a subtraction of the budget other than CNTVCT_EL0's")
+		}
+		x := guest
+		if d == uint32(t0) {
+			x.ver = int32(i)
+		}
+		r.set(d, x)
+		return all(r), nil
+	}
+
 	// A copied data-processing instruction.
 	d := decode(w)
 	if d.op != opCopy {
@@ -1086,10 +1104,11 @@ func (v *verifier) stateAccess(i int, r regs, all func(regs) []edge) ([]edge, er
 		return nil, v.fail(i, "an access of the state that is not a 64-bit load or store")
 	}
 	guestSlot := off >= slot(0) && off <= slot(guestSP) && off%8 == 0
-	// TPIDR_EL0 and the exclusive monitor hold guest values.
+	// TPIDR_EL0 and the exclusive monitor hold guest values; so does the
+	// counter word (CNTVCT_EL0 plus the budget), which blocks only load.
 	tpidr := off == 8*miscTPIDR || off == 8*miscResvAddr || off == 8*miscResvSize
 	switch {
-	case load && (guestSlot || tpidr):
+	case load && (guestSlot || tpidr || off == 8*miscCounter):
 		if !isHome(t) && !isScratch(t) {
 			return nil, v.fail(i, "a load into a register blocks may not write")
 		}

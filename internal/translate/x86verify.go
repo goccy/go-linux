@@ -23,13 +23,16 @@ import (
 //     entry's page (a guest page, or 0) and o < 4096: the access stays in
 //     it and the few bytes after it.
 //   - The state (r15) is read only at the guest's registers, NZCV, TPIDR,
-//     the exclusive monitor, the interrupt word's address, the address
-//     of the guest's V registers and the TLB, and written only at the
-//     guest's registers, NZCV, TPIDR and the exclusive monitor, with
-//     guest values; the V registers (512 bytes at that address) are read
-//     and written with guest values only. No host value
-//     (r15, r14, a TLB page, a code address) reaches a guest register,
-//     the guest's memory or a guest computation.
+//     the exclusive monitor, the counter word (miscCounter), the
+//     interrupt word's address, the address of the guest's V registers
+//     and the TLB, and written only at the guest's registers, NZCV,
+//     TPIDR and the exclusive monitor, with guest values; the V
+//     registers (512 bytes at that address) are read and written with
+//     guest values only. No host value (r15, r14, a TLB page, a code
+//     address) reaches a guest register, the guest's memory or a guest
+//     computation, but for CNTVCT_EL0's SUB of r14 from the counter word:
+//     a count of instructions, never an address, whose flags are the
+//     runtime's.
 //   - r15, rsp, rbp, rbx, r12 and r13 are never written; r14 only by the
 //     charge of the budget (the first instruction, and each meter) and
 //     refunds, which give back less than the charge on any path; every
@@ -657,6 +660,20 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			clobber()
 			return v.wrote(k, &r, i.rm, x, all)
 		}
+		if i.reg == xBudget {
+			// CNTVCT_EL0 (x86translate.go, sysCounter): SUB rm, r14 of
+			// the counter word less the budget, a count of
+			// instructions; the flags are of the budget's.
+			if aluOp(i.sub) != aluSub || !i.w || i.rm == xBudget || get(xBudget).k != xkBudget {
+				return nil, v.fail(k, "an operation on the budget other than CNTVCT_EL0's subtraction")
+			}
+			if err := guestIn(i.rm); err != nil {
+				return nil, err
+			}
+			clobber()
+			r.f = xflags{k: fRuntime}
+			return v.wrote(k, &r, i.rm, fresh(), all)
+		}
 		if err := guestIn(i.rm, i.reg); err != nil {
 			return nil, err
 		}
@@ -998,6 +1015,9 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 	guest := xval{k: xkGuest, ver: int32(k)}
 	switch {
 	case i.op == xLoad && guestField(m):
+		return v.wrote(k, r, i.reg, guest, all)
+	case i.op == xLoad && i.w && stateField(m, miscCounter):
+		// CNTVCT_EL0 plus the budget (x86translate.go, sysCounter).
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscVRegs):
 		return v.wrote(k, r, i.reg, xval{k: xkVRegs, ver: -1}, all)

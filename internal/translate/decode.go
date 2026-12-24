@@ -110,6 +110,9 @@ const (
 	sysConst // a register kwemu gives a fixed value (CTR_EL0, DCZID_EL0)
 	sysFPCR  // FPCR, in struct kw_regs
 	sysFPSR  // FPSR, in struct kw_regs
+	// sysCounter is CNTVCT_EL0, read only: kwemu's, the instructions this
+	// CPU retired before the MRS (miscCounter).
+	sysCounter
 )
 
 // Values kwemu gives EL0 (src/a64/branch.zig).
@@ -123,7 +126,7 @@ const (
 // (its sysreg and idReg): TPIDRRO_EL0, CNTFRQ_EL0, MIDR_EL1, MPIDR_EL1,
 // REVIDR_EL1 and the ID space Linux emulates (CRn 0, CRm 2-15), but for
 // ID_AA64ISAR0_EL1 and ID_AA64ISAR1_EL1, which say what the kernel
-// enabled, and CNTVCT_EL0, the instructions retired so far: kwemu's.
+// enabled: kwemu's.
 func kwemuConstReg(op1, crn, crm, op2 uint32) (uint64, bool) {
 	if op1 == 0 && crn == 0 && crm >= 2 {
 		switch [2]uint32{crm, op2} {
@@ -643,6 +646,8 @@ func decodeSystem(i *insn) {
 			r, i.constVal = sysConst, kwemuCTR
 		case l == 1 && op1 == 3 && crn == 0 && crm == 0 && op2 == 7:
 			r, i.constVal = sysConst, kwemuDCZID
+		case l == 1 && op1 == 3 && crn == 14 && crm == 0 && op2 == 2:
+			r = sysCounter
 		case l == 1:
 			v, ok := kwemuConstReg(op1, crn, crm, op2)
 			if !ok {

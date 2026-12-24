@@ -54,6 +54,11 @@ func (a *asm) addReg(d, n, m reg, shift uint32) {
 	a.emit(0x8b000000 | uint32(m)<<16 | shift<<10 | uint32(n)<<5 | uint32(d))
 }
 
+// subReg emits SUB Xd, Xn, Xm.
+func (a *asm) subReg(d, n, m reg) {
+	a.emit(0xcb000000 | uint32(m)<<16 | uint32(n)<<5 | uint32(d))
+}
+
 // eorLSR emits EOR Xd, Xn, Xm, LSR #shift.
 func (a *asm) eorLSR(d, n, m reg, shift uint32) {
 	a.emit(0xca400000 | uint32(m)<<16 | shift<<10 | uint32(n)<<5 | uint32(d))

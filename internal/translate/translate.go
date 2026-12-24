@@ -407,6 +407,18 @@ func (b *builder) prologue() {
 	b.later(func(b *builder) { b.blockExit(stubBudget) })
 }
 
+// unretired is how many instructions the budget was charged for that
+// have not retired at the current instruction: it and those after it in
+// the block (the block charged them all; a branch within the block
+// gives back those it skips), or the current one alone in a metered
+// block, whose meter charged it.
+func (b *builder) unretired() int {
+	if b.metered {
+		return 1
+	}
+	return b.n - b.k
+}
+
 // meter charges instruction k of a metered block: an exit through
 // stubBudget with its own address (a site of instruction k) when the
 // budget went negative.
@@ -506,6 +518,10 @@ func (b *builder) insn(i insn) bool {
 				b.a.mrsFPCR(r) // the guest's while translated code runs
 			case sysFPSR:
 				b.a.mrsFPSR(r)
+			case sysCounter:
+				b.a.ldrImm(3, r, regS, 8*miscCounter)
+				b.a.subReg(r, r, regBudget)
+				b.a.subImm(r, r, uint64(b.unretired()))
 			}
 			b.store(i.rt, r)
 		}

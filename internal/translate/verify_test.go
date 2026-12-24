@@ -112,6 +112,7 @@ var templates = []struct{ fixed, mask uint32 }{
 	{0xd4000001, 0xffe0001f}, // SVC
 	{0xd53bd040, 0xffffffe0}, // MRS TPIDR_EL0
 	{0xd51bd040, 0xffffffe0}, // MSR TPIDR_EL0
+	{0xd53be040, 0xffffffe0}, // MRS CNTVCT_EL0
 	{0xd50b7420, 0xffffffe0}, // DC ZVA
 	{0x10000000, 0x1f000000}, // ADR, ADRP
 	{0x0e000c00, 0xbfe0fc00}, // DUP (general)

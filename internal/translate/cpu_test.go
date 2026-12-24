@@ -1618,3 +1618,106 @@ func TestStatsAddAddsEveryCounter(t *testing.T) {
 		}
 	}
 }
+
+// An MRS of CNTVCT_EL0 reads the instructions the CPU retired before
+// it, as kwemu's does: in a block, after a branch within it that skips
+// an instruction, into a register that lives in the state, after a
+// branch to another block, in a loop, and after a TLB miss and an
+// exclusive pair; and the same wherever the budget ends, so that a
+// metered block reads it too.
+func TestCounterReads(t *testing.T) {
+	le := binary.LittleEndian
+	const va, data, icount = 0x400000, 0x600000, 1000
+	const nop, svc = 0xd503201f, 0xd4000001
+	mrs := func(rt uint32) uint32 { return 0xd53be040 | rt } // MRS Xt, CNTVCT_EL0
+	for _, c := range []struct {
+		name string
+		code []uint32
+		x6   uint64
+		want map[int]uint64 // register: instructions retired before its read
+		n    uint64         // instructions retired in all
+	}{
+		{
+			name: "straight, branches",
+			code: []uint32{
+				mrs(0),     // 0
+				nop,        // 1
+				mrs(1),     // 2
+				0xb4000045, // 3: cbz x5, 5
+				nop,        // 4 (skipped)
+				mrs(24),    // 5: x24 lives in the state
+				0x14000002, // 6: b 8
+				nop,        // 7
+				mrs(2),     // 8
+				mrs(26),    // 9
+				svc,        // 10
+			},
+			want: map[int]uint64{0: 0, 1: 2, 24: 4, 2: 6, 26: 7},
+			n:    9,
+		},
+		{
+			name: "loop",
+			code: []uint32{
+				mrs(3),     // 0
+				0xf10004c6, // 1: subs x6, x6, #1
+				0x54ffffc1, // 2: b.ne 0
+				mrs(4),     // 3
+				svc,        // 4
+			},
+			x6:   3,
+			want: map[int]uint64{3: 6, 4: 9},
+			n:    11,
+		},
+		{
+			name: "a TLB miss and an exclusive pair between reads",
+			code: []uint32{
+				mrs(0),     // 0
+				0xf9400041, // 1: ldr x1, [x2] (a TLB miss the first time)
+				mrs(3),     // 2
+				0xc85f7c44, // 3: ldxr x4, [x2]
+				0xc8057c44, // 4: stxr w5, x4, [x2]
+				mrs(7),     // 5
+				svc,        // 6
+			},
+			want: map[int]uint64{0: 0, 3: 2, 7: 5},
+			n:    7,
+		},
+	} {
+		for budget := uint64(1); budget <= c.n+1; budget++ {
+			m := newMachine(t)
+			p, d := m.page(), m.page()
+			m.put(p, c.code...)
+			m.mapPage(va, p, pteR|pteX)
+			m.mapPage(data, d, pteR|pteW)
+			le.PutUint64(m.mem[testRegs+8*2:], data)
+			for k := range c.code {
+				m.hot(va + 4*uint64(k)) // wherever the budget leaves the guest
+			}
+			le.PutUint64(m.mem[testRegs+8*6:], c.x6)
+			le.PutUint64(m.mem[testCPU+cpuICount:], icount)
+			le.PutUint64(m.mem[testRegs+regsPC:], va)
+			le.PutUint64(m.mem[testCPU+cpuBudget:], budget)
+			ev := m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 {
+				t.Fatalf("%s, budget %d: kwemu asked at %#x", c.name, budget, le.Uint64(m.mem[testRegs+regsPC:]))
+				return 0
+			}, func() {})
+			if ev == evBudget {
+				ev = m.run(le.Uint64(m.mem[testRegs+regsPC:]))
+			}
+			if ev != evSyscall {
+				t.Fatalf("%s, budget %d: event %d", c.name, budget, ev)
+			}
+			for g, w := range c.want {
+				if got := m.reg(g); got != icount+w {
+					t.Errorf("%s, budget %d: x%d = %d, want %d", c.name, budget, g, got, icount+w)
+				}
+			}
+			if n := le.Uint64(m.mem[testCPU+cpuICount:]); n != icount+c.n {
+				t.Errorf("%s, budget %d: instructions %d, want %d", c.name, budget, n, icount+c.n)
+			}
+			if st := m.cpu.Stats(); st.Kwemu != 0 || st.Refused != 0 {
+				t.Errorf("%s, budget %d: %+v", c.name, budget, st)
+			}
+		}
+	}
+}

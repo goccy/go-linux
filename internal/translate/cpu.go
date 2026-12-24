@@ -408,6 +408,7 @@ func (c *CPU) Run(mem []byte, cpu, regs uint64, kwemu func() uint32, yield func(
 				b = m
 			}
 		}
+		c.st.misc[miscCounter] = c.le64(cpu+cpuICount) + lim
 		rest := c.arena.run(c.code(b), c.st, int64(lim))
 		reason := c.st.misc[miscReason]
 		pc := c.st.misc[miscPC]
