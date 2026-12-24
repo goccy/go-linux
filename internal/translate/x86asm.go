@@ -566,6 +566,35 @@ func (a *xasm) rounds(double bool, d, s xreg, mode uint8) {
 	a.byte1(mode)
 }
 
+// The SHA extensions' SHA256 instructions (NP 0F 38 op).
+const (
+	shaRNDS2 = 0xcb // d = two rounds of the state d (CDGH), s (ABEF) with the words of XMM0
+	shaMSG1  = 0xcc // d + sigma0 of the next words, the fourth s's word 0
+	shaMSG2  = 0xcd // d + sigma1 of the words before, s's 2-3 the first
+)
+
+// sha emits d = op(d, s) of the SHA extensions.
+func (a *xasm) sha(op byte, d, s xreg) { a.xmmOp(0, false, []byte{0x38, op}, d, s) }
+
+// pshufd: d = the 32-bit words of s picked by the four 2-bit fields of
+// imm, word 0's first.
+func (a *xasm) pshufd(d, s xreg, imm uint8) {
+	a.xmmOp(0x66, false, []byte{0x70}, d, s)
+	a.byte1(imm)
+}
+
+// palignr (SSSE3): d = the 16 bytes from byte n of s:d (s the low 16).
+func (a *xasm) palignr(d, s xreg, n uint8) {
+	a.xmmOp(0x66, false, []byte{0x3a, 0x0f}, d, s)
+	a.byte1(n)
+}
+
+// pblendw (SSE4.1): d's 16-bit words where imm's bit is set taken from s.
+func (a *xasm) pblendw(d, s xreg, imm uint8) {
+	a.xmmOp(0x66, false, []byte{0x3a, 0x0e}, d, s)
+	a.byte1(imm)
+}
+
 // ldmxcsr / stmxcsr: MXCSR from or to the 32 bits at m.
 func (a *xasm) ldmxcsr(m mem) { a.xmmMem(0, false, []byte{0xae}, 2, m) }
 func (a *xasm) stmxcsr(m mem) { a.xmmMem(0, false, []byte{0xae}, 3, m) }

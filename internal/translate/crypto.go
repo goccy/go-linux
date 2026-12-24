@@ -6,8 +6,9 @@ package translate
 // PMULL2 (1Q from 1D). decodeCrypto accepts exactly the encodings kwemu
 // runs where their feature is enabled; the guest's features (needs) and
 // the host's (hostISA) decide whether one is translated. An arm64 host
-// copies them; an amd64 host computes AES with AES-NI and PMULL with
-// PCLMULQDQ, the rest in general registers (cryptoInsn).
+// copies them; an amd64 host computes AES with AES-NI, PMULL with
+// PCLMULQDQ, SHA256 with the SHA extensions where it has them (x86SHA),
+// the rest in general registers (cryptoInsn).
 
 // cryptoOp is a cryptographic instruction.
 type cryptoOp uint8
@@ -176,10 +177,75 @@ func (b *xbuilder) cryptoInsn(s cryptoSem) {
 	case crSHA1C, crSHA1P, crSHA1M:
 		b.sha1Hash(s)
 	case crSHA256H, crSHA256H2:
-		b.sha256Hash(s)
+		if x86SHA {
+			b.sha256HashSHA(s)
+		} else {
+			b.sha256Hash(s)
+		}
+	case crSHA256SU0, crSHA256SU1:
+		if x86SHA {
+			b.sha256ScheduleSHA(s)
+		} else {
+			b.cryptoLanes(s)
+		}
 	default:
 		b.cryptoLanes(s)
 	}
+}
+
+// sha256HashSHA is sha256Hash with the SHA extensions: SHA256RNDS2 runs
+// two rounds on the state as ABEF and CDGH (A in the top word), so the
+// guest's X = (a, b, c, d) and Y = (e, f, g, h) (a, e in word 0) are
+// shuffled into those, and back. After two rounds the old ABEF is the
+// new CDGH: the second SHA256RNDS2 takes it as CDGH, and after it the
+// state is its result (ABEF) and the first's (CDGH).
+func (b *xbuilder) sha256HashSHA(s cryptoSem) {
+	a := &b.a
+	xv, yv := s.rd, s.rn
+	if s.op == crSHA256H2 {
+		xv, yv = s.rn, s.rd
+	}
+	a.movdquLoad(1, vlo(xv))
+	a.movdquLoad(2, vlo(yv))
+	a.movdquLoad(0, vlo(s.rm))
+	a.pshufd(3, 1, 0xb1)  // (b, a, d, c)
+	a.pshufd(2, 2, 0x1b)  // (h, g, f, e)
+	a.movdqa(4, 3)        //
+	a.palignr(4, 2, 8)    // ABEF: (f, e, b, a)
+	a.pblendw(2, 3, 0xf0) // CDGH: (h, g, d, c)
+	a.sha(shaRNDS2, 2, 4) // rounds 1-2 with words 0-1: XMM2 = ABEF
+	a.pshufd(0, 0, 0x0e)  // words 2-3 into 0-1
+	a.sha(shaRNDS2, 4, 2) // rounds 3-4: XMM4 = ABEF, XMM2 is CDGH
+	a.pshufd(3, 4, 0x1b)  // (a, b, e, f)
+	a.pshufd(2, 2, 0xb1)  // (g, h, c, d)
+	if s.op == crSHA256H {
+		a.movdqa(1, 3)
+		a.pblendw(1, 2, 0xf0) // X: (a, b, c, d)
+		a.movdquStore(vlo(s.rd), 1)
+		return
+	}
+	a.palignr(2, 3, 8) // Y: (e, f, g, h)
+	a.movdquStore(vlo(s.rd), 2)
+}
+
+// sha256ScheduleSHA emits SHA256SU0 and SHA256SU1 with the SHA
+// extensions: SHA256SU0 is SHA256MSG1 of Vd and Vn; SHA256SU1 is
+// SHA256MSG2 of Vd plus T0 (m<31:0> : n<127:32>) and Vm.
+func (b *xbuilder) sha256ScheduleSHA(s cryptoSem) {
+	a := &b.a
+	a.movdquLoad(1, vlo(s.rd))
+	a.movdquLoad(2, vlo(s.rn))
+	if s.op == crSHA256SU0 {
+		a.sha(shaMSG1, 1, 2)
+		a.movdquStore(vlo(s.rd), 1)
+		return
+	}
+	a.movdquLoad(3, vlo(s.rm))
+	a.movdqa(0, 3)
+	a.palignr(0, 2, 4) // T0
+	a.p(pADDD, 0, 1)
+	a.sha(shaMSG2, 0, 3)
+	a.movdquStore(vlo(s.rd), 0)
 }
 
 // lane32, setLane32: element k (of 32 bits) of V register v, and to it.

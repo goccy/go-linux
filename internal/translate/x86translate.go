@@ -41,6 +41,13 @@ var x86SSSE3 bool
 // (crypto.go).
 var x86AES, x86PCLMUL bool
 
+// x86SHA: the host has the SHA extensions (SHA256RNDS2, SHA256MSG1,
+// SHA256MSG2) and the SSSE3 and SSE4.1 shuffles that put the guest's
+// words in their order (host_amd64.go), which SHA256H, SHA256H2,
+// SHA256SU0 and SHA256SU1 are computed with (crypto.go); elsewhere in
+// general registers.
+var x86SHA bool
+
 // x86Ref is a JMP or Jcc to a stub: the rel32 at at.
 type x86Ref struct {
 	at   int

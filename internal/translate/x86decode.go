@@ -518,8 +518,17 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	gen := none
 	shiftImm := false
 	var op3a byte // 66 0F 3A's opcode
+	var sha byte  // NP 0F 38's opcode
 	switch {
-	case prefix == 0x66 && (sseInt[op] || op == 0x6f): // 6F: MOVDQA xmm, xmm
+	case prefix == 0x66 && (sseInt[op] || op == 0x6f || op == 0x70): // 6F: MOVDQA xmm, xmm; 70: PSHUFD
+		i.op = xSSE
+	case prefix == 0 && op == 0x38:
+		// SHA256RNDS2, SHA256MSG1, SHA256MSG2 (the SHA extensions).
+		if !at(1) || !x86SHA || code[q] != shaRNDS2 && code[q] != shaMSG1 && code[q] != shaMSG2 {
+			return xinsn{}, false, true
+		}
+		sha = code[q]
+		q++
 		i.op = xSSE
 	case prefix == 0x66 && op == 0x38:
 		if !at(1) {
@@ -549,12 +558,17 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	case (prefix == 0 || prefix == 0x66) && (op == 0x2e || op == 0x2f):
 		i.op = xSSEFlags
 	case prefix == 0x66 && op == 0x3a:
-		// ROUNDSS, ROUNDSD (SSE4.1); PCLMULQDQ of the low or high halves.
+		// ROUNDSS, ROUNDSD, PBLENDW (SSE4.1); PALIGNR (SSSE3); PCLMULQDQ
+		// of the low or high halves.
 		switch {
 		case !at(1):
 			return i, false, true
-		case code[q] == 0x0a || code[q] == 0x0b:
+		case code[q] == 0x0a || code[q] == 0x0b || code[q] == 0x0e:
 			if !x86SSE41 {
+				return i, false, true
+			}
+		case code[q] == 0x0f:
+			if !x86SSSE3 {
 				return i, false, true
 			}
 		case code[q] == 0x44:
@@ -615,18 +629,21 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 		i.xread = 1 << rm
 	case i.op == xSSEFlags:
 		i.xread = 1<<reg | 1<<rm
-	case prefix == 0x66 && op == 0x6f:
+	case prefix == 0x66 && (op == 0x6f || op == 0x70):
 		i.xread, i.xwrite = 1<<rm, 1<<reg
+	case sha == shaRNDS2: // and XMM0, the words of the two rounds
+		i.xread, i.xwrite = 1<<reg|1<<rm|1, 1<<reg
 	default:
 		i.xread, i.xwrite = 1<<reg|1<<rm, 1<<reg
 	}
 	if i.op == xSSEToGen && gen == genRM {
 		i.reg = i.rm // the general register written
 	}
-	rounds := false
-	if op == 0x3a {
-		rounds = op3a != 0x44
-		if !at(1) || rounds && code[q] > 15 || !rounds && code[q] != 0x00 && code[q] != 0x11 {
+	rounds := op == 0x3a && (op3a == 0x0a || op3a == 0x0b)
+	if op == 0x3a || op == 0x70 {
+		// The immediate: ROUNDS's mode (0-15), PCLMULQDQ's halves (low
+		// or high of both), any for PSHUFD, PALIGNR and PBLENDW.
+		if !at(1) || rounds && code[q] > 15 || op3a == 0x44 && code[q] != 0x00 && code[q] != 0x11 {
 			return xinsn{}, false, true
 		}
 		q++
