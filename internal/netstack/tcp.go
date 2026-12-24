@@ -594,30 +594,28 @@ func (c *tcpConn) input(flags byte, seq, ack uint32, window uint16, payload []by
 	fin := flags&flagFIN != 0
 	needAck := false
 	if len(payload) > 0 || fin {
+		needAck = true
 		skip := int(seqDiff(c.rcvNxt, seq))
 		size := len(payload)
 		if fin {
 			size++
 		}
-		if skip < 0 || skip >= size {
-			c.ack()
-			return
-		}
-		data := payload[min(skip, len(payload)):]
-		if len(data) > 0 && !c.guestFin {
-			if borrowed {
-				data = append([]byte(nil), data...)
+		if skip >= 0 && skip < size {
+			data := payload[min(skip, len(payload)):]
+			if len(data) > 0 && !c.guestFin {
+				if borrowed {
+					data = append([]byte(nil), data...)
+				}
+				c.toHost = append(c.toHost, data)
+				c.buffered += len(data)
+				c.rcvNxt += uint32(len(data))
 			}
-			c.toHost = append(c.toHost, data)
-			c.buffered += len(data)
-			c.rcvNxt += uint32(len(data))
+			if fin && !c.guestFin {
+				c.guestFin = true
+				c.rcvNxt++
+			}
+			c.writeCond.Signal()
 		}
-		if fin && !c.guestFin {
-			c.guestFin = true
-			c.rcvNxt++
-		}
-		c.writeCond.Signal()
-		needAck = true
 	}
 	before := c.sndNxt
 	c.flush()
