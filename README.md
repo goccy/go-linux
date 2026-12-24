@@ -396,7 +396,7 @@ and compile code the guest chooses.
 
 - `BasicBlockJIT` translates each basic block of the guest's code
   (straight-line code up to a branch) once it has run four times, and
-  branches within a page are linked block to block. On an arm64 host,
+  direct branches are linked block to block. On an arm64 host,
   whose processor is the guest's, most instructions are copied, with
   their memory accesses checked against the guest's page tables: a shell
   loop ran 12.8 times as fast, `sort` 4.1 times, `sha256sum` 12 times,
@@ -410,10 +410,11 @@ and compile code the guest chooses.
   them), the forms the architecture leaves unpredictable, which
   compilers do not emit, on an amd64 host those whose x86-64
   counterparts its processor lacks (FMA, AES-NI, PCLMULQDQ), and on an
-  arm64 host whose FJCVTZS is not the architecture's, FJCVTZS. Each
-  translation is proved on its machine code before it runs: every memory
-  access goes
-  through a check of the guest's page tables with the right permission,
+  arm64 host the optional ones its processor lacks (the cryptographic
+  ones or the LSE atomics, for example), or FJCVTZS where the
+  processor's is not the architecture's. Each translation is proved on
+  its machine code before it runs: every memory access goes through a
+  check of the guest's page tables with the right permission,
   every branch stays in the block or goes to the runtime's entry points,
   and every loop charges the instruction budget. As with `RegionJIT`, a
   load or store stays inside the guest's memory even while the processor

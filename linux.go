@@ -144,28 +144,31 @@ const (
 	// conditional branches, up to an unconditional branch or 64
 	// instructions), and runs the guest's code from those translations;
 	// the processor interprets code that has run less, and the
-	// instructions the translator leaves to it (vector arithmetic, LSE
-	// atomics on a host without them, and other rare ones). On an arm64
-	// host most instructions are copied, with their memory accesses
-	// checked against the guest's page tables (through a TLB, and for
-	// accesses through the registers that hold long-lived pointers, the
-	// page the access before found), and branches within a page go from
-	// block to block; CPU-bound programs run about 4 to 13 times as
-	// fast, and starting one about 1.4 times. On an amd64 host the
-	// integer instructions, branches, loads and stores are translated to
-	// x86-64 code, with the same checks; floating-point arithmetic,
-	// atomics and exclusive accesses are interpreted there for now. Every translation is proved safe on its machine code before
-	// it runs (each memory access through a check of the guest's page
-	// tables with the right permission, each branch within the block or
-	// to the runtime's entry points, and a return to Go within a bounded
-	// time), and the processor interprets what is refused. As
-	// RegionJIT's code does, it keeps a load or store inside the guest's
-	// memory even while the processor speculates past a mispredicted
-	// check (Spectre variant 1): it adds its offset within a page to the
-	// host address of a page of the guest's memory (or of the unmapped
-	// page at address 0), reaching at most the few bytes just past it.
-	// Mispredicted branch targets (variant 2) are left to the
-	// processor's and the operating system's defenses.
+	// instructions the translator leaves to it: those the host's
+	// processor has no counterpart of (the optional ones an arm64 host
+	// lacks, such as the LSE atomics or the cryptographic ones; on amd64,
+	// those that need FMA, AES-NI or PCLMULQDQ where it lacks them), the
+	// system instructions without a fixed value, and other rare ones. On
+	// an arm64 host most instructions are copied, on an amd64 host each
+	// is translated to x86-64 code, floating-point, vector and atomic
+	// ones too. Memory accesses are checked against the guest's page
+	// tables (through a TLB, and on arm64, for accesses through the
+	// registers that hold long-lived pointers, the page the access before
+	// found), and direct branches go from block to block. CPU-bound
+	// programs run about 4 to 13 times as fast on an arm64 host (and
+	// starting one about 1.4 times), and about 3 to 6 times on an amd64
+	// one. Every translation is proved safe on its machine code before it
+	// runs (each memory access through a check of the guest's page tables
+	// with the right permission, each branch within the block or to the
+	// runtime's entry points, and a return to Go within a bounded time),
+	// and the processor interprets what is refused. As RegionJIT's code
+	// does, it keeps a load or store inside the guest's memory even while
+	// the processor speculates past a mispredicted check (Spectre
+	// variant 1): it adds its offset within a page to the host address of
+	// a page of the guest's memory (or of the unmapped page at address
+	// 0), reaching at most the few bytes just past it. Mispredicted
+	// branch targets (variant 2) are left to the processor's and the
+	// operating system's defenses.
 	BasicBlockJIT
 )
 
