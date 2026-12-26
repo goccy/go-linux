@@ -17,6 +17,7 @@ import mathbits "math/bits"
 //	x30       gxT3: scratch, and an operand's address
 //	x24, x25  the FS and GS bases
 //	x26       the RFLAGS bits that are no arithmetic flags (DF ...)
+//	x27       gxFPM: 0 if floating point may be translated (guestx86_vec.go)
 //	x16, x17  gxG0, gxG1: scratch of the rarer instructions
 //
 // # Flags
@@ -195,7 +196,20 @@ func (i *gxInsn) byteOr() uint32 {
 func (i *gxInsn) effect() (e gxEffect, ok bool) {
 	none := gxEffect{}
 	all := gxEffect{defs: flagsAll}
-	if i.locked || i.vex {
+	if v, ok := i.integer(); ok {
+		return i.memExit(gxEffect{uses: v.uses, defs: v.defs, exits: v.steps}), true
+	}
+	if i.locked {
+		return none, false
+	}
+	if v, ok := i.vector(); ok {
+		if v.sets {
+			e.defs = flagsAll
+		}
+		e.exits = v.fp || v.nan || v.steps
+		return i.memExit(e), true
+	}
+	if i.vex {
 		return none, false
 	}
 	if i.m == gxOF {
@@ -219,9 +233,6 @@ func (i *gxInsn) effect() (e gxEffect, ok bool) {
 	switch {
 	case op < 0x40: // ALU
 		if k := op >> 3; k == 2 || k == 3 { // ADC, SBB
-			if op&1 == 0 || i.size() == 16 {
-				return none, false
-			}
 			all.uses = flagCF
 		}
 		return i.memExit(all), true
@@ -235,16 +246,13 @@ func (i *gxInsn) effect() (e gxEffect, ok bool) {
 		return gxEffect{uses: flagsAll}, true
 	case op == 0x80, op == 0x81, op == 0x83:
 		if k := i.ext(); k == 2 || k == 3 {
-			if op == 0x80 || i.size() == 16 {
-				return none, false
-			}
 			all.uses = flagCF
 		}
 		return i.memExit(all), true
 	case op == 0x84, op == 0x85:
 		return i.memExit(all), true
-	case op == 0x86, op == 0x87: // of memory it is atomic
-		return none, !i.isMem
+	case op == 0x86, op == 0x87: // of memory it is atomic (integer)
+		return none, true
 	case op >= 0x88 && op <= 0x8b:
 		return i.memExit(none), true
 	case op == 0x8d:
@@ -314,18 +322,13 @@ func (i *gxInsn) effect() (e gxEffect, ok bool) {
 func (i *gxInsn) shiftEffect() (gxEffect, bool) {
 	size, k := i.byteOr(), i.ext()
 	rotate := k < 2
-	if k == 2 || k == 3 { // RCL, RCR
+	if k == 2 || k == 3 { // RCL, RCR: those integer does not have
 		return gxEffect{}, false
-	}
-	if i.op >= 0xd2 { // by CL: a count of 0 keeps the flags
-		return i.memExit(gxEffect{uses: flagsAll, defs: flagsAll}), size >= 32 && !i.isMem
 	}
 	n := i.gxShiftCount(size)
 	switch {
 	case n == 0:
-		return gxEffect{}, !i.isMem
-	case n >= size:
-		return gxEffect{}, false
+		return gxEffect{}, true
 	case rotate:
 		return i.memExit(gxEffect{defs: flagCF | flagOF}), true
 	}
@@ -357,16 +360,14 @@ func (i *gxInsn) effect0F() (e gxEffect, ok bool) {
 			return none, false
 		}
 		return i.memExit(gxEffect{defs: flagsAll}), true
-	case op == 0xa3, op == 0xab, op == 0xb3, op == 0xbb: // BT, BTS, BTR, BTC of a register
-		return gxEffect{defs: flagCF}, !i.isMem && i.size() != 16
-	case op == 0xba:
-		return i.memExit(gxEffect{defs: flagCF}), i.ext() >= 4 && i.size() != 16
+	case op == 0xba: // BT, BTS, BTR, BTC of an immediate
+		return i.memExit(gxEffect{defs: flagCF}), i.ext() >= 4
 	case op == 0xaf:
 		return i.memExit(gxEffect{defs: flagCF | flagOF}), true
 	case op == 0xb6, op == 0xb7, op == 0xbe, op == 0xbf:
 		return i.memExit(none), true
 	case op == 0xbc, op == 0xbd: // BSF, BSR: they change ZF alone
-		return i.memExit(gxEffect{uses: flagSZ, defs: flagSZ}), i.size() != 16
+		return i.memExit(gxEffect{uses: flagSZ, defs: flagSZ}), true
 	case op >= 0xc8 && op <= 0xcf:
 		return none, true
 	}
@@ -374,15 +375,16 @@ func (i *gxInsn) effect0F() (e gxEffect, ok bool) {
 }
 
 // lowerGX makes the translators' instructions of the x86 code at pc (code:
-// what follows it in its page), up to the first instruction it does not
+// what follows it, of which here bytes are in its page), those that start
+// in that page, up to the first instruction it does not
 // take, or one that ends a block, or where start says a block starts
 // already, and at most limit of them. all: every instruction may exit (a
 // metered block's).
-func lowerGX(pc uint64, code []byte, limit int, all bool, start func(pc uint64) bool) guestOps {
+func lowerGX(pc uint64, code []byte, here, limit int, all bool, start func(pc uint64) bool) guestOps {
 	var is [maxBlock]gxInsn
 	var es [maxBlock]gxEffect
 	n, at, sites := 0, 0, 0
-	for n < limit {
+	for n < limit && at < here {
 		if n > 0 && start != nil && start(pc+uint64(at)) {
 			break
 		}
@@ -453,8 +455,8 @@ func lowerGX(pc uint64, code []byte, limit int, all bool, start func(pc uint64) 
 		if !es[k].ends && (joins[k+1] || k+1 == n) {
 			l.canonicalize()
 		}
-		if l.bad {
-			return guestOps{}
+		if l.bad { // kwemu's: the block ends before it
+			return lowerGX(pc, code, here, k, all, start)
 		}
 		l.g.first = append(l.g.first, len(l.g.ops))
 	}
@@ -480,8 +482,9 @@ type gxLower struct {
 	pc, next uint64 // the instruction's address and the next one's
 	live     int    // the flags something may see after it
 	flags    gxFlags
-	// bad: an instruction that effect takes was not lowered, or into
-	// something decode does not know (a fault of this file).
+	// bad: an instruction that effect takes was lowered into something the
+	// host's translator does not take: a feature an amd64 host lacks (FMA,
+	// SSE4.1), or a fault of this file.
 	bad bool
 }
 
@@ -492,7 +495,7 @@ func (l *gxLower) op(i insn) { l.g.ops = append(l.g.ops, i) }
 // word appends the arm64 instruction w.
 func (l *gxLower) word(w uint32) {
 	i := decode(w)
-	if i.op == opFallback {
+	if i.op == opFallback || !host.takes(i) {
 		l.bad = true
 	}
 	l.op(i)
@@ -1200,16 +1203,7 @@ func (l *gxLower) aluToMem(kind, size uint32, a gxAddr, b gxSrc) {
 			l.constant(gxT1, uint64(b.imm))
 			b = gxSrc{r: gxT1}
 		}
-		if k := l.flags.kind; l.flags.shift() {
-			// CF of a shift: the bit shifted out last.
-			cf := l.flags.count - 1
-			if k == gxShl {
-				cf = l.flags.size - l.flags.count
-			}
-			l.extract(64, false, gxT2, gxArg, cf, 1)
-		} else {
-			l.carry(gxT2)
-		}
+		l.keptCarry(gxT2)
 		l.aluValue(map[uint32]uint32{aluKindAdc: aluKindAdd, aluKindSbb: aluKindSub}[kind], size, gxG1, gxT0, b)
 		l.addSub(size, kind == aluKindSbb, false, gxT2, gxG1, gxT2, 0)
 		l.store(size, gxT2, a)
@@ -1233,9 +1227,9 @@ func (l *gxLower) resultFlags(kind, size, a uint32, b gxSrc) {
 
 // incDec is INC or DEC.
 func (l *gxLower) incDec(i *gxInsn, size uint32, dec bool) {
-	kind, form := uint32(aluKindAdd), gxInc
+	kind := uint32(aluKindAdd)
 	if dec {
-		kind, form = aluKindSub, gxDec
+		kind = aluKindSub
 	}
 	one := gxSrc{imm: 1, isImm: true}
 	g := i.regOperand(i.rm, size)
@@ -1245,16 +1239,28 @@ func (l *gxLower) incDec(i *gxInsn, size uint32, dec bool) {
 		l.aluValue(kind, size, gxT2, gxT0, one)
 		l.store(size, gxT2, a)
 	}
+	l.incDecFlags(size, dec, func(kind uint32, one gxSrc) {
+		if i.isMem {
+			l.resultFlags(kind, size, gxT0, one)
+		} else {
+			l.aluToReg(kind, size, g, one, false)
+		}
+	})
+}
+
+// incDecFlags has set do what sets the flags of INC or DEC as an addition or
+// subtraction would, and keeps CF.
+func (l *gxLower) incDecFlags(size uint32, dec bool, set func(kind uint32, one gxSrc)) {
+	kind, form := uint32(aluKindAdd), gxInc
+	if dec {
+		kind, form = aluKindSub, gxDec
+	}
 	keepsCF := l.live&flagCF != 0
 	if keepsCF { // gxArg keeps it, which AF is had without
 		l.carry(gxArg)
 		l.live &^= flagAF
 	}
-	if i.isMem {
-		l.resultFlags(kind, size, gxT0, one)
-	} else {
-		l.aluToReg(kind, size, g, one, false)
-	}
+	set(kind, gxSrc{imm: 1, isImm: true})
 	if keepsCF {
 		l.flags = gxFlags{kind: form}
 	}
@@ -1286,10 +1292,6 @@ func (l *gxLower) rotateValue(size, d, r, n uint32) {
 func (l *gxLower) shift(i *gxInsn) {
 	size, k := i.byteOr(), i.ext()
 	g := i.regOperand(i.rm, size)
-	if i.op >= 0xd2 {
-		l.shiftByCL(size, k, g.r)
-		return
-	}
 	n := i.gxShiftCount(size)
 	if n == 0 {
 		l.write(size, g, l.read(g, gxT0))
@@ -1357,73 +1359,6 @@ func (l *gxLower) rotateFlags(k, size uint32, once bool) {
 		l.constant(gxT2, 0)
 	}
 	l.changeCFOF(gxT1, gxT2)
-}
-
-// shiftByCL is ROL, ROR, SHL, SHR or SAR of register r, of 32 or 64 bits,
-// by CL: a count of 0 changes no flag.
-func (l *gxLower) shiftByCL(size, k, r uint32) {
-	op := [8]uint32{0: 0x2c, 1: 0x2c, 4: 0x20, 5: 0x24, 6: 0x20, 7: 0x28}[k]
-	by := uint32(gxRCX)
-	if k == 0 { // ROL by n is ROR by -n
-		l.addSub(64, true, false, gxT0, a64ZR, gxRCX, 0)
-		by = gxT0
-	}
-	if l.live == 0 {
-		l.variableShift(size, op, r, r, by)
-		l.flags = gxFlags{}
-		return
-	}
-	l.canonicalize()
-	l.readNZCV(gxG0)
-	l.variableShift(size, op, gxT1, r, by) // the result
-	// gxT0: the count; gxT2: CF; gxT3: OF, if the count is 1.
-	l.logicConst(64, a64And, gxT0, gxRCX, uint64(size-1), 0)
-	switch k {
-	case 0:
-		l.logicConst(64, a64And, gxT2, gxT1, 1, 0)
-		l.extract(64, false, gxT3, gxT1, size-1, 1)
-		l.logic(64, a64Eor, false, gxT3, gxT3, gxT2, 0)
-	case 1:
-		l.extract(64, false, gxT2, gxT1, size-1, 1)
-		l.extract(64, false, gxT3, gxT1, size-2, 1)
-		l.logic(64, a64Eor, false, gxT3, gxT3, gxT2, 0)
-	case 4, 6:
-		l.addSub(64, true, false, gxT2, a64ZR, gxT0, 0)
-		l.variableShift(size, 0x24, gxT2, r, gxT2)
-		l.logicConst(64, a64And, gxT2, gxT2, 1, 0)
-		l.extract(64, false, gxT3, gxT1, size-1, 1)
-		l.logic(64, a64Eor, false, gxT3, gxT3, gxT2, 0)
-	default:
-		l.addSubConst(64, true, false, gxT2, gxT0, 1, 0)
-		l.variableShift(size, 0x24, gxT2, r, gxT2)
-		l.logicConst(64, a64And, gxT2, gxT2, 1, 0)
-		if k == 5 {
-			l.extract(64, false, gxT3, r, size-1, 1)
-		} else {
-			l.constant(gxT3, 0)
-		}
-	}
-	// gxG1: the new flags.
-	if k < 2 {
-		l.move(64, gxG1, gxG0)
-		l.logicConst(64, a64Eor, gxT2, gxT2, 1, 0)
-		l.setFlagBit(gxG1, gxT2, nzcvC)
-	} else {
-		l.addSubConst(size, true, true, a64ZR, gxT1, 0, 0)
-		l.readNZCV(gxG1)
-		l.logic(64, a64Eor, false, gxG1, gxG1, gxT2, nzcvC)
-	}
-	l.addSubConst(64, true, true, a64ZR, gxT0, 1, 0)
-	l.csel(64, gxT3, gxT3, a64ZR, condEQ)
-	l.setFlagBit(gxG1, gxT3, nzcvV)
-	l.addSubConst(64, true, true, a64ZR, gxT0, 0, 0)
-	l.csel(64, gxG0, gxG0, gxG1, condEQ)
-	if k >= 2 {
-		l.csel(64, gxRes, gxRes, gxT1, condEQ)
-		l.csel(64, gxArg, gxArg, gxT1, condEQ)
-	}
-	l.move(size, r, gxT1)
-	l.writeNZCV(gxG0)
 }
 
 // doubleShift is SHLD or SHRD by a constant.
@@ -1627,23 +1562,19 @@ func (l *gxLower) multiplyTo(i *gxInsn, d uint32, a uint32, b uint32) {
 
 // bitTest is BT, BTS, BTR or BTC (kind 0-3).
 func (l *gxLower) bitTest(i *gxInsn, kind uint32, isImm bool) {
-	size := i.size()
+	size, w := i.size(), max(i.size(), 32)
 	var a gxAddr
 	r := i.rm
 	if i.isMem {
-		a = l.addr(i)
+		a = l.bitAddr(i, isImm)
 		r = gxT0
 		l.load(size, r, a)
 	}
-	if isImm {
-		l.constant(gxT1, uint64(i.imm)&uint64(size-1))
-	} else {
-		l.logicConst(64, a64And, gxT1, i.reg, uint64(size-1), 0)
-	}
-	l.variableShift(size, 0x24, gxT2, r, gxT1) // CF is its bit 0
+	l.bitNumber(i, isImm)
+	l.variableShift(w, 0x24, gxT2, r, gxT1) // CF is its bit 0
 	if kind != 0 {
 		l.constant(gxG1, 1)
-		l.variableShift(size, 0x20, gxT1, gxG1, gxT1) // the bit
+		l.variableShift(w, 0x20, gxT1, gxG1, gxT1) // the bit
 		op, not := uint32(a64Orr), false
 		switch kind {
 		case 2:
@@ -1651,11 +1582,11 @@ func (l *gxLower) bitTest(i *gxInsn, kind uint32, isImm bool) {
 		case 3:
 			op = a64Eor
 		}
-		l.logic(size, op, not, gxT0, r, gxT1, 0)
+		l.logic(w, op, not, gxT0, r, gxT1, 0)
 		if i.isMem {
 			l.store(size, gxT0, a)
 		} else {
-			l.move(size, i.rm, gxT0)
+			l.write(size, gxReg{r: i.rm}, gxT0)
 		}
 	}
 	if l.live&flagCF != 0 {
@@ -1667,6 +1598,13 @@ func (l *gxLower) bitTest(i *gxInsn, kind uint32, isImm bool) {
 func (l *gxLower) bitScan(i *gxInsn, reverse bool) {
 	size := i.size()
 	r := l.readRM(i, size, gxT0)
+	d := i.reg
+	if size == 16 {
+		l.extract(64, false, gxT0, r, 0, 16)
+		r, d = gxT0, gxT2
+		l.move(64, d, i.reg)
+		size = 32
+	}
 	l.canonicalize()
 	l.readNZCV(gxG0)
 	l.addSubConst(size, true, true, a64ZR, r, 0, 0)
@@ -1677,7 +1615,10 @@ func (l *gxLower) bitScan(i *gxInsn, reverse bool) {
 		l.word(sf(size) | 0x5ac00000 | r<<5 | gxT1) // RBIT
 		l.word(sf(size) | 0x5ac01000 | gxT1<<5 | gxT1)
 	}
-	l.csel(size, i.reg, i.reg, gxT1, condEQ)
+	l.csel(size, d, d, gxT1, condEQ)
+	if d != i.reg {
+		l.write(16, gxReg{r: i.reg}, d)
+	}
 	l.cset(gxT1, condEQ)
 	l.setFlagBit(gxG0, gxT1, nzcvZ)
 	l.writeNZCV(gxG0)
@@ -1725,6 +1666,17 @@ func (l *gxLower) stringInsn(i *gxInsn) {
 
 // insn lowers one instruction, which effect takes.
 func (l *gxLower) insn(i *gxInsn) {
+	if v, ok := i.integer(); ok {
+		v.lower(l, i)
+		return
+	}
+	if v, ok := i.vector(); ok {
+		if v.fp {
+			l.stepIf(false, gxFPM)
+		}
+		v.lower(l, i)
+		return
+	}
 	if i.m == gxOF {
 		l.insn0F(i)
 		return
@@ -2063,8 +2015,6 @@ func (l *gxLower) insn0F(i *gxInsn) {
 		}
 	case op == 0xa4, op == 0xac:
 		l.doubleShift(i)
-	case op == 0xa3, op == 0xab, op == 0xb3, op == 0xbb:
-		l.bitTest(i, uint32(op>>3&3), false)
 	case op == 0xba:
 		l.bitTest(i, i.ext()&3, true)
 	case op == 0xaf:

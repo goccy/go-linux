@@ -515,14 +515,18 @@ func guestSlot(m mem) bool {
 // vregsAccess says whether m is an access of bytes within the guest's
 // V registers (512 bytes at the address miscVRegs holds) or of its FPCR
 // or FPSR (4 bytes each, before them in struct kw_regs), which hold guest
-// values only.
-func vregsAccess(r *xregs, m mem, bytes int32) bool {
+// values only; or, of an x86 guest's block, of the high halves of its YMM
+// registers (gxVecs).
+func vregsAccess(r *xregs, m mem, x86 bool, bytes int32) bool {
 	if m.index != rsp || m.base == xS || r.get(m.base).k != xkVRegs {
 		return false
 	}
 	fpcr, fpsr := int32(regsFPCR-regsV), int32(regsFPSR-regsV)
 	// In 64 bits: a displacement near 2^31 must not wrap past the bound.
 	end := int64(m.disp) + int64(bytes)
+	if x86 && m.disp >= upperOffset-gxVOffset && end <= upperOffset-gxVOffset+16*16 {
+		return true
+	}
 	return m.disp >= 0 && end <= 512 || bytes == 4 && (m.disp == fpcr || m.disp == fpsr)
 }
 
@@ -950,7 +954,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if i.mxcsr && !r.fp {
 			return nil, v.fail(k, "floating point where the guest's MXCSR may not be loaded")
 		}
-		if (i.op == xSSELoad || i.op == xSSEStore) && !vregsAccess(&r, i.m, 16) {
+		if (i.op == xSSELoad || i.op == xSSEStore) && !vregsAccess(&r, i.m, v.t.marks != nil, 16) {
 			return nil, v.fail(k, "an XMM register's access to other than the guest's V registers")
 		}
 		if i.xread&^r.xmm != 0 {
@@ -1021,7 +1025,7 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscVRegs):
 		return v.wrote(k, r, i.reg, xval{k: xkVRegs, ver: -1}, all)
-	case vregsAccess(r, m, int32(i.size)):
+	case vregsAccess(r, m, v.t.marks != nil, int32(i.size)):
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscFPState):
 		// Whether the guest's MXCSR is loaded (stubFPLoad): the runtime's,
@@ -1056,7 +1060,7 @@ func (v *x86verifier) store(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, 
 		return nil, v.fail(k, "a store of a value that is no guest value")
 	}
 	m := i.m
-	if vregsAccess(r, m, int32(i.size)) {
+	if vregsAccess(r, m, v.t.marks != nil, int32(i.size)) {
 		return all(*r)
 	}
 	if guestField(m) {

@@ -34,6 +34,10 @@ const (
 	// Of an x86 guest's code only (guestx86_lower.go).
 	opStep  // Go runs the guest instruction if Xt is 0, or (nonzero) is not
 	opFlipC // C = !C (CFINV)
+
+	// The high half of an x86-64 guest's YMM register rn (gxVecs.upper):
+	opUpper     // to V register rt (load), or from it
+	opUpperZero // 0
 )
 
 // field is a register field of a copied instruction.

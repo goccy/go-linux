@@ -90,6 +90,7 @@ type kind uint8
 
 const (
 	kUnknown    kind = iota // anything: not to be read
+	kUpper                  // the page of the state that holds the high halves of YMM0-YMM15
 	kGuest                  // a guest value (ver: which write of t0, for t0's; last: t2 = t0 + last)
 	kState                  // the state pointer (x25)
 	kBudget                 // the budget (x26)
@@ -966,6 +967,27 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 	// Accesses of the state: a load or store with x25 as its base.
 	if w&0x0a000000 == 0x08000000 && bits(w, 9, 5) == uint32(regS) {
 		return v.stateAccess(i, r, all)
+	}
+
+	// The high half of a YMM register (opUpper), of an x86 guest's block.
+	if w == wUpperBase && v.t.marks != nil {
+		r.set(uint32(t0), value{k: kUpper, ver: -1, last: -1})
+		return all(r), nil
+	}
+	if r.get(uint32(t0)).k == kUpper && w&0x0a000000 == 0x08000000 && bits(w, 9, 5) == uint32(t0) {
+		var off uint32
+		switch {
+		case w&0xffc00000 == 0x3dc00000, w&0xffc00000 == 0x3d800000: // LDR, STR Qt, [x16, #imm]
+			off = bits(w, 21, 10) * 16
+		case w&0xffc07fff == 0xa9007c00|uint32(t0)<<5|31: // STP XZR, XZR, [x16, #imm]
+			off = bits(w, 21, 15) * 8 // a negative one is out of the range below
+		default:
+			return nil, v.fail(i, "an access of the vector registers' high halves of no known form")
+		}
+		if off%16 != 0 || off < upperPage || off >= upperPage+16*16 {
+			return nil, v.fail(i, "an access outside the vector registers' high halves")
+		}
+		return all(r), nil
 	}
 
 	// NZCV.

@@ -134,6 +134,8 @@ type isa struct {
 	unit             int // bytes of a position in a translation
 	translateUpTo    func(pc uint64, insns []uint32, features uint64, cpus bool, start func(pc uint64) bool) translation
 	translateMetered func(pc uint64, insns []uint32, features uint64, cpus bool) translation
+	// takes says whether the translator takes instruction i on this host.
+	takes func(i insn) bool
 	// build translates g, the code of an x86 guest's block at pc.
 	build func(pc uint64, g guestOps, metered bool) translation
 	// verify checks a translation whose links may take the slots from
@@ -147,6 +149,7 @@ var arm64ISA = isa{
 	unit:             4,
 	translateUpTo:    translateUpTo,
 	translateMetered: translateMetered,
+	takes:            arm64Takes,
 	build:            build,
 	verify:           verifyIn,
 	patchLink: func(t *translation, at int, x uint32) {
@@ -644,11 +647,30 @@ func (b *builder) insn(i insn) bool {
 		b.a.mrsNZCV(t0)
 		b.a.eorBit(t0, t0, nzcvC)
 		b.a.msrNZCV(t0)
+	case opUpper, opUpperZero:
+		b.a.emit(wUpperBase)
+		switch {
+		case i.op == opUpperZero:
+			b.a.stpX(zr, zr, t0, upperPage+16*int64(i.rn))
+		case i.load:
+			b.a.emit(wUpperLoad | (upperPage/16+i.rn)<<10 | i.rt)
+		default:
+			b.a.emit(wUpperStore | (upperPage/16+i.rn)<<10 | i.rt)
+		}
 	default:
 		panic(fmt.Sprintf("translate: op %d in a block", i.op))
 	}
 	return false
 }
+
+// opUpper's code: x16 = the page of the state gxVecs.upper is in, and LDR
+// or STR Qt of [x16, #upperPage + 16*n].
+const (
+	upperPage   = upperOffset & 0xfff
+	wUpperBase  = 0x91400000 | upperOffset>>12<<10 | uint32(regS)<<5 | uint32(t0) // ADD x16, x25, #upperOffset&^0xfff
+	wUpperLoad  = 0x3dc00000 | uint32(t0)<<5
+	wUpperStore = 0x3d800000 | uint32(t0)<<5
+)
 
 // wFlipC is CFINV (FEAT_FlagM).
 const wFlipC = 0xd500401f
@@ -774,7 +796,7 @@ func (b *builder) loadStore(i insn) {
 				b.store(i.rt2, r2)
 			}
 		}
-	} else if i.aligned {
+	} else if i.aligned && !i.simd {
 		// LDAR, STLR: the host's own, at the host address (t1 with t0's
 		// offset in its page), for their ordering, which a guest with
 		// several CPUs sees (a store-release that a later load-acquire

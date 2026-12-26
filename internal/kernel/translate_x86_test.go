@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,13 +24,21 @@ var x86Seed = flag.Uint64("x86seed", 1, "the seed of TestTranslatedX86CodeMatche
 var x86Free = []int{0, 1, 2, 3, 5, 7, 8, 9, 10, 11, 12, 13}
 
 const (
-	x86Snippets = 2500
-	// x86Rounds is how often the program runs its snippets: kwemu runs
-	// code the first few times.
-	x86Rounds = 8
+	x86Snippets = 3500
+	// x86VecSnippets is the snippets of a program of vector instructions.
+	x86VecSnippets = 1200
+	// x86Rounds is how often the program runs its snippets. kwemu runs code
+	// the first few times, and what follows an instruction that is always
+	// its own is counted only once the code before that is translated.
+	x86Rounds = 100
 	// x86RecordBytes is what a snippet writes: its flags, and x86Free.
 	x86RecordBytes = 8 * 13
-	x86DataBytes   = 4096
+	// x86VecRecordBytes: and MXCSR and YMM0-YMM15.
+	x86VecRecordBytes = x86RecordBytes + 8 + 16*32
+	x86DataBytes      = 4096
+	// x86NoNaNs is where a program of vector instructions has a mask of
+	// what no NaN is without, singles and doubles.
+	x86NoNaNs = x86DataBytes - 32
 
 	x86Base = 0x400000
 	x86Data = 0x10000000 // the values of the registers, the data, the results
@@ -139,11 +148,14 @@ func (a *x86Asm) value() int64 {
 	return int64(a.rng.Uint64())
 }
 
-// x86Kinds make the instructions, one each call, by what they are called.
-var x86Kinds = []struct {
+// x86Kind makes the instructions of a kind.
+type x86Kind struct {
 	name string
 	emit func(a *x86Asm)
-}{
+}
+
+// x86Kinds make the instructions, one each call, by what they are called.
+var x86Kinds = []x86Kind{
 	{"alu rm, r", func(a *x86Asm) {
 		s := a.size()
 		a.op(s, []byte{byte(a.rng.IntN(8))<<3 | wide(s)}, a.free(), a.rm())
@@ -363,46 +375,71 @@ var x86Kinds = []struct {
 	}},
 }
 
-// x86Program is a program that runs x86Snippets of random instructions
-// x86Rounds times and writes their results and its data; names says which
-// kinds each snippet has.
-func x86Program(seed uint64) (elf []byte, names []string) {
+// x86Program is a program that runs a number of snippets of random
+// instructions of kinds x86Rounds times and writes their results, of record
+// bytes each, and its data; names says which kinds each snippet has. vec:
+// they work on the vector registers too.
+func x86Program(seed uint64, kinds []x86Kind, snippets int, vec bool) (elf []byte, names []string, record int) {
 	a := &x86Asm{rng: rand.New(rand.NewPCG(seed, 0))}
+	record = x86RecordBytes
+	if vec {
+		record = x86VecRecordBytes
+	}
 	const (
 		values  = x86Data
 		data    = x86Data + 8*16*64
 		results = data + x86DataBytes
-		stack   = results + (x86Snippets+16)*x86RecordBytes
-		total   = stack + 0x10000 - x86Data
 	)
+	stack := int64(results + (snippets+16)*record)
+	total := int(stack) + 0x10000 - x86Data
 	le := binary.LittleEndian
 	init := make([]byte, results-x86Data)
 	for i := 0; i < len(init); i += 8 {
-		le.PutUint64(init[i:], uint64(a.value()))
+		if vec {
+			le.PutUint64(init[i:], a.vecValue())
+		} else {
+			le.PutUint64(init[i:], uint64(a.value()))
+		}
 	}
-	movabs := func(r int, v int64) {
-		a.emit(0x48|byte(r>>3), 0xb8|byte(r&7))
-		a.imm(v, 8)
+	// The last 16 bytes: an MXCSR of each rounding, every exception masked.
+	const mxcsrs = x86DataBytes - 16
+	if vec {
+		for i := range 2 {
+			le.PutUint64(init[data-values+x86NoNaNs+8*i:], 0xbfffffff_bfffffff)
+		}
+	}
+	for rc := range uint32(4) {
+		if vec {
+			le.PutUint32(init[data-values+mxcsrs+4*int(rc):], 0x1f80|rc<<13)
+		}
 	}
 	// The count of rounds is on the stack.
-	movabs(4, stack+0x8000)
+	a.movabs(4, stack+0x8000)
 	a.emit(0x6a, x86Rounds)
 	round := len(a.b)
-	movabs(15, data)
-	movabs(14, results)
-	for range x86Snippets {
+	a.movabs(15, data)
+	a.movabs(14, results)
+	for range snippets {
 		// The registers of one of 64 sets, the flags of another's value.
-		movabs(4, stack+0x8000-8)
-		movabs(6, int64(values+a.rng.IntN(64)*128))
+		a.movabs(4, stack+0x8000-8)
+		a.movabs(6, int64(values+a.rng.IntN(64)*128))
 		for k, r := range x86Free {
 			a.emit(0x48|byte(r>>3)<<2, 0x8b, 0x40|byte(r&7)<<3|6, byte(8*k)) // mov r, [rsi + 8k]
+		}
+		if vec {
+			for r := range 16 { // vmovdqu ymm, [r15 + disp32]
+				a.emit(0xc4, 0x41|byte(^r>>3&1)<<7, 0x7e, 0x6f, 0x87|byte(r&7)<<3)
+				a.imm(int64(a.rng.IntN((x86DataBytes-600)/8)*8), 4)
+			}
+			a.emit(0x41, 0x0f, 0xae, 0x97) // ldmxcsr [r15 + disp32]
+			a.imm(int64(mxcsrs+4*(a.rng.IntN(8)/2&^a.rng.IntN(4))), 4)
 		}
 		a.emit(0x40, 0x80, 0xc6, 0) // add sil, 0
 		a.emit(0xbe)
 		a.imm(int64(a.rng.IntN(64)), 4) // mov esi, small
 		var name []string
 		for range 1 + a.rng.IntN(5) {
-			k := x86Kinds[a.rng.IntN(len(x86Kinds))]
+			k := kinds[a.rng.IntN(len(kinds))]
 			at := len(a.b)
 			k.emit(a)
 			name = append(name, fmt.Sprintf("%s [% x]", k.name, a.b[at:]))
@@ -412,28 +449,51 @@ func x86Program(seed uint64) (elf []byte, names []string) {
 		for k, r := range x86Free {
 			a.emit(0x49|byte(r>>3)<<2, 0x89, 0x46|byte(r&7)<<3, byte(8*k+8)) // mov [r14 + 8k + 8], r
 		}
-		a.emit(0x49, 0x83, 0xc6, x86RecordBytes) // add r14, record
+		if vec {
+			a.emit(0x41, 0x0f, 0xae, 0x5e, x86RecordBytes) // stmxcsr [r14 + ...]
+			for r := range 16 {                            // vmovdqu [r14 + disp32], ymm
+				a.emit(0xc4, 0x41|byte(^r>>3&1)<<7, 0x7e, 0x7f, 0x86|byte(r&7)<<3)
+				a.imm(int64(x86RecordBytes+8+32*r), 4)
+			}
+		}
+		a.emit(0x49, 0x81, 0xc6) // add r14, record
+		a.imm(int64(record), 4)
 	}
-	movabs(4, stack+0x8000-8)
+	a.movabs(4, stack+0x8000-8)
 	a.emit(0x48, 0xff, 0x0c, 0x24, 0x0f, 0x85) // dec [rsp]; jnz round
 	a.imm(int64(round-len(a.b)-4), 4)
-	// write(1, results, ...) until all is written; data follows, copied
-	// there first.
-	n := int64(x86Snippets*x86RecordBytes + x86DataBytes)
-	movabs(6, data)
-	movabs(7, results+x86Snippets*x86RecordBytes)
-	movabs(1, x86DataBytes)
+	// data goes after the results.
+	n := int64(snippets*record + x86DataBytes)
+	a.movabs(6, data)
+	a.movabs(7, int64(results+snippets*record))
+	a.movabs(1, x86DataBytes)
 	a.emit(0xfc, 0xf3, 0xa4) // cld; rep movsb
-	movabs(6, results)
-	movabs(2, n)
+	a.exitWith(results, n)
+	return x86ELF(a.b, init, total), names, record
+}
+
+// movabs is mov r, imm64.
+func (a *x86Asm) movabs(r int, v int64) {
+	a.emit(0x48|byte(r>>3), 0xb8|byte(r&7))
+	a.imm(v, 8)
+}
+
+// exitWith writes the n bytes at from to the standard output and exits.
+func (a *x86Asm) exitWith(from, n int64) {
+	a.movabs(6, from)
+	a.movabs(2, n)
 	again := len(a.b)
 	a.emit(0xb8, 1, 0, 0, 0, 0xbf, 1, 0, 0, 0, 0x0f, 0x05)     // write(1, rsi, rdx)
 	a.emit(0x48, 0x85, 0xc0, 0x7e, 10)                         // test rax, rax; jle out
 	a.emit(0x48, 0x01, 0xc6, 0x48, 0x29, 0xc2, 0x75)           // add rsi, rax; sub rdx, rax; jnz again
 	a.emit(byte(again-len(a.b)-1), 0x90, 0x90)                 //
 	a.emit(0xb8, 60, 0, 0, 0, 0x89, 0xd7, 0x0f, 0x05, 0xcc, 0) // exit(edx)
+}
 
-	// An ELF of two segments: the code, and the data (zero past init).
+// x86ELF is a program of code, at x86Base, and total bytes of data at
+// x86Data, which start with init.
+func x86ELF(text, init []byte, total int) []byte {
+	le := binary.LittleEndian
 	const headers = 64 + 2*56
 	h := make([]byte, headers)
 	copy(h, "\x7fELF\x02\x01\x01")
@@ -445,7 +505,7 @@ func x86Program(seed uint64) (elf []byte, names []string) {
 	le.PutUint16(h[52:], 64)
 	le.PutUint16(h[54:], 56)
 	le.PutUint16(h[56:], 2)
-	code := append(h, a.b...)
+	code := append(h, text...)
 	for len(code)%4096 != 0 {
 		code = append(code, 0)
 	}
@@ -463,20 +523,32 @@ func x86Program(seed uint64) (elf []byte, names []string) {
 		le.PutUint64(p[40:], uint64(s.mem))
 		le.PutUint64(p[48:], 4096)
 	}
-	return append(code, init...), names
+	return append(code, init...)
 }
 
-// TestTranslatedX86CodeMatchesKwemu runs an x86-64 program of random
+// TestTranslatedX86CodeMatchesKwemu runs x86-64 programs of random
 // instructions on kwemu and translated, and compares the registers and
 // flags after each snippet, and the memory after all.
 func TestTranslatedX86CodeMatchesKwemu(t *testing.T) {
+	t.Run("general", func(t *testing.T) { matchKwemu(t, slices.Concat(x86Kinds, x86IntKinds), x86Snippets, false) })
+	t.Run("vector", func(t *testing.T) { matchKwemu(t, x86VecKinds, x86VecSnippets, true) })
+}
+
+func matchKwemu(t *testing.T, kinds []x86Kind, snippets int, vec bool) {
+	t.Parallel()
+	prog, names, record := x86Program(*x86Seed, kinds, snippets, vec)
+	want, got := runX86(t, prog)
+	compareX86(t, want, got, names, snippets, record)
+}
+
+// runX86 returns what prog writes run by kwemu and translated.
+func runX86(t *testing.T, prog []byte) (kwemu, translated string) {
 	if err := translate.Available(); err != nil {
 		if runtime.GOARCH == "arm64" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 			t.Fatalf("the translator does not run here: %v", err)
 		}
 		t.Skip(err)
 	}
-	prog, names := x86Program(*x86Seed)
 	out := map[bool]string{}
 	for _, tr := range []bool{false, true} {
 		k := start(t, kernel.Config{BasicBlockJIT: tr})
@@ -499,8 +571,11 @@ func TestTranslatedX86CodeMatchesKwemu(t *testing.T) {
 			t.Errorf("translated code retired less than kwemu ran, or verify refused a translation: %+v", st)
 		}
 	}
-	want, got := out[false], out[true]
-	if len(want) != x86Snippets*x86RecordBytes+x86DataBytes || len(got) != len(want) {
+	return out[false], out[true]
+}
+
+func compareX86(t *testing.T, want, got string, names []string, snippets, record int) {
+	if len(want) != snippets*record+x86DataBytes || len(got) != len(want) {
 		t.Fatalf("%d bytes from kwemu, %d translated", len(want), len(got))
 	}
 	shown := 0
@@ -508,15 +583,24 @@ func TestTranslatedX86CodeMatchesKwemu(t *testing.T) {
 		if got[i:i+8] == want[i:i+8] {
 			continue
 		}
-		shown++
-		where := fmt.Sprintf("data + %d", i-x86Snippets*x86RecordBytes)
-		if n := i / x86RecordBytes; n < x86Snippets {
+		where := fmt.Sprintf("data + %d", i-snippets*record)
+		if n := i / record; n < snippets {
 			field := "rflags"
-			if k := i % x86RecordBytes / 8; k > 0 {
+			switch k := i % record / 8; {
+			case k > 13:
+				field = fmt.Sprintf("ymm%d.%d", (k-14)/4, (k-14)%4)
+			case k == 13:
+				// DE is not kept (guestx86_vec.go).
+				if (le64(got[i:])^le64(want[i:]))&^2 == 0 {
+					continue
+				}
+				field = "mxcsr"
+			case k > 0:
 				field = fmt.Sprintf("register %d", x86Free[k-1])
 			}
 			where = fmt.Sprintf("snippet %d (%s), %s", n, names[n], field)
 		}
+		shown++
 		t.Errorf("%s: translated %#x, kwemu %#x", where, le64(got[i:]), le64(want[i:]))
 	}
 }

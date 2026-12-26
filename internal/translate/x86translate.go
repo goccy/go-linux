@@ -106,7 +106,7 @@ func x86Translatable(i insn) bool {
 			ok = ok && x86AdvFPOK(s)
 		}
 		return ok
-	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP, opBarrier, opStep, opFlipC:
+	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP, opBarrier, opStep, opFlipC, opUpper, opUpperZero:
 		return true
 	case opMRS, opMSR, opDCZVA:
 		return true
@@ -725,6 +725,22 @@ func (b *xbuilder) insn(i insn) bool {
 		a.load(true, rax, memOf(xS, 8*miscNZCV))
 		a.aluRI(false, aluXor, rax, 1<<nzcvC)
 		a.store(true, memOf(xS, 8*miscNZCV), rax)
+	case opUpper, opUpperZero:
+		a.load(true, r9, memOf(xS, 8*miscVRegs))
+		upper := int32(upperOffset-gxVOffset) + 16*int32(i.rn)
+		for off := int32(0); off < 16; off += 8 {
+			switch {
+			case i.op == opUpperZero:
+				a.movImm(rax, 0)
+				a.store(true, memOf(r9, upper+off), rax)
+			case i.load:
+				a.load(true, rax, memOf(r9, upper+off))
+				a.store(true, memOf(r9, 16*int32(i.rt)+off), rax)
+			default:
+				a.load(true, rax, memOf(r9, 16*int32(i.rt)+off))
+				a.store(true, memOf(r9, upper+off), rax)
+			}
+		}
 	default:
 		panic(fmt.Sprintf("translate: op %d in an amd64 block", i.op))
 	}
@@ -735,6 +751,7 @@ var amd64ISA = isa{
 	unit:             1,
 	translateUpTo:    x86TranslateUpTo,
 	translateMetered: x86TranslateMetered,
+	takes:            x86Translatable,
 	build:            x86Build,
 	verify:           x86VerifyIn,
 	patchLink: func(t *translation, at int, x uint32) {

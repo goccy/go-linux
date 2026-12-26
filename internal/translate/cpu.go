@@ -175,7 +175,7 @@ func (s *Stats) Add(o Stats) {
 // contents collide would only run its old code, which verify proved as
 // safe as any.
 type codePage struct {
-	ids     []uint32 // the blocks
+	ids     []uint32 // the blocks of its code, and of code that goes on in it (block.next)
 	hash    uint64
 	checked uint64 // the flush (CPU.flushes) it was last found the same after
 	x86     bool   // the code run from it is x86-64 code
@@ -205,10 +205,15 @@ type fetchWalk struct {
 // hold no pointer and live in one slice (CPU.blocks), so that many of
 // them cost little memory and nothing to the garbage collector.
 type block struct {
-	pc     uint64
-	gen    uint64 // the flush generation it was checked in; dead: dropped
-	addr   uint32 // byte offset of its code in the arena
-	page   uint32 // linear page number of the code it translates
+	pc   uint64
+	gen  uint64 // the flush generation it was checked in; dead: dropped
+	addr uint32 // byte offset of its code in the arena
+	page uint32 // linear page number of the code it translates
+	// next is the linear page number of the code that follows, if the
+	// block's last instruction (x86-64's) goes on there; else 0. The block
+	// is of the ids of both pages, and holds only while the virtual page
+	// after its own maps that one.
+	next   uint32
 	sites  uint32 // its accesses: CPU.sites[sites : sites+nsites]
 	n      uint8  // guest instructions; 0: kwemu runs the first
 	nsites uint8
@@ -375,6 +380,14 @@ func (c *CPU) FlushRange(start, end uint64) {
 	// only to a block of vpages (a block leaves vpages through forget,
 	// after its page's links are undone), so none goes to a page without
 	// one.
+	//
+	// So do the blocks of the page before, if one goes on in the first.
+	for _, id := range c.vpages[first-1] {
+		if c.blocks[id].next != 0 {
+			first--
+			break
+		}
+	}
 	code := false
 	for vpn := first; ; vpn++ {
 		code = code || len(c.vpages[vpn]) != 0
@@ -465,7 +478,13 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 		}
 		b := c.lookup(cpu, c.pc)
 		if b == nil || b.n == 0 {
-			ev, ok := c.cold(cpu, regs, &left, kwemu)
+			run := c.cold
+			if b != nil && c.x86 {
+				// The instruction is one the lowering does not take, among
+				// others it does: it alone is kwemu's.
+				run = c.step
+			}
+			ev, ok := run(cpu, regs, &left, kwemu)
 			if !ok {
 				return ev
 			}
@@ -1326,7 +1345,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	if !ok {
 		return nil
 	}
-	if known && uint64(c.blocks[id].page)<<12 == lin && c.unchanged(lin) {
+	if known && uint64(c.blocks[id].page)<<12 == lin && c.unchanged(lin) && c.nextUnchanged(cpu, pc, lin) {
 		// The page is as it was translated: all its blocks mapped at
 		// this virtual page may run again. Only the one asked for goes
 		// into the jump cache: a page holds dozens, and all of them there
@@ -1341,7 +1360,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		c.cache(b)
 		return b
 	}
-	// unchanged may have dropped the page, and the record with it.
+	// unchanged and nextUnchanged may have dropped the record.
 	id, known = c.byPC.get(c.blocks, pc)
 	if !known {
 		// Translate code that has run before: count its entries.
@@ -1356,7 +1375,11 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		c.makeRoom()
 		id, known = c.byPC.get(c.blocks, pc)
 	}
-	t := c.translation(pc, lin, maxBlock, false)
+	next := uint64(0)
+	if c.x86 && pc&0xfff > pageSize-maxBlock*gxMaxLen {
+		next, _ = c.fetchPage(cpu, pc+pageSize)
+	}
+	t, crosses := c.translation(pc, lin, next, maxBlock, false)
 	if t.n > 0 && !c.arena.ring.fits(t.size()) {
 		// The current chunk is full: the next one, emptied first, before
 		// the block takes link slots in it.
@@ -1387,6 +1410,13 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 			panic(fmt.Sprintf("translate: writing a block's code: %v", err))
 		}
 		nb.addr = uint32(addr - c.arena.base)
+		if crosses {
+			nb.next = uint32(next >> 12)
+			if c.pages[next] == nil || !c.unchanged(next) {
+				c.keepPage(next)
+			}
+			_, known = c.byPC.get(c.blocks, pc) // unchanged may have dropped it
+		}
 		m := &c.chunks[c.arena.ring.cur]
 		nb.sites = uint32(len(m.sites))
 		nb.nsites = uint8(len(t.sites))
@@ -1415,6 +1445,13 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		m.blocks = append(m.blocks, uint64(nb.addr)<<32|uint64(id))
 		p := c.pages[lin]
 		p.ids = append(p.ids, id)
+		if nb.next != 0 {
+			if c.pages[next] == nil { // dropped with lin
+				c.keepPage(next)
+			}
+			p := c.pages[next]
+			p.ids = append(p.ids, id)
+		}
 	}
 	c.vpages[pc>>12] = append(c.vpages[pc>>12], id)
 	c.byPC.set(c.blocks, id)
@@ -1423,10 +1460,29 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	return b
 }
 
+// nextUnchanged is unchanged of the code the blocks of virtual page pc's,
+// of linear page lin, go on to in the next page, which must also be the one
+// mapped there; if not, they are dropped, all of them (dropVPage).
+func (c *CPU) nextUnchanged(cpu, pc, lin uint64) bool {
+	for _, id := range c.vpages[pc>>12] {
+		b := &c.blocks[id]
+		if b.next == 0 || b.gen == c.gen || uint64(b.page)<<12 != lin {
+			continue
+		}
+		next := uint64(b.next) << 12
+		if now, ok := c.fetchPage(cpu, pc+pageSize); !ok || now != next || !c.unchanged(next) {
+			c.dropVPage(pc>>12, lin)
+			return false
+		}
+	}
+	return true
+}
+
 // translation translates the code at pc, in linear page lin: at most n
 // instructions, up to one a block starts at already, or (metered) charged
-// an instruction at a time.
-func (c *CPU) translation(pc, lin uint64, n int, metered bool) translation {
+// an instruction at a time. An x86-64 block's last instruction may go on in
+// linear page next (crosses), if that is not 0.
+func (c *CPU) translation(pc, lin, next uint64, n int, metered bool) (t translation, crosses bool) {
 	code := c.mem[lin+pc&0xfff : lin+pageSize]
 	start := func(p uint64) bool {
 		id, ok := c.byPC.get(c.blocks, p)
@@ -1436,16 +1492,21 @@ func (c *CPU) translation(pc, lin uint64, n int, metered bool) translation {
 		start = nil
 	}
 	if c.x86 {
-		return host.build(pc, lowerGX(pc, code, n, metered, start), metered)
+		here := len(code)
+		if next != 0 {
+			code = append(append(make([]byte, 0, here+gxMaxLen), code...), c.mem[next:next+gxMaxLen]...)
+		}
+		g := lowerGX(pc, code, here, n, metered, start)
+		return host.build(pc, g, metered), g.n() > 0 && g.pcs[g.n()] > pc+uint64(here)
 	}
 	words := make([]uint32, min(len(code)/4, n))
 	for k := range words {
 		words[k] = binary.LittleEndian.Uint32(code[4*k:])
 	}
 	if metered {
-		return host.translateMetered(pc, words, c.features, c.shared != nil)
+		return host.translateMetered(pc, words, c.features, c.shared != nil), false
 	}
-	return host.translateUpTo(pc, words, c.features, c.shared != nil, start)
+	return host.translateUpTo(pc, words, c.features, c.shared != nil, start), false
 }
 
 // keepPage makes lin one of c.pages: code is about to be translated from
@@ -1479,7 +1540,7 @@ func (c *CPU) meteredOf(b *block) *block {
 		return &c.blocks[m]
 	}
 	c.metered[id] = noMetered // until it is made
-	t := c.translation(b.pc, uint64(b.page)<<12, int(b.n), true)
+	t, _ := c.translation(b.pc, uint64(b.page)<<12, uint64(b.next)<<12, int(b.n), true)
 	if t.n != int(b.n) {
 		return nil
 	}
@@ -1506,7 +1567,7 @@ func (c *CPU) meteredOf(b *block) *block {
 		return nil
 	}
 	c.noteFarLinks(b.pc, t, k, mark)
-	mb := block{pc: b.pc, page: b.page, n: b.n, gen: c.gen, metered: true}
+	mb := block{pc: b.pc, page: b.page, next: b.next, n: b.n, gen: c.gen, metered: true}
 	mb.addr = uint32(addr - c.arena.base)
 	mb.sites = uint32(len(cm.sites))
 	mb.nsites = uint8(len(t.sites))
@@ -1752,6 +1813,10 @@ func (c *CPU) dropPageOf(lin uint64, vpns map[uint64]bool) {
 			c.byPC.remove(c.blocks, b.pc)
 			c.uncache(b.pc)
 			c.forget(id)
+		} else if ok && got == id && uint64(b.next)<<12 == lin {
+			// It goes on in this page from another: that one's blocks go,
+			// as links within it join them.
+			c.dropPageOf(uint64(b.page)<<12, vpns)
 		}
 	}
 }
@@ -1842,7 +1907,11 @@ func (c *CPU) forget(id uint32) {
 	} else {
 		c.vpages[vpn] = l
 	}
-	if p := c.pages[uint64(b.page)<<12]; p != nil && b.n > 0 {
+	for _, page := range []uint32{b.page, b.next} {
+		p := c.pages[uint64(page)<<12]
+		if p == nil || b.n == 0 || page == 0 {
+			continue
+		}
 		for i, o := range p.ids {
 			if o == id {
 				p.ids[i] = p.ids[len(p.ids)-1]

@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	mathbits "math/bits"
+	"unsafe"
 )
 
 // Running an x86-64 guest's code: RunX86 is kw_x64_run as Run is kw_run,
@@ -31,6 +32,7 @@ const (
 	x64FSBase  = 152
 	x64GSBase  = 160
 	x64Compat  = 180
+	x64MXCSR   = 284
 	x64YMM     = 448
 	x64Shadow  = 960
 	x64RegsLen = 992
@@ -71,7 +73,7 @@ func (c *CPU) RunX86(mem []byte, cpu, regs uint64, kwemu func() uint32, yield fu
 		return c.event(cpu, evInterrupt, left)
 	}
 	c.st.misc[miscIRQ] = uint64(irq)
-	c.st.misc[miscVRegs] = uint64(c.base) + regs + x64YMM
+	c.st.misc[miscVRegs] = uint64(uintptr(unsafe.Pointer(&c.st.vecs.v)))
 	c.loadRegs(regs)
 	return c.loop(cpu, regs, left, kwemu, yield)
 }
@@ -107,10 +109,52 @@ func (c *CPU) loadRegsX86(regs uint64) {
 	c.st.regs[gxRFL] = f &^ (rflagsArith | rflagsRF)
 	c.nzcv, c.st.regs[gxRes], c.st.regs[gxArg] = canonicalFlags(f)
 	c.st.misc[miscNZCV] = c.nzcv
+	c.loadVecsX86(regs)
+}
+
+// MXCSR's bits.
+const (
+	mxcsrDAZ   = 1 << 6
+	mxcsrMasks = 0x3f << 7
+	mxcsrRC    = 13
+	mxcsrFTZ   = 1 << 15
+)
+
+// loadVecsX86 loads the vector registers and MXCSR: its rounding into
+// FPCR, and what it asks of the arithmetic beyond that into gxFPM.
+func (c *CPU) loadVecsX86(regs uint64) {
+	v := &c.st.vecs
+	ymm := (*[16][2][2]uint64)(unsafe.Pointer(&c.mem[regs+x64YMM]))
+	for r := range ymm {
+		v.v[r], v.upper[r] = ymm[r][0], ymm[r][1]
+	}
+	m := c.le32(regs + x64MXCSR)
+	c.st.regs[gxFPM] = uint64(m&(mxcsrDAZ|mxcsrFTZ) | ^m&mxcsrMasks)
+	rc := m >> mxcsrRC & 3
+	*v.fpcr() = (rc>>1 | rc<<1&2) << 22 // down is 1 of x86's and 2 of arm64's, up the other
+	*v.fpsr() = 0
+}
+
+// fpcr and fpsr are where the exit and FP stubs have FPCR and FPSR.
+func (v *gxVecs) fpcr() *uint32 { return (*uint32)(unsafe.Pointer(&v.fp[len(v.fp)-regsV+regsFPCR])) }
+func (v *gxVecs) fpsr() *uint32 { return (*uint32)(unsafe.Pointer(&v.fp[len(v.fp)-regsV+regsFPSR])) }
+
+// storeVecsX86 is the other way: MXCSR gains the flags of FPSR.
+func (c *CPU) storeVecsX86(regs uint64) {
+	v := &c.st.vecs
+	ymm := (*[16][2][2]uint64)(unsafe.Pointer(&c.mem[regs+x64YMM]))
+	for r := range ymm {
+		ymm[r][0], ymm[r][1] = v.v[r], v.upper[r]
+	}
+	// IOC, DZC, OFC, UFC, IXC are bits 0-4; IE, ZE, OE, UE, PE 0 and 2-5.
+	if f := *v.fpsr(); f&0x1f != 0 {
+		c.put32(regs+x64MXCSR, c.le32(regs+x64MXCSR)|f&1|f&0x1e<<1)
+	}
 }
 
 func (c *CPU) storeRegsX86(regs uint64) {
 	copy(c.mem[regs:regs+16*8], bytesOf(&c.st.regs))
+	c.storeVecsX86(regs)
 	c.put64(regs+x64RIP, c.pc)
 	c.put64(regs+x64FSBase, c.st.regs[gxFSB])
 	c.put64(regs+x64GSBase, c.st.regs[gxGSB])
@@ -313,7 +357,11 @@ func (c *CPU) accessesX86(i *gxInsn) []gxAccess {
 	}
 	if i.isMem {
 		if size, read, write := i.operandAccess(); size != 0 {
-			add(c.addressX86(i, c.pc), uint64(size/8), read, write)
+			va := c.addressX86(i, c.pc)
+			if i.bitString() {
+				va += uint64(sext(c.st.regs[i.reg], uint(size)) >> mathbits.TrailingZeros32(size) * int64(size/8))
+			}
+			add(va, uint64(size/8), read, write)
 		}
 	}
 	if i.m != gxOne {
@@ -343,6 +391,12 @@ func (c *CPU) accessesX86(i *gxInsn) []gxAccess {
 	return as
 }
 
+// bitString says whether i is BT, BTS, BTR or BTC of a bit a register
+// names, which may be beyond the operand.
+func (i *gxInsn) bitString() bool {
+	return i.m == gxOF && (i.op == 0xa3 || i.op == 0xab || i.op == 0xb3 || i.op == 0xbb)
+}
+
 // pushes says whether i stores eight bytes below RSP.
 func (i *gxInsn) pushes() bool {
 	op := i.op
@@ -352,6 +406,12 @@ func (i *gxInsn) pushes() bool {
 // operandAccess is the size in bits of i's memory operand and how i, an
 // instruction the lowering takes, accesses it; a size of 0: not at all.
 func (i *gxInsn) operandAccess() (size uint32, read, write bool) {
+	if v, ok := i.integer(); ok {
+		return v.size, v.read, v.write
+	}
+	if v, ok := i.vector(); ok {
+		return v.access(i)
+	}
 	op := i.op
 	if i.m == gxOF {
 		size = i.size()
@@ -455,6 +515,13 @@ func (i *gxInsn) mayStore() bool {
 // operand.
 func (i *gxInsn) onlyLoads() bool {
 	op := i.op
+	if v, ok := i.integer(); ok {
+		return !v.write
+	}
+	if v, ok := i.vector(); ok {
+		_, _, write := v.access(i)
+		return !write
+	}
 	if i.vex || i.m != gxOne && i.m != gxOF {
 		return false
 	}

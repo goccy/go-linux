@@ -37,6 +37,7 @@ package translate
 //	              empties the cache at once
 //	linkedOffset  the addresses of the slots the unlinked stub linked
 //	              since Go took its notes (miscLinked), linkedRing of them
+//	upperOffset   an x86-64 guest's vector registers (gxVecs)
 //	linksOffset   the link slots: maxLinks of {the address a link goes to,
 //	              its pc}, a link's slot read as [x25, x17, LSL #3] with
 //	              x17 = linkIndex(slot)
@@ -118,7 +119,8 @@ const (
 	linkedOffset = jumpOffset + jumpEntries*16 // the slots linked since Go took its notes
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
-	linksOffset  = linkedOffset + linkedRing*8 // the link slots
+	upperOffset  = linkedOffset + linkedRing*8 // the high halves of an x86 guest's YMM0-YMM15 (gxVecs)
+	linksOffset  = upperOffset + gxVecsBytes   // the link slots
 	// maxLinks: the slots of every chunk (chunks.go): chunk k has
 	// slotsPerChunk from k*slotsPerChunk on.
 	maxLinks = maxChunks * slotsPerChunk
@@ -155,8 +157,23 @@ type state struct {
 	// linked are the addresses of the slots the unlinked stub linked
 	// since Go took its notes, the first linkedRing of them (miscLinked).
 	linked [linkedRing]uint64
+	vecs   gxVecs
 	links  [maxLinks][2]uint64
 }
+
+// gxVecs are the vector registers of an x86-64 guest: where miscVRegs
+// points to v while its code runs, with FPCR and FPSR before it as struct
+// kw_regs has them (guestx86_run.go fills it from struct kw_x64_regs).
+type gxVecs struct {
+	upper [16][2]uint64 // the high halves of YMM0-YMM15
+	fp    [regsV - regsFPCR + 12]byte
+	v     [32][2]uint64 // XMM0-XMM15, and the lowering's scratch
+}
+
+const (
+	gxVecsBytes = 16*16 + 32 + 32*16
+	gxVOffset   = upperOffset + 16*16 + 32 // gxVecs.v
+)
 
 const invalidTag = ^uint64(0)
 
