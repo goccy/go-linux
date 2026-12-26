@@ -7,7 +7,7 @@ MIT licensed ([LICENSE](LICENSE)).
 
 ## The kernel
 
-`github.com/goccy/linuxwasm2go` v0.3.1, the Go module go-linux requires,
+`github.com/goccy/linuxwasm2go` v0.5.0, the Go module go-linux requires,
 is the Linux kernel and initramfs that
 [unkernel](https://github.com/pithings/unkernel)'s sources build for
 WebAssembly (the wasm64 kernel),
@@ -37,14 +37,15 @@ It holds:
 
 Its complete source, at the revisions built:
 
-- unkernel at the commit of its release
-  [v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)
-  ([8c60aa6](https://github.com/pithings/unkernel/tree/8c60aa603a3e57e385b2abc7217702faf9a6cf81)),
+- unkernel at the commit
+  [09fd645](https://github.com/pithings/unkernel/tree/09fd645d9a10afe87959ec5db07e6f04ccc18aac)
+  of its branch `x86-exp`
+  ([pithings/unkernel#100](https://github.com/pithings/unkernel/pull/100)),
   from which linux-wasm (below) builds the kernel (`vmlinux`, the wasm64
-  module, with its `kernel/build.sh kernel`) and the initramfs (with its
+  module, with its `kernel/build.sh smp`) and the initramfs (with its
   `guest/build.sh base`), and translates the kernel once it has routed
-  four of its functions (`kw_run` and the TLB's) through entries of its
-  function table. Its tree has the kernel's patches
+  six of its functions (`kw_run`, `kw_x64_run`, `kw_x64_code_written` and
+  the TLB's) through entries of its function table. Its tree has the kernel's patches
   (`kernel/patches/linux`), unkernel's own code, and how the kernel and
   its initramfs are built (`kernel/build.sh`, `guest/base/pins.sh`).
 - Linux at the stable commit
@@ -54,10 +55,10 @@ Its complete source, at the revisions built:
   [b52cea3a](https://gitlab.alpinelinux.org/alpine/aports/-/tree/b52cea3aa8201f39769a614bd1a3d422eafc8a1c/main/busybox),
   the package's build of `1.37.0-r32`.
 - The build and translation: [linux-wasm](https://github.com/goccy/linux-wasm)
-  v0.3.1, which builds the kernel and the initramfs from the source
+  v0.5.1, which builds the kernel and the initramfs from the source
   above, rewrites the kernel (`cmd/kwslots`), translates it and attests
   its output, and the module it publishes,
-  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.3.1.
+  [linuxwasm2go](https://github.com/goccy/linuxwasm2go) v0.5.0.
 
 ## Go
 
