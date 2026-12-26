@@ -226,9 +226,15 @@ func (a *xregs) join(b *xregs) bool {
 			changed = true
 		}
 	}
-	if a.f != b.f && a.f.k != fUnknown {
-		a.f = xflags{}
-		changed = true
+	if a.f != b.f {
+		j := xflags{}
+		if hostFlags(a.f) || hostFlags(b.f) {
+			j.k = fRuntime // the runtime's on one path: nothing may read them
+		}
+		if a.f != j {
+			a.f = j
+			changed = true
+		}
 	}
 	if x := a.xmm & b.xmm; x != a.xmm {
 		a.xmm = x

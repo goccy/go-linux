@@ -241,6 +241,64 @@ func TestX86VerifyRuntimeFlagsStayUnreadable(t *testing.T) {
 	}
 }
 
+// Where paths join, flags that are the runtime's on one of them stay
+// unreadable, whichever path that is.
+func TestX86VerifyRuntimeFlagsStayUnreadableAfterAJoin(t *testing.T) {
+	guests := func(b *rb) { b.a.testRR(true, rax, rax) }
+	for _, runtimes := range []struct {
+		name string
+		set  func(b *rb)
+	}{
+		{"a refund's", func(b *rb) { b.a.aluRI(true, aluAdd, r14, 1) }},
+		{"miscFPState's", func(b *rb) {
+			b.a.load(true, rdx, memOf(xS, 8*miscFPState))
+			b.a.testRR(true, rdx, rdx)
+		}},
+	} {
+		for _, c := range []struct {
+			name        string
+			fall, taken func(b *rb)
+			accepted    bool
+		}{
+			{"on the taken path", guests, runtimes.set, false},
+			{"on the other path", runtimes.set, guests, false},
+			{"on none", guests, guests, true},
+		} {
+			for _, read := range []struct {
+				name string
+				emit func(b *rb)
+			}{
+				{"SETcc", func(b *rb) { b.a.setcc(ccE, rcx) }},
+				{"CMOV", func(b *rb) { b.a.cmov(true, ccE, rcx, rax) }},
+				{"ADC", func(b *rb) { b.a.aluRR(true, aluAdc, rcx, rax) }},
+				{"a branch", func(b *rb) {
+					p := b.a.jcc(ccE)
+					b.a.movImm(rcx, 1)
+					b.a.patch32(p, b.a.pos())
+				}},
+			} {
+				var b rb
+				b.prologue(2)
+				b.a.load(true, rax, gmem(5))
+				b.a.movImm(rcx, 0)
+				b.a.testRR(true, rax, rax)
+				taken := b.a.jcc(ccE)
+				c.fall(&b)
+				join := b.a.jmp()
+				b.a.patch32(taken, b.a.pos())
+				c.taken(&b)
+				b.a.patch32(join, b.a.pos())
+				read.emit(&b)
+				b.a.store(true, gmem(5), rcx)
+				b.end()
+				if err := x86Verify(0x401000, b.tr(2), 0, false); (err == nil) != c.accepted {
+					t.Errorf("%s flags %s, then %s: %v", runtimes.name, c.name, read.name, err)
+				}
+			}
+		}
+	}
+}
+
 // After stubCAS16, rax and rdx are no one value's halves: a test of rax
 // proves nothing of rdx (a division by it must not pass).
 func TestX86VerifyCAS16ResultsAreOfNoOneVersion(t *testing.T) {
