@@ -1,9 +1,9 @@
 package translate
 
 // The runtime stubs of the amd64 translator, at the start of its arena
-// (x86translate.go has the registers; state.go the layout). The guest's
-// registers and NZCV are in the state whenever a block runs, so that the
-// exits move nothing but their reason and pc.
+// (x86translate.go has the registers; state.go the layout). What Go reads
+// of the guest's registers and NZCV is in the state whenever a block runs,
+// so that the exits move nothing but their reason and pc.
 //
 // The two entries (from enter: rax = the block, r15 = S, r14 = budget), of
 // an arm64 guest's code and of an x86-64 guest's: load the guest's
@@ -14,8 +14,8 @@ package translate
 // enter.
 //
 // dispatch (rcx = guest pc): exit with exitIRQ if the interrupt word is
-// set; branch to pc's translation if pc is below 2^48 and the jump cache has it in the current epoch, else exit with
-// exitLookup.
+// set; branch to pc's translation if pc is below 2^48 and the jump cache
+// has it in the current epoch, else exit with exitLookup.
 //
 // unlinked (rcx = a link slot's index, linkIndex): dispatch to the
 // slot's pc, and on a hit link the slot to the translation and note it
@@ -43,9 +43,9 @@ package translate
 // cas16 (rdx = the address to return to) is CASP of X registers: LOCK
 // CMPXCHG16B at rdi + r8 of rax:r10 (the low eight bytes first) with
 // r9:r11; rax:rdx take what the 16 bytes held. CMPXCHG16B stores
-// rcx:rbx, and rbx, a guest register's, is as it was when it returns; it leaves the flags of a TEST of rax (CMPXCHG16B's ZF alone
-// would keep the rest of the block's). It uses rcx, rsi, r10 and the
-// flags.
+// rcx:rbx, and rbx, a guest register's, is as it was when it returns; it
+// leaves the flags of a TEST of rax (CMPXCHG16B's ZF alone would keep the
+// rest of the block's). It uses rcx, rsi, r10 and the flags.
 
 // x86StubCode returns the stubs' code, the offsets of the entries (of an
 // arm64 guest's code, of an x86-64 guest's), and the offset of each stub.

@@ -928,7 +928,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 				// CASP of X registers: a store of guest values (r9, r11)
 				// at a checked address, compared with guest values (rax,
 				// r10), which takes what the memory held (rax, rdx). rcx,
-				// rsi and r10 (the host's rbx) are the stub's.
+				// rsi and r10 (what rbx held) are the stub's.
 				if err := guestIn(rax, r10, r9, r11); err != nil {
 					return nil, err
 				}
