@@ -76,7 +76,7 @@ type x86Scratch struct {
 	in     []xregs
 	has    []bool
 	queued []bool
-	work   []int
+	done   []int
 	color  []uint8
 	stack  []cycleFrame
 	edges  []xedge
@@ -341,29 +341,34 @@ func (v *x86verifier) run() error {
 		v.in[0].set(p.r, xval{k: xkGuest, ver: -1})
 	}
 	v.has[0] = true
-	work := append(sc.work[:0], 0)
-	defer func() { sc.work = work[:0] }()
 	sc.queued = sized(sc.queued, n)
 	queued := sc.queued
 	queued[0] = true
-	for len(work) > 0 {
-		k := work[len(work)-1]
-		work = work[:len(work)-1]
-		queued[k] = false
-		outs, err := v.step(k, v.in[k])
-		if err != nil {
-			return err
-		}
-		for _, o := range outs {
-			if !v.has[o.to] {
-				v.in[o.to] = o.r
-				v.has[o.to] = true
-			} else if !v.in[o.to].join(&o.r) {
+	// Each instruction after all that go on to it (cycles: the reverse of
+	// the order it was done with them in), and again only if what a branch
+	// back to the start brings changes what holds there.
+	for again := true; again; {
+		again = false
+		for j := n - 1; j >= 0; j-- {
+			k := sc.done[j]
+			if !queued[k] {
 				continue
 			}
-			if !queued[o.to] {
+			queued[k] = false
+			outs, err := v.step(k, v.in[k])
+			if err != nil {
+				return err
+			}
+			for o := range outs {
+				o := &outs[o]
+				if !v.has[o.to] {
+					v.in[o.to] = o.r
+					v.has[o.to] = true
+				} else if !v.in[o.to].join(&o.r) {
+					continue
+				}
 				queued[o.to] = true
-				work = append(work, o.to)
+				again = again || o.to == 0
 			}
 		}
 	}
@@ -458,7 +463,8 @@ func (v *x86verifier) charges() error {
 }
 
 // cycles checks that every cycle passes instruction 0, and keeps each
-// instruction's targets (tg).
+// instruction's targets (tg) and the order it was done with them in
+// (done): each after its targets, but for instruction 0 as one.
 func (v *x86verifier) cycles() error {
 	n := len(v.ins)
 	sc := v.s
@@ -475,6 +481,7 @@ func (v *x86verifier) cycles() error {
 	color := sc.color
 	stack := sc.stack[:0]
 	defer func() { sc.stack = stack[:0] }()
+	sc.done = sc.done[:0]
 	for root := range n {
 		if color[root] != 0 {
 			continue
@@ -491,6 +498,7 @@ func (v *x86verifier) cycles() error {
 			}
 			if f.next == int(ts.n) {
 				color[f.i] = 2
+				sc.done = append(sc.done, f.i)
 				stack = stack[:len(stack)-1]
 				continue
 			}
