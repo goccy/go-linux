@@ -72,10 +72,14 @@ func (c *CPU) RunX86(mem []byte, cpu, regs uint64, kwemu func() uint32, yield fu
 	if pending {
 		return c.event(cpu, evInterrupt, left)
 	}
-	c.st.misc[miscIRQ] = uint64(irq)
+	c.irqPointer().Store(uint64(irq))
 	c.st.misc[miscVRegs] = uint64(uintptr(unsafe.Pointer(&c.st.vecs.v)))
 	c.loadRegs(regs)
-	return c.loop(cpu, regs, left, kwemu, yield)
+	ev := c.loop(cpu, regs, left, kwemu, yield)
+	if c.reportsStores() {
+		c.Stores()
+	}
+	return ev
 }
 
 // kwemusModeX86 says whether the guest is in a mode only kwemu runs: 32-bit
@@ -88,12 +92,14 @@ func (c *CPU) kwemusModeX86(regs uint64) bool {
 // kwemuRest has kwemu run the budget left, and returns its event. What it
 // stored in is not known: every page of code is looked at again.
 func (c *CPU) kwemuRest(cpu uint64, left *uint64, kwemu func() uint32) uint32 {
+	c.setUnenrolled(true)
 	c.put64(cpu+cpuBudget, *left)
 	ev := kwemu()
 	now := c.le64(cpu + cpuBudget)
 	c.stats.Kwemu += int(*left - now)
 	*left = now
-	c.FlushAll()
+	c.flushAll()
+	c.wroteAnywhere()
 	return ev
 }
 
@@ -245,7 +251,8 @@ func (c *CPU) decodeAt(cpu, pc uint64) (gxInsn, bool) {
 // coldX86 is cold of x86 code: up to an instruction that may go elsewhere
 // than to the next, in stretches that end before each that may store.
 func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
-	pc, n := c.pc, 0
+	start := c.pc
+	pc, n := start, 0
 	for range maxBlock {
 		i, ok := c.decodeAt(cpu, pc)
 		if ok && n > 0 && i.mayStore() {
@@ -254,6 +261,16 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 			}
 			n = 0
 			i, ok = c.decodeAt(cpu, pc) // which the stretch may have written
+		}
+		if ok && c.wholeX86(&i) && pc != start {
+			break // lookup translates it
+		}
+		if ok && n == 0 && c.goX86(cpu, left, &i) {
+			pc = c.pc
+			if i.leaves() || *left == 0 {
+				return 0, true
+			}
+			continue
 		}
 		n++
 		if !ok {
@@ -266,6 +283,15 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 		pc += uint64(i.len)
 	}
 	return c.kwemuRun(cpu, regs, left, kwemu, n)
+}
+
+// wholeAt is wholeX86 of the instruction at pc.
+func (c *CPU) wholeAt(cpu, pc uint64) bool {
+	if !c.x86 || c.shared == nil {
+		return false
+	}
+	i, ok := c.decodeAt(cpu, pc)
+	return ok && c.wholeX86(&i)
 }
 
 // keepCodeX86 makes the page (or pages) of the instruction of n bytes at
@@ -288,9 +314,7 @@ func (c *CPU) CodeWritten(lin, n uint64) {
 		return
 	}
 	for page := lin &^ 0xfff; page <= lin+n-1; page += pageSize {
-		if p := c.pages[page]; p != nil && p.x86 {
-			c.dropPage(page)
-		}
+		c.wrote(page)
 	}
 }
 
@@ -483,6 +507,9 @@ func (c *CPU) fillX86(cpu uint64) bool {
 				c.dropPage(page) // as in fill
 				return false
 			}
+			if c.x86CodeIn(page) { // another CPU's
+				return false
+			}
 			c.setTLB(a.va>>12, uint64(c.base)+page, true)
 		}
 		if a.read {
@@ -601,16 +628,29 @@ func (c *CPU) storesX86(i *gxInsn) []gxAccess {
 
 // invalidateStoreTargetX86 is invalidateStoreTarget of the x86 instruction
 // at pc.
-func (c *CPU) invalidateStoreTargetX86(cpu uint64) {
+func (c *CPU) invalidateStoreTargetX86(cpu uint64, stored []uint64) []uint64 {
 	i, ok := c.decodeAt(cpu, c.pc)
 	if !ok || !i.mayStore() {
-		return
+		return stored
 	}
 	for _, a := range c.storesX86(&i) {
 		for va, n := a.va&^0xfff, (a.va&0xfff+a.size+pageSize-1)/pageSize; n > 0; va, n = va+pageSize, n-1 {
-			if page, ok := c.walk(cpu, va, accWrite); ok && c.pages[page] != nil {
-				c.dropPage(page)
+			if page, ok := c.walk(cpu, va, accWrite); ok {
+				stored = c.target(page, stored)
 			}
 		}
 	}
+	return stored
+}
+
+// goX86 has Go run instruction i at pc, if it is one Go runs rather than
+// kwemu: a repeated one, in large steps, and CMPXCHG16B.
+func (c *CPU) goX86(cpu uint64, left *uint64, i *gxInsn) bool {
+	if *left == 0 || !c.repeatX86(cpu, i) && !c.compareExchange16(cpu, i) {
+		return false
+	}
+	*left--
+	c.stats.Native++
+	c.put64(cpu+cpuICount, c.le64(cpu+cpuICount)+1)
+	return true
 }

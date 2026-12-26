@@ -142,6 +142,30 @@ var x86IntKinds = []x86Kind{
 		}
 		a.op(a.wideSize(), []byte{0x0f, 0xa3 | byte(a.rng.IntN(4))<<3}, r, m)
 	}},
+	{"rep movs, rep stos", func(a *x86Asm) {
+		// Of up to 1000 bytes within the data, at any distance.
+		size := a.rng.IntN(4) // log2
+		to, from := a.rng.IntN(2000), a.rng.IntN(2000)
+		if a.rng.IntN(2) == 0 { // near, and overlapping
+			from = to + a.rng.IntN(40)
+			if a.rng.IntN(2) == 0 {
+				to, from = from, to
+			}
+		}
+		a.emit(0x56, 0x49, 0x8d, 0xb7) // push rsi; lea rsi, [r15 + from]
+		a.imm(int64(from), 4)
+		a.emit(0x49, 0x8d, 0xbf) // lea rdi, [r15 + to]
+		a.imm(int64(to), 4)
+		a.emit(0xb9) // mov ecx, count
+		a.imm(int64(a.rng.IntN(1000>>size)), 4)
+		a.emit([]byte{0xf3, 0xf3, 0xf2}[a.rng.IntN(3)])
+		a.emit([][]byte{{}, {0x66}, {}, {0x48}}[size]...)
+		op := []byte{0xa4, 0xaa}[a.rng.IntN(2)]
+		if size > 0 {
+			op |= 1
+		}
+		a.emit(op, 0x5e) // rep movs or stos; pop rsi
+	}},
 	{"lock alu", func(a *x86Asm) {
 		s := a.size()
 		a.emit(0xf0)

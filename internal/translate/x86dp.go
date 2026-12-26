@@ -442,8 +442,9 @@ func (b *xbuilder) loadStore(i insn) {
 // guest's memory at off (and off + bytes, a pair's second) and its V
 // registers, which stay in struct kw_regs (miscVRegs: r9 holds their
 // address): a load writes the register's 16 bytes, its own and zeros
-// above, as the architecture's scalar loads do. Through rdx and rsi,
-// eight bytes at a time.
+// above, as the architecture's scalar loads do. 16 bytes go through XMM0
+// at once, as one access to the other CPUs where the guest's is (aligned,
+// whose address has been looked at), the others through rdx.
 func (b *xbuilder) vectorData(i insn, off mem, bytes int32) {
 	a := &b.a
 	a.load(true, r9, memOf(xS, 8*miscVRegs))
@@ -453,12 +454,12 @@ func (b *xbuilder) vectorData(i insn, off mem, bytes int32) {
 		if i.load {
 			switch bytes {
 			case 16:
-				a.load(true, rdx, m)
-				hi := m
-				hi.disp += 8
-				a.load(true, rsi, hi)
-				a.store(true, v, rdx)
-				a.store(true, vhi, rsi)
+				if i.aligned {
+					a.movdqaLoad(0, m)
+				} else {
+					a.movdquLoad(0, m)
+				}
+				a.movdquStore(v, 0)
 				return
 			case 8:
 				a.load(true, rdx, m)
@@ -476,12 +477,12 @@ func (b *xbuilder) vectorData(i insn, off mem, bytes int32) {
 		}
 		switch bytes {
 		case 16:
-			a.load(true, rdx, v)
-			a.load(true, rsi, vhi)
-			a.store(true, m, rdx)
-			hi := m
-			hi.disp += 8
-			a.store(true, hi, rsi)
+			a.movdquLoad(0, v)
+			if i.aligned {
+				a.movdqaStore(m, 0)
+			} else {
+				a.movdquStore(m, 0)
+			}
 		case 8:
 			a.load(true, rdx, v)
 			a.store(true, m, rdx)

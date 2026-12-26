@@ -955,7 +955,9 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return nil, v.fail(k, "floating point where the guest's MXCSR may not be loaded")
 		}
 		if (i.op == xSSELoad || i.op == xSSEStore) && !vregsAccess(&r, i.m, v.t.marks != nil, 16) {
-			return nil, v.fail(k, "an XMM register's access to other than the guest's V registers")
+			if err := v.guestAccess(k, &r, i.m, 16, i.op == xSSEStore); err != nil {
+				return nil, err
+			}
 		}
 		if i.xread&^r.xmm != 0 {
 			return nil, v.fail(k, "a read of an XMM register the block has not written")
