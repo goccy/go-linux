@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	linux "github.com/goccy/go-linux"
 )
 
 // The registry and the name space a reference without one means, as
@@ -91,7 +93,7 @@ type registry struct {
 	ref    reference
 	opts   Options
 	// wanted are the architectures the image may be for.
-	wanted []string
+	wanted []linux.Architecture
 	// scheme is https, but http for a registry of the machine itself.
 	scheme string
 	// token is what the registry's token service gave for the

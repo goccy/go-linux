@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+
+	linux "github.com/goccy/go-linux"
 )
 
 // Load makes the image of an archive: a tar file written by docker
@@ -159,7 +161,7 @@ func blobPath(d digest) (string, error) {
 // archiveSource finds the image in the files: by the index of an OCI
 // image layout, or else by the manifest.json of Docker's older archive
 // format. With the image comes the key that names it in the cache.
-func archiveSource(f files, wanted []string) (*source, digest, error) {
+func archiveSource(f files, wanted []linux.Architecture) (*source, digest, error) {
 	var index manifest
 	if _, err := document(f, "index.json", &index); err == nil {
 		return layoutSource(f, &index, wanted, 0)
@@ -232,7 +234,7 @@ const maxIndexDepth = 8
 // layoutSource follows an index of an OCI image layout to the image
 // for a machine. The image's key is the digest of its manifest, and
 // every blob is checked against the digest that names it.
-func layoutSource(f files, index *manifest, wanted []string, depth int) (*source, digest, error) {
+func layoutSource(f files, index *manifest, wanted []linux.Architecture, depth int) (*source, digest, error) {
 	if depth > maxIndexDepth {
 		return nil, "", errors.New("indexes nested too deeply")
 	}

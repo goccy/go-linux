@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/internal/ocitest"
 	"github.com/goccy/go-linux/oci"
 )
@@ -25,8 +26,11 @@ func TestPlatformOfAnImageWithSeveralVariants(t *testing.T) {
 	layout := ocitest.Layout(t, both)
 	docker := dockerArchive(t, ocitest.AMD64, ocitest.ARM64)
 
-	for _, c := range []struct{ platform, architecture string }{
-		{"", "arm64"}, {"linux/arm64", "arm64"}, {"linux/amd64", "amd64"},
+	for _, c := range []struct {
+		platform     string
+		architecture linux.Architecture
+	}{
+		{"", linux.ARM64}, {"linux/arm64", linux.ARM64}, {"linux/amd64", linux.AMD64},
 	} {
 		// One cache for all: the variants of an image are kept apart.
 		opts := options(t)
@@ -65,7 +69,7 @@ func TestPlatformOfAnImageForAMD64Alone(t *testing.T) {
 	unnamed := layoutOf(t, indexOf(t, descriptorOf(image.Manifest, "")), image.Blobs)
 	opts := options(t)
 	for _, layout := range []string{named, unnamed} {
-		if got := load(t, layout, opts).Config().Architecture; got != "amd64" {
+		if got := load(t, layout, opts).Config().Architecture; got != linux.AMD64 {
 			t.Errorf("the variant taken is for %q", got)
 		}
 		asked := opts

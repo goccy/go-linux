@@ -82,42 +82,42 @@ type Options struct {
 // system is the system of a machine, as images name it.
 const system = "linux"
 
-// architectures are the processors whose programs a machine runs, as
-// images name them, the one taken where an image has several first.
-var architectures = []string{"arm64", "amd64"}
+// architectures are the processors whose programs a machine runs, the
+// one taken where an image has several first.
+var architectures = []linux.Architecture{linux.ARM64, linux.AMD64}
 
 // architectures are those of the image variants o asks for, the
 // preferred first.
-func (o Options) architectures() ([]string, error) {
+func (o Options) architectures() ([]linux.Architecture, error) {
 	if o.Platform == "" {
 		return architectures, nil
 	}
 	for _, a := range architectures {
-		if o.Platform == system+"/"+a {
-			return []string{a}, nil
+		if o.Platform == system+"/"+string(a) {
+			return []linux.Architecture{a}, nil
 		}
 	}
 	return nil, fmt.Errorf("oci: the platform %q is none a machine runs (%s)", o.Platform, platformNames(architectures))
 }
 
 // platformNames names the platforms of architectures.
-func platformNames(architectures []string) string {
+func platformNames(architectures []linux.Architecture) string {
 	names := make([]string, len(architectures))
 	for i, a := range architectures {
-		names[i] = system + "/" + a
+		names[i] = system + "/" + string(a)
 	}
 	return strings.Join(names, " or ")
 }
 
 // noVariant is the ErrPlatform of an image that has none of the
 // architectures' variants.
-func noVariant(architectures []string) error {
+func noVariant(architectures []linux.Architecture) error {
 	return fmt.Errorf("%w for %s", ErrPlatform, platformNames(architectures))
 }
 
 // platformError is the ErrPlatform of a configuration that is for
 // another platform than those of architectures, or nil.
-func (c *imageConfig) platformError(architectures []string) error {
+func (c *imageConfig) platformError(architectures []linux.Architecture) error {
 	if c.OS == system && slices.Contains(architectures, c.Architecture) {
 		return nil
 	}
@@ -219,8 +219,8 @@ type descriptor struct {
 	Digest    digest `json:"digest"`
 	Size      int64  `json:"size"`
 	Platform  *struct {
-		Architecture string `json:"architecture"`
-		OS           string `json:"os"`
+		Architecture linux.Architecture `json:"architecture"`
+		OS           string             `json:"os"`
 	} `json:"platform"`
 }
 
@@ -234,8 +234,8 @@ type manifest struct {
 
 // imageConfig is an image's configuration (OCI image configuration).
 type imageConfig struct {
-	Architecture string `json:"architecture"`
-	OS           string `json:"os"`
+	Architecture linux.Architecture `json:"architecture"`
+	OS           string             `json:"os"`
 	Config       struct {
 		User       string   `json:"User"`
 		Env        []string `json:"Env"`
@@ -264,7 +264,7 @@ type source struct {
 	layers []func() (io.ReadCloser, error)
 	// architectures are those the configuration may be for: the one an
 	// index gave the image for, or else those asked for.
-	architectures []string
+	architectures []linux.Architecture
 }
 
 // conversion numbers how images are converted, in the names of the
@@ -403,7 +403,7 @@ func read(r io.ReaderAt) (*Image, error) {
 	// A file from before machines ran more than arm64's programs does
 	// not say what its image is for.
 	if image.config.Architecture == "" {
-		image.config.Architecture = "arm64"
+		image.config.Architecture = linux.ARM64
 	}
 	return image, nil
 }
@@ -553,7 +553,7 @@ func apply(tree *rootfs.Tree, open func() (io.ReadCloser, error)) (err error) {
 // its system and the first of the architectures wanted that the index
 // has, or the only one of an index that names no platforms. With it come
 // the architectures the image may be for: the one the index names.
-func platformOf(index *manifest, wanted []string) (descriptor, []string, error) {
+func platformOf(index *manifest, wanted []linux.Architecture) (descriptor, []linux.Architecture, error) {
 	for i, architecture := range wanted {
 		for _, m := range index.Manifests {
 			if m.Platform != nil && m.Platform.OS == system && m.Platform.Architecture == architecture {
