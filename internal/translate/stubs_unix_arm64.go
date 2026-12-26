@@ -14,8 +14,7 @@ package translate
 // return to enter.
 //
 // dispatch (x17 = guest pc): exit with exitIRQ if the interrupt word
-// is set; branch to pc's translation if pc is word-aligned and below
-// 2^48 and the jump cache has it in the current epoch, else exit with
+// is set; branch to pc's translation if pc is below 2^48 and the jump cache has it in the current epoch, else exit with
 // exitLookup. The pc it exits with, or looks up again, is the address
 // the branch reaches (untag: a top byte under a clear bit 55 reads as
 // zero, as kwemu's BR, BLR and RET read it).
@@ -129,14 +128,13 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		a.ldrImm(2, t0, t0, 0)
 		irq := a.pos()
 		a.cbnz(false, t0, 0)
-		// A pc of 2^48 or more, or not word-aligned, has no translation,
-		// and its tag (state.go, jumpTag) could be another's: bits 48-63
-		// mix with the epoch's (an old epoch's entry would match), and
-		// an aligned pc's tag has bits 0-1 clear, so that none is
-		// invalidTag. Such a pc is looked up again untagged, and if
-		// untagging changes nothing Go looks it up (and kwemu faults).
+		// A pc of 2^48 or more has no translation, and its tag (state.go,
+		// jumpTag) could be another's: bits 48-63 mix with the epoch's (an
+		// old epoch's entry would match). Such a pc is looked up again
+		// untagged, and if untagging changes nothing Go looks it up (and
+		// kwemu faults).
 		lookup := a.pos()
-		a.andHighOrLow(t0, t1)
+		a.ubfx(t0, t1, 48, 16)
 		high := a.pos()
 		a.cbnz(true, t0, 0)
 		slotOf := func(way bool) { // t0 = the entry of pc in a way
@@ -187,7 +185,7 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		a.patch(miss, a.pos())
 		toLookup := a.pos()
 		a.b(0)
-		// A pc of 2^48 or more, or not word-aligned: a tagged one (rare:
+		// A pc of 2^48 or more: a tagged one (rare:
 		// OCaml 5 marks return addresses with bit 60) is looked up again
 		// untagged, any other exits.
 		a.patch(high, a.pos())

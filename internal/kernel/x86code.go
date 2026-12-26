@@ -75,3 +75,29 @@ func (g *guestCPU) dropX86Code() {
 		g.k.x86CPUs.Add(-1)
 	}
 }
+
+// takeX86Code has g's translator run x86 code, and see what the kernel
+// writes into the pages it runs code from.
+func (g *guestCPU) takeX86Code(m *base.Module) error {
+	run, err := slotFunc[kwRunFunc](m, linuxwasm2go.KWX64RunSlot, "kw_x64_run")
+	if err != nil {
+		return err
+	}
+	written, err := slotFunc[kwCodeWrittenFunc](m, linuxwasm2go.KWX64CodeWrittenSlot, "kw_x64_code_written")
+	if err != nil {
+		return err
+	}
+	const pageSize = 4096
+	g.tr.OnStores(func(page uint64) { written(m, g.x86.cpu, int64(page), pageSize) })
+	m.T0[linuxwasm2go.KWX64RunSlot] = kwRunFunc(func(m *base.Module, cpu, regs int64) int32 {
+		g.x86.cpu = cpu
+		return int32(g.tr.RunX86(memory(m), uint64(cpu), uint64(regs), func() uint32 {
+			return uint32(run(m, cpu, regs))
+		}, g.yield))
+	})
+	m.T0[linuxwasm2go.KWX64CodeWrittenSlot] = kwCodeWrittenFunc(func(m *base.Module, cpu, host, n int64) {
+		written(m, cpu, host, n)
+		g.tr.CodeWritten(uint64(host), uint64(n))
+	})
+	return nil
+}

@@ -23,6 +23,8 @@ func init() {
 		}
 	}
 	hostISA |= hostJSCVT(hostHasJSCVT())
+	const hwcapFLAGM = 1 << 27
+	hostFlagM = h&hwcapFLAGM != 0
 }
 
 // hostHasJSCVT says whether the host has FEAT_JSCVT (FJCVTZS): AT_HWCAP's

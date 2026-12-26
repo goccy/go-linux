@@ -180,18 +180,24 @@ func (a *asm) tlbIndexCode() { a.ubfx(t1, t0, 12, tlbBits) }
 // The caches hold copies of TLB entries: emptied (clearPageCaches) where
 // an entry is (a mapping or a permission gone), not where one is evicted
 // (the page stays mapped).
-var pageCacheSlot = func() (s [32]int8) {
+var pageCacheSlot = slotOfBase(pageCacheSlots)
+
+// pageCacheSlots are the base registers with a page cache, in order.
+var pageCacheSlots = [...]int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31}
+
+// gxPageCacheSlot is pageCacheSlot of an x86-64 guest's registers (whose
+// page caches they are while its code runs: CPU.enter).
+var gxPageCacheSlot = slotOfBase([...]int{gxRAX, gxRCX, gxRDX, gxRBX, gxRSP, gxRBP, gxRSI, gxRDI, 12, 13, 14, 15})
+
+func slotOfBase(bases [12]int) (s [32]int8) {
 	for g := range s {
 		s[g] = -1
 	}
-	for k, g := range pageCacheSlots {
+	for k, g := range bases {
 		s[g] = int8(k)
 	}
 	return s
-}()
-
-// pageCacheSlots are the base registers with a page cache, in order.
-var pageCacheSlots = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31}
+}
 
 const (
 	pageCacheOffset   = -512  // S + pageCacheOffset: page cache 0
@@ -224,10 +230,12 @@ func (s *state) clearSet(i uint16) {
 }
 
 // newEpoch empties the jump cache: entries of an older epoch never
-// match. After 2^16 epochs the tags would come round: clear it then.
+// match. After 2^16-1 epochs, all but the one whose tags could be
+// invalidTag, they come round: it is cleared then.
 func (s *state) newEpoch() {
 	s.misc[miscEpoch] += 1 << 48
-	if s.misc[miscEpoch] == 0 {
+	if s.misc[miscEpoch]>>48 == 0xffff {
+		s.misc[miscEpoch] = 0
 		s.clearJump()
 	}
 }
@@ -239,8 +247,8 @@ func (s *state) clearJump() {
 }
 
 // current says whether a jump cache tag is of the current epoch (its
-// bits 48-63; a pc in the jump cache is word-aligned and below 2^48,
-// and dispatch looks no other up there, so that no tag is invalidTag).
+// bits 48-63: a pc in the jump cache is below 2^48, and dispatch looks no
+// other up there).
 func (s *state) current(tag uint64) bool {
 	return tag != invalidTag && tag>>48 == s.misc[miscEpoch]>>48
 }

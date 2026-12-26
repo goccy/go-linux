@@ -884,6 +884,11 @@ func (v *verifier) step(i int, r regs) ([]edge, error) {
 		return all(r), nil
 	}
 
+	// CFINV: of the guest's flags alone, where the host has it.
+	if w == wFlipC && hostFlagM {
+		return all(r), nil
+	}
+
 	// DMB ISH, a guest's DMB or DSB on several CPUs (forCPUs): it reads
 	// and writes no register and no memory, and goes on.
 	if w == wDMBISH {

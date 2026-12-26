@@ -61,6 +61,7 @@ type xbuilder struct {
 	sites []uint32 // byte position << 8 | instruction index
 	links []linkRef
 	pc    uint64
+	g     guestOps
 	n     int
 	k     int
 	// metered: charge an instruction at a time (translateMetered).
@@ -105,7 +106,7 @@ func x86Translatable(i insn) bool {
 			ok = ok && x86AdvFPOK(s)
 		}
 		return ok
-	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP, opBarrier:
+	case opADR, opB, opBCond, opCB, opTB, opBR, opSVC, opNOP, opBarrier, opStep, opFlipC:
 		return true
 	case opMRS, opMSR, opDCZVA:
 		return true
@@ -146,29 +147,37 @@ func x86Translate(pc uint64, insns []uint32, metered bool, features uint64, cpus
 			break
 		}
 	}
-	if len(ds) == 0 {
+	return x86Build(pc, guestOps{ops: ds}, metered)
+}
+
+// x86Build is build for an amd64 host.
+func x86Build(pc uint64, g guestOps, metered bool) translation {
+	n := g.n()
+	if n == 0 {
 		return translation{}
 	}
-	b := &xbuilder{pc: pc, n: len(ds), metered: metered, pending: -1}
-	b.target = make([]bool, len(ds))
-	for k, i := range ds {
-		switch i.op {
-		case opBCond, opCB, opTB:
-			if t := k + int(i.off/4); i.off > 0 && t < len(ds) {
-				b.target[t] = true
+	b := &xbuilder{pc: pc, g: g, n: n, metered: metered, pending: -1}
+	b.target = make([]bool, n)
+	for k := range n {
+		for _, i := range g.of(k) {
+			switch i.op {
+			case opBCond, opCB, opTB:
+				if t, ok := g.indexOf(pc, g.pcOf(pc, k)+uint64(i.off)); ok && t > k {
+					b.target[t] = true
+				}
 			}
 		}
 	}
 	b.prologue()
-	for _, i := range ds {
+	for _, i := range g.ops {
 		if fpEnvWord(i.word) {
 			b.fpLoad()
 			break
 		}
 	}
 	ended := false
-	b.starts = make([]int, len(ds))
-	for k, i := range ds {
+	b.starts = make([]int, n)
+	for k := range n {
 		b.k = k
 		if k > 0 {
 			if b.target[k] {
@@ -179,11 +188,13 @@ func x86Translate(pc uint64, insns []uint32, metered bool, features uint64, cpus
 				b.meter()
 			}
 		}
-		ended = b.insn(i)
+		for _, i := range g.of(k) {
+			ended = b.insn(i)
+		}
 	}
 	if !ended {
 		b.flush()
-		b.jumpTo(pc + 4*uint64(len(ds)))
+		b.jumpTo(g.pcOf(pc, n))
 	}
 	b.pending = -1 // cold code saves what its branch had (sideExit)
 	for len(b.cold) > 0 {
@@ -192,10 +203,10 @@ func x86Translate(pc uint64, insns []uint32, metered bool, features uint64, cpus
 		b.a.patch32(c.rel, b.a.pos())
 		c.emit(b)
 	}
-	return translation{code: b.a.b, x86Refs: b.refs, n: len(ds), sites: b.sites, links: b.links, metered: metered}
+	return translation{code: b.a.b, x86Refs: b.refs, n: n, sites: b.sites, links: b.links, metered: metered, marks: g.marks}
 }
 
-func (b *xbuilder) insnPC() uint64 { return b.pc + 4*uint64(b.k) }
+func (b *xbuilder) insnPC() uint64 { return b.g.pcOf(b.pc, b.k) }
 
 // later records the rel32 just emitted (of a Jcc or JMP), to code
 // emitted after the body.
@@ -247,17 +258,23 @@ func (b *xbuilder) jumpTo(pc uint64) {
 
 // sideExit makes the Jcc just emitted leave the block for taken, as the
 // arm64 translator's sideExit.
-func (b *xbuilder) sideExit(taken uint64) {
+func (b *xbuilder) sideExit(taken uint64, out []insn) {
 	kind := b.pending // the flags to save on the way out
-	if t := int(taken-b.pc) / 4; taken > b.insnPC() && taken < b.pc+4*uint64(b.n) {
+	k := b.k
+	before := func(b *xbuilder) {
+		b.k, b.pending = k, kind
+		for _, i := range out {
+			b.insn(i)
+		}
+		b.flush()
+	}
+	if t, ok := b.g.indexOf(b.pc, taken); ok && t > k {
 		skipped := t - b.k - 1
 		if b.metered {
 			skipped = 0
 		}
 		b.later(func(b *xbuilder) {
-			if kind >= 0 {
-				b.saveFlags(kind)
-			}
+			before(b)
 			if skipped > 0 {
 				b.a.aluRI(true, aluAdd, xBudget, int32(skipped))
 			}
@@ -271,9 +288,7 @@ func (b *xbuilder) sideExit(taken uint64) {
 		rest = 0
 	}
 	b.later(func(b *xbuilder) {
-		if kind >= 0 {
-			b.saveFlags(kind)
-		}
+		before(b)
 		if rest > 0 {
 			b.a.aluRI(true, aluAdd, xBudget, int32(rest))
 		}
@@ -535,6 +550,10 @@ func (b *xbuilder) condCF(c uint32) {
 // insn translates one instruction and says whether it ended the block.
 func (b *xbuilder) insn(i insn) bool {
 	a := &b.a
+	if i.op == opFlipC && (b.pending == flagsAdd || b.pending == flagsSub) {
+		b.pending = flagsAdd + flagsSub - b.pending // the other's C
+		return false
+	}
 	if !b.liveConsumer(i) {
 		b.flush()
 	}
@@ -661,7 +680,7 @@ func (b *xbuilder) insn(i insn) bool {
 		default: // never taken
 			return false
 		}
-		b.sideExit(taken)
+		b.sideExit(taken, i.out)
 	case opCB, opTB:
 		taken := b.insnPC() + uint64(i.off)
 		b.get(rax, i.rt, false)
@@ -680,7 +699,7 @@ func (b *xbuilder) insn(i insn) bool {
 				a.jcc(ccAE)
 			}
 		}
-		b.sideExit(taken)
+		b.sideExit(taken, i.out)
 	case opBR:
 		b.get(rcx, i.rn, false)
 		if i.link {
@@ -692,6 +711,20 @@ func (b *xbuilder) insn(i insn) bool {
 	case opSVC:
 		b.exit(exitSyscall, b.insnPC()+4)
 		return true
+	case opStep:
+		b.get(rax, i.rt, false)
+		a.testRR(i.is64, rax, rax)
+		if i.nonzero {
+			a.jcc(ccNE)
+		} else {
+			a.jcc(ccE)
+		}
+		k := b.k
+		b.later(func(b *xbuilder) { b.stepExit(k) })
+	case opFlipC:
+		a.load(true, rax, memOf(xS, 8*miscNZCV))
+		a.aluRI(false, aluXor, rax, 1<<nzcvC)
+		a.store(true, memOf(xS, 8*miscNZCV), rax)
 	default:
 		panic(fmt.Sprintf("translate: op %d in an amd64 block", i.op))
 	}
@@ -702,6 +735,7 @@ var amd64ISA = isa{
 	unit:             1,
 	translateUpTo:    x86TranslateUpTo,
 	translateMetered: x86TranslateMetered,
+	build:            x86Build,
 	verify:           x86VerifyIn,
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOV ECX, x: its imm32.

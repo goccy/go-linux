@@ -12,8 +12,7 @@ package translate
 // enter.
 //
 // dispatch (rcx = guest pc): exit with exitIRQ if the interrupt word is
-// set; branch to pc's translation if pc is word-aligned and below 2^48
-// and the jump cache has it in the current epoch, else exit with
+// set; branch to pc's translation if pc is below 2^48 and the jump cache has it in the current epoch, else exit with
 // exitLookup.
 //
 // unlinked (rcx = a link slot's index, linkIndex): dispatch to the
@@ -93,13 +92,11 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 		a.load(false, rax, memOf(rax, 0))
 		a.testRR(false, rax, rax)
 		irq := a.jcc(ccNE)
-		// A pc of 2^48 or more, or not word-aligned, has no translation.
+		// A pc of 2^48 or more has no translation.
 		lookup := a.pos()
 		a.movRR(true, rax, rcx)
 		a.shiftRI(true, shShr, rax, 48)
 		high := a.jcc(ccNE)
-		a.testRI(false, rcx, 3)
-		unaligned := a.jcc(ccNE)
 		// rdx = the tag pc has; rsi = its entry's offset in a way.
 		a.load(true, rdx, memOf(xS, 8*miscEpoch))
 		a.aluRR(true, aluXor, rdx, rcx)
@@ -117,9 +114,7 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 			a.aluRM(true, aluCmp, rdx, memIdx(xS, rsi, jumpOffset))
 			hits = append(hits, a.jcc(ccE))
 		}
-		miss := []int{high, unaligned}
-		missJ := a.jmp()
-		miss = append(miss, missJ)
+		miss := a.jmp()
 		hit := a.pos()
 		for _, h := range hits {
 			a.patch32(h, hit)
@@ -142,16 +137,14 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 		// byte under a clear bit 55 reads as zero, as kwemu's BR, BLR and
 		// RET read it); a tagged one is looked up again untagged, any
 		// other exits.
-		for _, m := range miss[:2] {
-			a.patch32(m, a.pos())
-		}
+		a.patch32(high, a.pos())
 		x86Untag(&a, rax, rcx, rax)
 		a.aluRR(true, aluCmp, rax, rcx)
 		same := a.jcc(ccE)
 		a.movRR(true, rcx, rax)
 		a.patch32(a.jmp(), lookup)
 		a.patch32(same, a.pos())
-		a.patch32(missJ, a.pos())
+		a.patch32(miss, a.pos())
 		toExit(exitLookup)
 		a.patch32(irq, a.pos())
 		x86Untag(&a, rcx, rcx, rax)

@@ -607,8 +607,9 @@ func TestCodeMappedAfterAFault(t *testing.T) {
 	}
 }
 
-// At the last epoch, a branch to 0x0000ffffffffffff (whose tag would be
-// invalidTag) runs no emptied jump cache entry's stale code.
+// At the last epoch, a branch to 0x0000ffffffffffff runs no emptied jump
+// cache entry's stale code: the epoch in which its tag would be invalidTag
+// is left out.
 func TestDispatchAtTheLastEpoch(t *testing.T) {
 	m := newMachine(t)
 	const target = uint64(0xffffffffffff)
@@ -624,7 +625,7 @@ func TestDispatchAtTheLastEpoch(t *testing.T) {
 	}
 	m.unmapPage(va)
 	m.cpu.FlushRange(va, va+pageSize) // the entry emptied, its address kept
-	for m.cpu.st.misc[miscEpoch] != 0xffff<<48 {
+	for m.cpu.st.misc[miscEpoch] != 0xfffe<<48 {
 		m.cpu.FlushAll()
 	}
 	le := binary.LittleEndian
@@ -637,6 +638,9 @@ func TestDispatchAtTheLastEpoch(t *testing.T) {
 	m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 { asked = true; return evFault }, func() {})
 	if !asked {
 		t.Errorf("a branch to %#x ran translated code (x0 %d); want kwemu's fault", target, m.reg(0))
+	}
+	if m.cpu.st.newEpoch(); m.cpu.st.misc[miscEpoch] != 0 {
+		t.Errorf("epoch %#x after the last", m.cpu.st.misc[miscEpoch])
 	}
 }
 
