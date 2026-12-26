@@ -161,7 +161,7 @@ const (
 	// from block to block. CPU-bound
 	// programs run about 4 to 13 times as fast on an arm64 host (and
 	// starting one about 1.4 times), and about 3 to 6 times on an amd64
-	// one; those of linux/amd64 images about 10 to 19 times and 6 to 8
+	// one; those of linux/amd64 images about 10 to 19 times and 5 to 8
 	// times. Every translation is proved safe on its machine code before it
 	// runs (each memory access through a check of the guest's page tables
 	// with the right permission, each branch within the block or to the

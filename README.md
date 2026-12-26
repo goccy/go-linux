@@ -432,9 +432,9 @@ and compile code the guest chooses.
   the processor's and the operating system's defenses.
   The code of linux/amd64 images is translated in the same way, to the
   code of either host: on GitHub runners a shell loop of an amd64 image
-  ran 10.4 times as fast on an arm64 host and 6.3 times on an amd64 one
-  (AMD EPYC 9V45), `sha256sum` 17 and 6.9 times, and a recursive function
-  in CPython 19 and 8 times. kwemu still runs 32-bit programs, x87
+  ran 10.2 times as fast on an arm64 host and 5.4 times on an amd64 one
+  (AMD EPYC 7763), `sha256sum` 17 and 6.6 times, and a recursive function
+  in CPython 19 and 7.8 times. kwemu still runs 32-bit programs, x87
   instructions (`long double` in C: musl's `printf` uses them for every
   floating-point number, and a pipeline of `seq`, which prints one a
   line, and `gzip` ran only 2 to 3 times as fast) and some rare ones (PDEP, PEXT, PUSHF, POPF, rotates
