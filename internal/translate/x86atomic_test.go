@@ -195,6 +195,7 @@ func callCAS16(b *rb) {
 	b.stub(stubCAS16)
 	b.a.patch32(p, b.a.pos())
 	b.a.lfence()
+	b.a.load(true, r10, gmem(2)) // a guest register's again (x86pins.go)
 }
 
 // The runtime's flags stay unreadable through the instructions that

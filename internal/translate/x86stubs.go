@@ -3,10 +3,12 @@ package translate
 // The runtime stubs of the amd64 translator, at the start of its arena
 // (x86translate.go has the registers; state.go the layout). The guest's
 // registers and NZCV are in the state whenever a block runs, so that the
-// stubs move nothing but the exit's reason and pc.
+// exits move nothing but their reason and pc.
 //
-// entry (from enter: rax = the block, r15 = S, r14 = budget): branch to
-// the block.
+// The two entries (from enter: rax = the block, r15 = S, r14 = budget), of
+// an arm64 guest's code and of an x86-64 guest's: load the guest's
+// registers that its blocks have in the host's (x86pins.go) and branch to
+// the block. The other stubs leave those as they are.
 //
 // exit (rax = reason, rcx = pc): store them in the state and return to
 // enter.
@@ -41,17 +43,21 @@ package translate
 // cas16 (rdx = the address to return to) is CASP of X registers: LOCK
 // CMPXCHG16B at rdi + r8 of rax:r10 (the low eight bytes first) with
 // r9:r11; rax:rdx take what the 16 bytes held. CMPXCHG16B stores
-// rcx:rbx, and rbx, which blocks never write, is the host's again when it
-// returns; it leaves the flags of a TEST of rax (CMPXCHG16B's ZF alone
+// rcx:rbx, and rbx, a guest register's, is as it was when it returns; it leaves the flags of a TEST of rax (CMPXCHG16B's ZF alone
 // would keep the rest of the block's). It uses rcx, rsi, r10 and the
 // flags.
 
-// x86StubCode returns the stubs' code, the offset of entry, and the
-// offset of each stub.
-func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
+// x86StubCode returns the stubs' code, the offsets of the entries (of an
+// arm64 guest's code, of an x86-64 guest's), and the offset of each stub.
+func x86StubCode() (code []byte, entries [2]int, offs [numStubs]int) {
 	var a xasm
-	entry = a.pos()
-	a.jmpR(rax)
+	for k := range entries {
+		entries[k] = a.pos()
+		for _, p := range x86Pins(k == 1) {
+			a.load(true, p.r, gmem(p.g))
+		}
+		a.jmpR(rax)
+	}
 
 	offs[stubExit] = a.pos()
 	a.load(true, rdx, memOf(xS, 8*miscFPState))
@@ -244,7 +250,7 @@ func x86StubCode() (code []byte, entry int, offs [numStubs]int) {
 		a.store(false, tmp, rax)
 		a.ldmxcsr(tmp)
 	})
-	return a.b, entry, offs
+	return a.b, entries, offs
 }
 
 // x86FPSRFlags turns MXCSR's flags in f into the FPSR flags they are:

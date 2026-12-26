@@ -34,10 +34,13 @@ import (
 //     computation, but for CNTVCT_EL0's SUB of r14 from the counter word:
 //     a count of instructions, never an address, whose flags are the
 //     runtime's.
-//   - r15, rsp, rbp, rbx, r12 and r13 are never written; r14 only by the
-//     charge of the budget (the first instruction, and each meter) and
-//     refunds, which give back less than the charge on any path; every
-//     cycle passes the first instruction.
+//   - The host registers of the guest's (x86Pins) hold guest values
+//     wherever the block goes on to another block, as they do where it
+//     starts.
+//   - r15, rsp and rbp are never written; r14 only by the charge of the
+//     budget (the first instruction, and each meter) and refunds, which
+//     give back less than the charge on any path; every cycle passes the
+//     first instruction.
 //   - A division never faults: its divisor was tested nonzero (and not
 //     -1, for IDIV) and its dividend's high half is 0 (DIV) or the sign
 //     of its low half (IDIV) on every path to it.
@@ -157,11 +160,11 @@ type xflags struct {
 	eq   bool // fTag: known equal on this path
 }
 
-// xregs is what the registers hold: the scratch registers (scratchX86)
-// in r; r15 is the state and r14 the budget throughout, and no other
-// register is written.
+// xregs is what the registers hold: those blocks write (scratchX86) in r;
+// r15 is the state and r14 the budget throughout, and no other register is
+// written.
 type xregs struct {
-	r        [9]xval
+	r        [12]xval
 	f        xflags
 	refunded int
 	// xmm: the XMM registers (bits; 0-7) that hold guest values on
@@ -174,8 +177,8 @@ type xregs struct {
 	fp bool
 }
 
-// xScratch are the scratch registers, in the order of xregs.r.
-var xScratch = [9]xreg{rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11}
+// xScratch are the registers blocks write, in the order of xregs.r.
+var xScratch = [12]xreg{rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, rbx, r12, r13}
 
 // xSlot is the place of each register in xregs.r, -1 for others.
 var xSlot = func() (s [16]int8) {
@@ -333,6 +336,9 @@ func (v *x86verifier) run() error {
 	v.in, v.has = sc.in, sc.has
 	for k := range v.in[0].r {
 		v.in[0].r[k] = xval{k: xkUnknown, ver: -1}
+	}
+	for _, p := range x86Pins(v.t.marks != nil) {
+		v.in[0].set(p.r, xval{k: xkGuest, ver: -1})
 	}
 	v.has[0] = true
 	work := append(sc.work[:0], 0)
@@ -502,12 +508,27 @@ func (v *x86verifier) cycles() error {
 	return nil
 }
 
-func scratchX86(r xreg) bool {
-	switch r {
-	case rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11:
-		return true
+func scratchX86(r xreg) bool { return xSlot[r&15] >= 0 }
+
+// pinned says whether the host register r is a guest register's.
+func (v *x86verifier) pinned(r xreg) bool {
+	for _, p := range x86Pins(v.t.marks != nil) {
+		if p.r == r {
+			return true
+		}
 	}
 	return false
+}
+
+// pinsHeld refuses to leave the block for another one unless the guest's
+// registers' host registers hold guest values.
+func (v *x86verifier) pinsHeld(k int, r *xregs) error {
+	for _, p := range x86Pins(v.t.marks != nil) {
+		if !isGuestVal(r.get(p.r)) {
+			return v.fail(k, "register %d, a guest register's, left with no guest value", p.r)
+		}
+	}
+	return nil
 }
 
 func isGuestVal(x xval) bool { return x.k == xkGuest }
@@ -620,6 +641,13 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		s := get(i.reg)
 		if s.k != xkGuest {
 			return nil, v.fail(k, "a move of a value that is no guest value")
+		}
+		// Of a guest register's host register the copy is a value of its
+		// own, as a load of it from the state is: one version whichever
+		// path wrote the register, and an address like any other however
+		// the guest computed it.
+		if v.pinned(i.reg) {
+			return v.wrote(k, &r, i.rm, fresh(), all)
 		}
 		x := s
 		if !i.w {
@@ -994,7 +1022,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if !x.known || x.cval%2 != 0 || x.cval < uint64(linkIndex(uint32(v.linksLo))) || x.cval >= uint64(linkIndex(uint32(min(v.links, maxLinks)))) {
 			return nil, v.fail(k, "a link through no slot of the CPU's")
 		}
-		return nil, nil
+		return nil, v.pinsHeld(k, &r)
 	}
 	return nil, v.fail(k, "an instruction blocks do not have")
 }
@@ -1205,6 +1233,7 @@ func (v *x86verifier) toStub(k int, r xregs, s int) error {
 		if c.k != xkGuest {
 			return v.fail(k, "a dispatch to a pc that is no guest value")
 		}
+		return v.pinsHeld(k, &r)
 	case stubBudget:
 		if !v.budgetExit[k] || r.refunded != 0 || c.k != xkCode || !(c.cval == 0 || v.metered && v.isSite(int(c.cval))) {
 			return v.fail(k, "a budget exit other than a charge's")

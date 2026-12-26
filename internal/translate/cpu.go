@@ -543,7 +543,7 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 		if !c.begin(cpu) {
 			continue
 		}
-		rest := c.arena.run(c.code(b), c.st, int64(lim))
+		rest := c.arena.run(c.code(b), c.st, int64(lim), c.x86)
 		c.end()
 		reason := c.st.misc[miscReason]
 		pc := c.st.misc[miscPC]

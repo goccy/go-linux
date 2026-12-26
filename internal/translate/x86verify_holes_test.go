@@ -325,7 +325,7 @@ func TestX86VerifyRefusesFP(t *testing.T) {
 		{"a conversion into a register blocks do not write", block(func(b *rb) {
 			b.a.load(true, rax, gmem(1))
 			b.a.movqToX(true, 0, rax)
-			b.a.cvtts2si(true, true, rbx, 0)
+			b.a.cvtts2si(true, true, rbp, 0)
 		})},
 		{"a floating-point stub without its return address", block(func(b *rb) {
 			b.stub(stubFPSave)
@@ -568,7 +568,7 @@ func TestX86VerifyRefusesAdvSIMD(t *testing.T) {
 		})},
 		{"PMOVMSKB into a register blocks do not write", block(func(b *rb) {
 			b.a.movdquLoad(0, vlo(1))
-			b.a.pmovmskb(rbx, 0)
+			b.a.pmovmskb(rbp, 0)
 		})},
 	} {
 		expectRefusedHole(t, c.name, c.tr, false)

@@ -3,9 +3,13 @@ package translate
 // The amd64 translator's integer data-processing instructions (a64sem.go
 // says what each computes) and its loads and stores.
 
-// operand2 puts the second operand of s in rcx (rm XZR when 31).
-func (b *xbuilder) operand2(s sem) {
+// operand2 is a register that holds the second operand of s (rm XZR when
+// 31), to be read only: rcx, or the guest register's own.
+func (b *xbuilder) operand2(s sem) xreg {
 	a := &b.a
+	if s.opnd == opndShifted && s.amount == 0 && !s.not {
+		return b.use(rcx, s.rm, false)
+	}
 	switch s.opnd {
 	case opndImm:
 		a.movImmKeepFlags(rcx, s.imm)
@@ -25,6 +29,55 @@ func (b *xbuilder) operand2(s sem) {
 	if s.not {
 		a.unary(s.sf, unNot, rcx)
 	}
+	return rcx
+}
+
+// immediate is the second operand of s as an x86 instruction's immediate,
+// if it is one.
+func (s sem) immediate() (int32, bool) {
+	v := int64(s.imm)
+	if !s.sf {
+		v = int64(int32(uint32(s.imm)))
+	}
+	return int32(v), s.opnd == opndImm && !s.not && v == int64(int32(v))
+}
+
+// twoOperands emits rd = rn op the second operand of s, in rd's own
+// register if it has one.
+func (b *xbuilder) twoOperands(s sem, op aluOp) {
+	a := &b.a
+	imm, isImm := s.immediate()
+	y := rcx
+	if !isImm {
+		y = b.operand2(s)
+	}
+	x := b.use(rax, s.rn, s.spN)
+	if s.rd == 31 && !s.spD && (op == aluSub || op == aluAnd) { // CMP, TST
+		switch {
+		case op == aluSub && isImm:
+			a.aluRI(s.sf, aluCmp, x, imm)
+		case op == aluSub:
+			a.aluRR(s.sf, aluCmp, x, y)
+		case isImm:
+			a.testRI(s.sf, x, imm)
+		default:
+			a.testRR(s.sf, x, y)
+		}
+		return
+	}
+	d := b.result(rax, s.rd, s.spD)
+	if d == y && d != x {
+		d = rax // rd is the second operand
+	}
+	if d != x {
+		a.movRR(true, d, x)
+	}
+	if isImm {
+		a.aluRI(s.sf, op, d, imm)
+	} else {
+		a.aluRR(s.sf, op, d, y)
+	}
+	b.setWhole(s.rd, s.spD, d) // a 32-bit operation clears the high half
 }
 
 // extendX86 extends r in place by the A64 extend option (UXTB ... SXTX).
@@ -65,43 +118,47 @@ func (b *xbuilder) semInsn(s sem) {
 	ds := dsize(s.sf)
 	switch s.op {
 	case semAddSub:
-		b.get(rax, s.rn, s.spN)
-		b.operand2(s)
 		op := aluAdd
 		kind := flagsAdd
 		if s.sub {
 			op, kind = aluSub, flagsSub
 		}
-		a.aluRR(s.sf, op, rax, rcx)
-		b.set(s.rd, s.spD, s.sf, rax)
+		b.twoOperands(s, op)
 		if s.setFlags {
 			b.setFlags(kind)
 		}
 	case semLogic:
-		b.get(rax, s.rn, false)
-		b.operand2(s)
-		op := [...]aluOp{logicAnd: aluAnd, logicOrr: aluOr, logicEor: aluXor, logicAnds: aluAnd}[s.logic]
-		a.aluRR(s.sf, op, rax, rcx)
-		b.set(s.rd, s.spD, s.sf, rax)
+		if s.logic == logicOrr && s.rn == 31 && s.opnd != opndImm { // MOV
+			y := b.operand2(s)
+			d := b.result(rcx, s.rd, s.spD)
+			if d != y || !s.sf {
+				a.movRR(s.sf, d, y)
+			}
+			b.setWhole(s.rd, s.spD, d)
+			break
+		}
+		b.twoOperands(s, [...]aluOp{logicAnd: aluAnd, logicOrr: aluOr, logicEor: aluXor, logicAnds: aluAnd}[s.logic])
 		if s.setFlags {
 			b.setFlags(flagsLogic)
 		}
 	case semMovWide:
 		shift := 16 * s.hw
 		v := s.imm << shift
-		switch s.wideOp {
-		case 0: // MOVN
-			v = ^v & ones(ds)
-			a.movImm(rax, v)
-		case 2: // MOVZ
-			a.movImm(rax, v)
-		case 3: // MOVK
-			b.get(rax, s.rd, false)
-			a.movImm(rcx, ^(uint64(0xffff) << shift))
-			a.aluRR(true, aluAnd, rax, rcx)
-			a.movImm(rcx, v)
-			a.aluRR(true, aluOr, rax, rcx)
+		if s.wideOp != 3 { // MOVN, MOVZ
+			if s.wideOp == 0 {
+				v = ^v & ones(ds)
+			}
+			d := b.result(rax, s.rd, false)
+			a.movImm(d, v)
+			b.setWhole(s.rd, false, d)
+			break
 		}
+		// MOVK
+		b.get(rax, s.rd, false)
+		a.movImm(rcx, ^(uint64(0xffff) << shift))
+		a.aluRR(true, aluAnd, rax, rcx)
+		a.movImm(rcx, v)
+		a.aluRR(true, aluOr, rax, rcx)
 		b.set(s.rd, false, s.sf, rax)
 	case semBitfield:
 		b.bitfield(s)
@@ -131,12 +188,12 @@ func (b *xbuilder) semInsn(s sem) {
 		b.condCF(s.cond)
 		skip := a.jcc(ccAE) // the condition fails: nzcv
 		b.get(rax, s.rn, false)
-		b.operand2(s)
+		y := b.operand2(s)
 		if s.sub {
-			a.aluRR(s.sf, aluSub, rax, rcx)
+			a.aluRR(s.sf, aluSub, rax, y)
 			b.saveFlags(flagsSub)
 		} else {
-			a.aluRR(s.sf, aluAdd, rax, rcx)
+			a.aluRR(s.sf, aluAdd, rax, y)
 			b.saveFlags(flagsAdd)
 		}
 		done := a.jmp()
@@ -407,10 +464,9 @@ func (b *xbuilder) loadStore(i insn) {
 			// 11 to 32.
 			opc := i.form >> 22 & 3
 			signed, to64 := opc >= 2, opc == 2
-			b.loadData(rdx, off, i.size, signed, to64)
-			if i.rt != 31 {
-				b.set(i.rt, false, true, rdx)
-			}
+			d := b.result(rdx, i.rt, false)
+			b.loadData(d, off, i.size, signed, to64)
+			b.setWhole(i.rt, false, d)
 		}
 	} else if i.aligned {
 		// STLR: a store-release, which a later load-acquire (LDAR) of
@@ -420,13 +476,11 @@ func (b *xbuilder) loadStore(i insn) {
 		b.get(rdx, i.rt, false)
 		a.xchgM(i.size, off, rdx)
 	} else {
-		b.get(rdx, i.rt, false)
-		b.storeData(off, rdx, i.size)
+		b.storeData(off, b.use(rdx, i.rt, false), i.size)
 		if i.pair {
-			b.get(rsi, i.rt2, false)
 			off2 := off
 			off2.disp = int32(bytes)
-			b.storeData(off2, rsi, i.size)
+			b.storeData(off2, b.use(rsi, i.rt2, false), i.size)
 		}
 	}
 	switch i.mode {

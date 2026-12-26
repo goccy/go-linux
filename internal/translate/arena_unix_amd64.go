@@ -21,7 +21,8 @@ type arena struct {
 	base  uintptr
 	ring  ring
 	stubs [numStubs]uintptr // the first chunk's
-	entry uintptr
+	// entries: of an arm64 guest's code, and of an x86-64 guest's.
+	entries [2]uintptr
 	// stubbed: each chunk has its stubs (written the first time a block
 	// goes into it).
 	stubbed []bool
@@ -47,7 +48,7 @@ func newArena(chunks int) (*arena, error) {
 		return nil, fmt.Errorf("translate: reserving code memory: %w", err)
 	}
 	a := &arena{mem: mem, base: uintptr(unsafe.Pointer(unsafe.SliceData(mem)))}
-	stubs, entry, offs := x86StubCode()
+	stubs, entries, offs := x86StubCode()
 	a.stubCode = stubs
 	if err := a.write(0, stubs); err != nil {
 		syscall.Munmap(mem) //nolint:errcheck // the error above is the one to report
@@ -56,7 +57,9 @@ func newArena(chunks int) (*arena, error) {
 	a.ring = newRing(chunks, align(len(stubs)))
 	a.stubbed = make([]bool, chunks)
 	a.stubbed[0] = true
-	a.entry = a.base + uintptr(entry)
+	for k, e := range entries {
+		a.entries[k] = a.base + uintptr(e)
+	}
 	for i, o := range offs {
 		a.stubs[i] = a.base + uintptr(o)
 	}
@@ -112,9 +115,14 @@ func (a *arena) write(off int, code []byte) (err error) {
 	return nil
 }
 
-// run enters translated code at target.
-func (a *arena) run(target uintptr, s *state, budget int64) int64 {
-	return enter(a.entry, target, uintptr(unsafe.Pointer(&s.misc[0])), budget)
+// run enters translated code at target, of an x86-64 guest's code (x86) or
+// an arm64 one's.
+func (a *arena) run(target uintptr, s *state, budget int64, x86 bool) int64 {
+	entry := a.entries[0]
+	if x86 {
+		entry = a.entries[1]
+	}
+	return enter(entry, target, uintptr(unsafe.Pointer(&s.misc[0])), budget)
 }
 
 // Available reports whether translated code runs here: amd64 Linux and
