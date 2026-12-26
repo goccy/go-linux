@@ -1168,8 +1168,8 @@ func (l *gxLower) carryALU(kind, size, d, a uint32, b gxSrc) {
 	}
 	// C as the instruction takes it: CF for ADC, its inverse for SBC.
 	sub := kind == aluKindSbb
-	switch {
-	case l.flags.kind == gxAdd || l.flags.kind == gxLogicC0:
+	switch l.flags.kind {
+	case gxAdd, gxLogicC0:
 		if sub {
 			l.flip()
 		}
@@ -1531,7 +1531,7 @@ func (l *gxLower) multiply(i *gxInsn, signed bool) {
 		op = a64SMULH
 	}
 	l.word(op | r<<16 | gxRAX<<5 | gxT2)
-	l.word(a64MUL | r<<16 | gxRAX<<5 | gxRAX)
+	l.word(a64MUL | r<<16 | gxRAX<<5) // into RAX, register 0
 	l.move(64, gxRDX, gxT2)
 	if signed {
 		l.word(0xca800000 | gxRAX<<16 | 63<<10 | gxT2<<5 | gxT2) // EOR T2, T2, RAX, ASR #63

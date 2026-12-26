@@ -253,10 +253,11 @@ func (c *CPU) decodeAt(cpu, pc uint64) (gxInsn, bool) {
 func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
 	start := c.pc
 	pc, n := start, 0
+	var first gxInsn // of the n
 	for range maxBlock {
 		i, ok := c.decodeAt(cpu, pc)
 		if ok && n > 0 && i.mayStore() {
-			if ev, ok := c.kwemuRun(cpu, regs, left, kwemu, n); !ok || c.pc != pc {
+			if ev, ok := c.kwemuRunX86(cpu, regs, left, kwemu, n, &first); !ok || c.pc != pc {
 				return ev, ok
 			}
 			n = 0
@@ -272,6 +273,9 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 			}
 			continue
 		}
+		if n == 0 {
+			first = i
+		}
 		n++
 		if !ok {
 			break // kwemu's to raise
@@ -282,7 +286,7 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 		}
 		pc += uint64(i.len)
 	}
-	return c.kwemuRun(cpu, regs, left, kwemu, n)
+	return c.kwemuRunX86(cpu, regs, left, kwemu, n, &first)
 }
 
 // wholeAt is wholeX86 of the instruction at pc.
@@ -523,6 +527,8 @@ func (c *CPU) fillX86(cpu uint64) bool {
 // storesX86 has a range for it.
 func (i *gxInsn) mayStore() bool {
 	switch {
+	case i.x87():
+		return i.x87Stores()
 	case i.isMem && !i.onlyLoads(), i.pushes():
 		return true
 	case i.m == gxOne:
@@ -542,6 +548,9 @@ func (i *gxInsn) mayStore() bool {
 // operand.
 func (i *gxInsn) onlyLoads() bool {
 	op := i.op
+	if i.x87() {
+		return !i.x87Stores()
+	}
 	if v, ok := i.integer(); ok {
 		return !v.write
 	}
@@ -626,14 +635,19 @@ func (c *CPU) storesX86(i *gxInsn) []gxAccess {
 	return as
 }
 
+// kwemuRunX86 is kwemuRun of n instructions, the first of which is i.
+func (c *CPU) kwemuRunX86(cpu, regs uint64, left *uint64, kwemu func() uint32, n int, i *gxInsn) (uint32, bool) {
+	var stored [2]uint64
+	return c.kwemuRunStoring(cpu, regs, left, kwemu, n, c.invalidateStoreTargetX86(cpu, i, stored[:0]))
+}
+
 // invalidateStoreTargetX86 is invalidateStoreTarget of the x86 instruction
-// at pc.
-func (c *CPU) invalidateStoreTargetX86(cpu uint64, stored []uint64) []uint64 {
-	i, ok := c.decodeAt(cpu, c.pc)
-	if !ok || !i.mayStore() {
+// i, which is at pc.
+func (c *CPU) invalidateStoreTargetX86(cpu uint64, i *gxInsn, stored []uint64) []uint64 {
+	if !i.mayStore() {
 		return stored
 	}
-	for _, a := range c.storesX86(&i) {
+	for _, a := range c.storesX86(i) {
 		for va, n := a.va&^0xfff, (a.va&0xfff+a.size+pageSize-1)/pageSize; n > 0; va, n = va+pageSize, n-1 {
 			if page, ok := c.walk(cpu, va, accWrite); ok {
 				stored = c.target(page, stored)
@@ -641,6 +655,42 @@ func (c *CPU) invalidateStoreTargetX86(cpu uint64, stored []uint64) []uint64 {
 		}
 	}
 	return stored
+}
+
+// x87After is how many instructions kwemu runs from c.pc, where i is, at
+// once: with an x87 one, the others right after it, up to one that may
+// store. The lowering takes none of them, and they come in groups.
+func (c *CPU) x87After(cpu uint64, i *gxInsn) int {
+	n, pc, next := 1, c.pc, *i
+	for next.x87() && n < maxBlock {
+		pc += uint64(next.len)
+		var ok bool
+		if next, ok = c.decodeAt(cpu, pc); !ok || !next.x87() || next.mayStore() {
+			break
+		}
+		c.keepCodeX86(cpu, pc, next.len)
+		n++
+	}
+	return n
+}
+
+// x87 says whether i is an instruction of the x87 FPU's.
+func (i *gxInsn) x87() bool { return i.m == gxOne && i.op&^7 == 0xd8 }
+
+// x87Stores says whether i, an x87 instruction, writes memory.
+func (i *gxInsn) x87Stores() bool {
+	if !i.isMem {
+		return false
+	}
+	switch i.op {
+	case 0xd9: // FST, FSTP; FNSTENV, FNSTCW
+		return i.ext()&3 >= 2
+	case 0xdb: // FISTTP, FIST, FISTP; FSTP of 80 bits
+		return i.ext() >= 1 && i.ext() <= 3 || i.ext() == 7
+	case 0xdd, 0xdf: // FISTTP, FST, FSTP; FNSAVE, FNSTSW; FBSTP, FISTP
+		return i.ext() >= 1 && i.ext() <= 3 || i.ext() >= 6
+	}
+	return false
 }
 
 // goX86 has Go run instruction i at pc, if it is one Go runs rather than

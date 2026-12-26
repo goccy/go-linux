@@ -3,17 +3,19 @@
 # prints a Markdown table of seconds: each cell is the fastest of ROUNDS
 # runs of the whole golinux command (boot, the program, the machine's
 # end), the JITs taking turns. The images are files (docker save of
-# their linux/arm64 variant, or an OCI layout), so that no registry is
+# their variant of PLATFORM, or an OCI layout), so that no registry is
 # asked while timing.
 #
 #   GOLINUX=path/to/golinux ALPINE=alpine.tar [PYTHON=python.tar] \
 #     [OPENSSL=1] [DOTNET=sdk.tar] JITS="none basicblock" ROUNDS=3 \
-#     tools/bench.sh
+#     [PLATFORM=linux/amd64] tools/bench.sh
+#
+# PLATFORM is that of the images, linux/arm64 unless it is set.
 #
 # With PYTHON, an image with python3, CPython's recursive fib(30) is
 # timed too.
 #
-# With OPENSSL=1, OpenSSL's hashes and AES-GCM (openssl speed, which
+# With OPENSSL=1 (of linux/arm64), OpenSSL's hashes and AES-GCM (openssl speed, which
 # times itself by the clock) are measured in the alpine image, one
 # machine per JIT, once: with the instructions of every feature the
 # guest's CPU reports (SHA1, SHA2, SHA512, AES, PMULL), and with NEON
@@ -29,6 +31,7 @@ set -euo pipefail
 : "${ALPINE:?an alpine image file}"
 read -r -a jits <<<"${JITS:-none basicblock}"
 ROUNDS=${ROUNDS:-3}
+PLATFORM=${PLATFORM:-linux/arm64}
 
 names=(
   'boot (`true`)'
@@ -58,7 +61,7 @@ for p in "${!programs[@]}"; do
   for _ in $(seq "$ROUNDS"); do
     for k in "${!jits[@]}"; do
       s=$(now)
-      "$GOLINUX" run -jit "${jits[$k]}" -m 512 "$ALPINE" sh -c "${programs[$p]}" >/dev/null
+      "$GOLINUX" run -platform "$PLATFORM" -jit "${jits[$k]}" -m 512 "$ALPINE" sh -c "${programs[$p]}" >/dev/null
       e=$(now)
       t=$(echo "$e - $s" | bc)
       if [ -z "${best[$k]:-}" ] || [ "$(echo "$t < ${best[$k]}" | bc)" = 1 ]; then
@@ -86,7 +89,7 @@ print("%.3f" % t)'
   best=()
   for _ in $(seq "$ROUNDS"); do
     for k in "${!jits[@]}"; do
-      t=$("$GOLINUX" run -jit "${jits[$k]}" -m 1024 -e "FIB=$fib" "$PYTHON" \
+      t=$("$GOLINUX" run -platform "$PLATFORM" -jit "${jits[$k]}" -m 1024 -e "FIB=$fib" "$PYTHON" \
         sh -c 'for i in 1 2 3 4 5; do python3 -c "$FIB" || exit; done' | sed 1d | sort -n | head -1)
       if [ -z "${best[$k]:-}" ] || [ "$(echo "$t < ${best[$k]}" | bc)" = 1 ]; then
         best[$k]=$t
@@ -120,7 +123,7 @@ done'
   onames=('sha256' 'sha1' 'sha512' 'AES-128-GCM')
   col=()
   for k in "${!jits[@]}"; do
-    col[$k]=$("$GOLINUX" run --allow dl-cdn.alpinelinux.org -jit "${jits[$k]}" -m 1024 "$ALPINE" sh -c "$speed" | tr '\n' ' ')
+    col[$k]=$("$GOLINUX" run -platform "$PLATFORM" --allow dl-cdn.alpinelinux.org -jit "${jits[$k]}" -m 1024 "$ALPINE" sh -c "$speed" | tr '\n' ' ')
   done
   echo
   echo "MB/s of OpenSSL's \`openssl speed -elapsed -evp\` of 16 KiB blocks, with the CPU's SHA, AES and PMULL instructions and with NEON alone (\`OPENSSL_armcap=1\`):"
@@ -146,7 +149,7 @@ t dotnet --version && t dotnet new console -o app && cd app && t dotnet build &&
   dnames=('`dotnet --version`' '`dotnet new console`' '`dotnet build`' '`dotnet run`')
   col=()
   for k in "${!jits[@]}"; do
-    col[$k]=$("$GOLINUX" run -jit "${jits[$k]}" -m 2048 "$DOTNET" sh -c "$steps" | tr '\n' ' ')
+    col[$k]=$("$GOLINUX" run -platform "$PLATFORM" -jit "${jits[$k]}" -m 2048 "$DOTNET" sh -c "$steps" | tr '\n' ' ')
   done
   echo
   echo "$header"

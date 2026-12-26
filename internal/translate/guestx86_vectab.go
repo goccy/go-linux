@@ -266,8 +266,8 @@ func (i *gxInsn) vector38() (gxVec, bool) {
 	if i.vex && op >= 0x96 && op <= 0xbf && op&15 >= 6 {
 		order := map[byte]int{0x90: 132, 0xa0: 213, 0xb0: 231}[op&0xf0]
 		double := i.w()
-		switch k := op & 15; {
-		case k == 6, k == 7:
+		switch k := op & 15; k {
+		case 6, 7:
 			return fusedAlternating(double, order, k == 6), true
 		default:
 			return fused(double, k&1 == 1, order, k >= 12, k&2 != 0), true

@@ -766,6 +766,7 @@ func (c *CPU) step(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32,
 				return 0, true
 			}
 			c.keepCodeX86(cpu, c.pc, i.len)
+			return c.kwemuRunX86(cpu, regs, left, kwemu, c.x87After(cpu, &i), &i)
 		}
 		return c.kwemuRun(cpu, regs, left, kwemu, 1)
 	}
@@ -1121,6 +1122,12 @@ func (c *CPU) learnFeatures(cpu, pc uint64, words []uint32, n uint64) {
 // ends first). Only the first may be a store. ok is false when that
 // ended the run with an event (returned).
 func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n int) (uint32, bool) {
+	var stored [2]uint64
+	return c.kwemuRunStoring(cpu, regs, left, kwemu, n, c.invalidateStoreTarget(cpu, stored[:0]))
+}
+
+// kwemuRunStoring is kwemuRun, stored what invalidateStoreTarget returned.
+func (c *CPU) kwemuRunStoring(cpu, regs uint64, left *uint64, kwemu func() uint32, n int, stored []uint64) (uint32, bool) {
 	n = int(min(uint64(n), *left))
 	if n == 0 {
 		return 0, true // Run returns the budget's end
@@ -1128,8 +1135,6 @@ func (c *CPU) kwemuRun(cpu, regs uint64, left *uint64, kwemu func() uint32, n in
 	pc := c.pc
 	words := c.featureWords(cpu, pc, n)
 	c.storeRegs(regs)
-	var buf [2]uint64
-	stored := c.invalidateStoreTarget(cpu, buf[:0])
 	c.put64(cpu+cpuBudget, uint64(n))
 	ev := kwemu()
 	for _, page := range stored {
@@ -2175,7 +2180,8 @@ func (c *CPU) invalidateStoreTarget(cpu uint64, stored []uint64) []uint64 {
 		return stored
 	}
 	if c.x86 {
-		return c.invalidateStoreTargetX86(cpu, stored)
+		i, _ := c.decodeAt(cpu, c.pc) // not decoded: it stores nothing
+		return c.invalidateStoreTargetX86(cpu, &i, stored)
 	}
 	lin, ok := c.fetchPage(cpu, c.pc)
 	if !ok {
