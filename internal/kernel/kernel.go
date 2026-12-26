@@ -128,6 +128,10 @@ type Kernel struct {
 	// limit is the CPUs' limit of time (nil without one).
 	limit *cpuLimit
 
+	// x86Turn holds an entry while a CPU runs x86 user code, where only
+	// one may at a time (x86order.go).
+	x86Turn chan struct{}
+
 	// irqWord is CPU 0's word of pending interrupts, which raiseIRQs sets,
 	// until the memory goes (irqMu).
 	irqMu   sync.RWMutex
@@ -257,6 +261,7 @@ func newKernelBase(cfg Config) (*Kernel, uint64, error) {
 		done:           make(chan struct{}),
 		wake:           make(chan struct{}, 1),
 		snapshots:      make(chan *snapshotRequest, 1),
+		x86Turn:        make(chan struct{}, 1),
 		cpus:           make([]*vcpu, cfg.CPUs),
 	}
 	if cfg.BasicBlockJIT && cfg.CPUs > 1 {

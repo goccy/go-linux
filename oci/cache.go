@@ -176,9 +176,10 @@ func List(opts Options) ([]Cached, error) {
 var ErrNotCached = errors.New("oci: no such image in the cache")
 
 // ErrPlatform reports an image that has no variant for a machine's
-// system and processor, linux/arm64. (Its text has no "oci:" of its
-// own: the errors that wrap it name the package and the image.)
-var ErrPlatform = errors.New("the image has no variant for linux/arm64")
+// system and processor, or for Options.Platform. (Its text has no
+// "oci:" of its own: the errors that wrap it name the package, the
+// image and the platform.)
+var ErrPlatform = errors.New("the image has no variant")
 
 // ErrConversion reports the file of an image that another version of
 // go-linux converted, which this one does not read: convert the image

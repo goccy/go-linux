@@ -3,7 +3,7 @@
 //
 //	golinux run [flags] IMAGE [ARG...]   run an image's program, as docker run does
 //	golinux run -t alpine:3.22           a shell of the image on this terminal
-//	golinux pull IMAGE...                fetch images into the cache
+//	golinux pull [flags] IMAGE...        fetch images into the cache
 //	golinux save -o FILE IMAGE           write an image, converted, to one file for oci.Read
 //	golinux images                       list the images of the cache
 //	golinux rmi IMAGE...                 remove images from the cache
@@ -73,7 +73,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   golinux run [flags] IMAGE [ARG...]   run an image's program (golinux run -h for the flags)
-  golinux pull IMAGE...                fetch images into the cache
+  golinux pull [flags] IMAGE...        fetch images into the cache
   golinux save -o FILE IMAGE           write an image, converted, to one file that oci.Read reads (to embed in a program)
   golinux images                       list the images of the cache
   golinux rmi IMAGE...                 remove images from the cache, by reference or ID
@@ -97,12 +97,24 @@ func load(ctx context.Context, image string, opts oci.Options) (*oci.Image, erro
 	return oci.Pull(ctx, image, opts)
 }
 
-func pull(images []string) int {
-	if len(images) == 0 {
+// platformFlag is the -platform flag of the commands that take an image.
+func platformFlag(flags *flag.FlagSet) *string {
+	return flags.String("platform", "", "the variant of the image: linux/arm64 or linux/amd64 (default: linux/arm64 where the image has it, else linux/amd64)")
+}
+
+func pull(args []string) int {
+	flags := flag.NewFlagSet("golinux pull", flag.ExitOnError)
+	platform := platformFlag(flags)
+	flags.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: golinux pull [-platform PLATFORM] IMAGE...")
+		flags.PrintDefaults()
+	}
+	flags.Parse(args) //nolint:errcheck // flag.ExitOnError: Parse exits on an error
+	if flags.NArg() == 0 {
 		usage()
 	}
-	for _, name := range images {
-		image, err := load(context.Background(), name, oci.Options{})
+	for _, name := range flags.Args() {
+		image, err := load(context.Background(), name, oci.Options{Platform: *platform})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "golinux:", err)
 			return 1
@@ -130,12 +142,13 @@ func closing(c io.Closer) {
 func save(args []string) int {
 	flags := flag.NewFlagSet("golinux save", flag.ExitOnError)
 	output := flags.String("o", "", "the file to write")
+	platform := platformFlag(flags)
 	flags.Parse(args) //nolint:errcheck // flag.ExitOnError: Parse exits on an error
 	if flags.NArg() != 1 || *output == "" {
-		fmt.Fprintln(os.Stderr, "usage: golinux save -o FILE IMAGE")
+		fmt.Fprintln(os.Stderr, "usage: golinux save -o FILE [-platform PLATFORM] IMAGE")
 		return 2
 	}
-	image, err := load(context.Background(), flags.Arg(0), oci.Options{})
+	image, err := load(context.Background(), flags.Arg(0), oci.Options{Platform: *platform})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "golinux:", err)
 		return 1
@@ -302,6 +315,7 @@ func run(args []string) int {
 	memory := flags.Uint64("m", 512, "memory of the machine in MiB")
 	jit := flags.String("jit", "none", "compile the guest's code to native code: none, basicblock (amd64 and arm64 Linux and macOS hosts) or region (arm64 ones)")
 	cpus := flags.Float64("cpus", 1, fmt.Sprintf("processor time of the machine, in processors, up to %d: 1.5 is two processors that may run 1.5 processors' time together", linux.MaxCPUs))
+	platform := platformFlag(flags)
 	entrypoint := flags.String("entrypoint", "", "run this program instead of the image's entrypoint")
 	terminal := flags.Bool("t", false, "run the program on a terminal, for a shell or another program that is used by hand")
 	flags.Bool("i", false, "accepted for docker's sake: the program always has this process's standard input")
@@ -366,7 +380,7 @@ func run(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	image, err := load(ctx, flags.Arg(0), oci.Options{})
+	image, err := load(ctx, flags.Arg(0), oci.Options{Platform: *platform})
 	if err != nil {
 		return fail(err)
 	}

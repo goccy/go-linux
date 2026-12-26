@@ -54,8 +54,14 @@ func slotFunc[T any](m *base.Module, slot int, name string) (T, error) {
 // c's instance.
 func takeGuestCPU(c *vcpu) (*guestCPU, error) {
 	g, err := newGuestCPU(c)
+	if err == nil && !hostKeepsX86Order && len(c.k.cpus) > 1 {
+		var run kwRunFunc
+		if run, err = slotFunc[kwRunFunc](c.mod, linuxwasm2go.KWX64RunSlot, "kw_x64_run"); err == nil {
+			c.mod.T0[linuxwasm2go.KWX64RunSlot] = inTurn(c, run)
+		}
+	}
 	if err == nil && c.k.limit != nil {
-		limitUserCode(c)
+		err = limitUserCode(c)
 	}
 	return g, err
 }

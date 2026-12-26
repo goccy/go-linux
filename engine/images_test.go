@@ -88,7 +88,7 @@ func TestImagePulledFromARegistry(t *testing.T) {
 	d := serve(t)
 	pushed := ocitest.Small(t, ocitest.ARM64, "pulled\n")
 	index, blobs := ocitest.Index(t, map[string]*ocitest.Image{
-		"linux/amd64": ocitest.Small(t, ocitest.Config{Architecture: "amd64", OS: "linux"}, "for amd64\n"),
+		"linux/amd64": ocitest.Small(t, ocitest.AMD64, "for amd64\n"),
 		"linux/arm64": pushed,
 	})
 	host := serveRegistry(t, map[string][]byte{"team/app:v1": index}, blobs)
@@ -96,7 +96,7 @@ func TestImagePulledFromARegistry(t *testing.T) {
 
 	// As docker's: the first pull brings the image, the next finds it.
 	lines := d.pulled("fromImage=" + host + "/team/app&tag=v1")
-	if len(lines) != 2 || lines[0]["status"] != "Pulling "+reference+" (linux/arm64)" || lines[1]["status"] != "Status: Downloaded newer image for "+reference {
+	if len(lines) != 2 || lines[0]["status"] != "Pulling "+reference || lines[1]["status"] != "Status: Downloaded newer image for "+reference {
 		t.Errorf("the first pull's answer: %v", lines)
 	}
 	lines = d.pulled("fromImage=" + host + "/team/app&tag=v1")
@@ -136,13 +136,13 @@ func TestImagePulledFromARegistry(t *testing.T) {
 
 	// By digest, the reference has it in place of a tag.
 	byDigest := d.pulled("fromImage=" + host + "/team/app&tag=" + pushed.Manifest)
-	if len(byDigest) != 2 || byDigest[0]["status"] != "Pulling "+host+"/team/app@"+pushed.Manifest+" (linux/arm64)" {
+	if len(byDigest) != 2 || byDigest[0]["status"] != "Pulling "+host+"/team/app@"+pushed.Manifest {
 		t.Errorf("the pull by digest: %v", byDigest)
 	}
 	// Without a tag, it is the image the registry calls latest, which
 	// this one does not have.
 	failed := d.pulled("fromImage=" + host + "/team/app")
-	if len(failed) != 2 || failed[0]["status"] != "Pulling "+host+"/team/app (linux/arm64)" {
+	if len(failed) != 2 || failed[0]["status"] != "Pulling "+host+"/team/app" {
 		t.Fatalf("a pull of an image the registry does not have: %v", failed)
 	}
 	if detail, ok := failed[1]["errorDetail"].(map[string]any); !ok || failed[1]["error"] == "" || detail["message"] != failed[1]["error"] {
@@ -265,5 +265,42 @@ func TestDaemonDescribesItsDefaults(t *testing.T) {
 	d.ask("GET", "/info", nil, &info)
 	if info.Images != 0 || info.Containers != 0 || info.MemTotal != 512<<20 {
 		t.Errorf("the daemon's description: %+v", info)
+	}
+}
+
+// A client's platform picks the variant of an image that is pulled, and
+// a container is made only of an image for the platform it asks for:
+// told that there is none, docker pulls it.
+func TestPlatformAClientAsksFor(t *testing.T) {
+	d := serve(t)
+	index, blobs := ocitest.Index(t, map[string]*ocitest.Image{
+		"linux/amd64": ocitest.Small(t, ocitest.AMD64, "for amd64\n"),
+		"linux/arm64": ocitest.Small(t, ocitest.ARM64, "for arm64\n"),
+	})
+	reference := serveRegistry(t, map[string][]byte{"team/app:v1": index}, blobs) + "/team/app:v1"
+	create := func(platform string) int {
+		status, _ := d.do("POST", "/containers/create?platform="+platform, map[string]any{"Image": reference, "Cmd": []string{"true"}})
+		return status
+	}
+	for _, c := range []struct{ asked, architecture, other string }{
+		{"linux/amd64", "amd64", "linux/arm64"},
+		{"linux/arm64/v8", "arm64", "linux/amd64"},
+		{"", "arm64", "linux/amd64"},
+	} {
+		lines := d.pulled("fromImage=" + reference + "&platform=" + c.asked)
+		if len(lines) != 2 || lines[1]["error"] != nil {
+			t.Fatalf("the pull for %q: %v", c.asked, lines)
+		}
+		var inspected struct{ Architecture string }
+		d.ask("GET", "/images/"+reference+"/json", nil, &inspected)
+		if inspected.Architecture != c.architecture {
+			t.Errorf("the image pulled for %q is for %s", c.asked, inspected.Architecture)
+		}
+		if status := create(c.asked); status != http.StatusCreated {
+			t.Errorf("a container for %q: status %d", c.asked, status)
+		}
+		if status := create(c.other); status != http.StatusNotFound {
+			t.Errorf("a container for %q of the image for %q: status %d, want 404", c.other, c.asked, status)
+		}
 	}
 }

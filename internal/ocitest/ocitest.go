@@ -170,9 +170,12 @@ type Healthcheck struct {
 	Retries     int   `json:",omitempty"`
 }
 
-// ARM64 is the configuration of an image for a machine, with nothing
-// said about its programs.
+// ARM64 is the configuration of an image of arm64 programs, with nothing
+// said about them.
 var ARM64 = Config{Architecture: "arm64", OS: "linux"}
+
+// AMD64 is the same of an image of x86-64 programs.
+var AMD64 = Config{Architecture: "amd64", OS: "linux"}
 
 // Image is an image as its blobs, by their digests, with the digest of
 // its manifest.

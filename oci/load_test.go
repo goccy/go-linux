@@ -21,7 +21,7 @@ import (
 
 func TestLoadTakesTheVariantForTheMachine(t *testing.T) {
 	path := ocitest.Layout(t, map[string]*built{
-		"linux/amd64": ocitest.Small(t, ocitest.Config{Architecture: "amd64", OS: "linux"}, "for amd64\n"),
+		"linux/amd64": ocitest.Small(t, ocitest.AMD64, "for amd64\n"),
 		"linux/arm64": ocitest.Small(t, ocitest.ARM64, "for arm64\n"),
 	})
 	vm := boot(t, load(t, path, options(t)), linux.Config{})
@@ -31,7 +31,7 @@ func TestLoadTakesTheVariantForTheMachine(t *testing.T) {
 
 	// An image without a variant for a machine is refused, with the
 	// reason.
-	other := ocitest.Layout(t, map[string]*built{"linux/amd64": ocitest.Small(t, ocitest.Config{Architecture: "amd64", OS: "linux"}, "x")})
+	other := ocitest.Layout(t, map[string]*built{"linux/riscv64": ocitest.Small(t, ocitest.Config{Architecture: "riscv64", OS: "linux"}, "x")})
 	if image, err := oci.Load(other, options(t)); !errors.Is(err, oci.ErrPlatform) {
 		t.Errorf("an image for another processor: %v, %v", image, err)
 	}
@@ -202,7 +202,7 @@ func (r *registry) host() string { return strings.TrimPrefix(r.server.URL, "http
 func TestPullGetsAnImageFromARegistry(t *testing.T) {
 	r := serveRegistry(t)
 	raw, blobs := ocitest.Index(t, map[string]*built{
-		"linux/amd64": ocitest.Small(t, ocitest.Config{Architecture: "amd64", OS: "linux"}, "for amd64\n"),
+		"linux/amd64": ocitest.Small(t, ocitest.AMD64, "for amd64\n"),
 		"linux/arm64": ocitest.Small(t, ocitest.ARM64, "pulled\n"),
 	})
 	r.blobs = blobs

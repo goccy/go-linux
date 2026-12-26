@@ -198,7 +198,7 @@ func TestLoadRefusesABrokenLayout(t *testing.T) {
 	}
 	// A layer that starts as gzip's do, with a header that is not one.
 	notGzip := []byte{0x1f, 0x8b, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
-	amd64 := mustJSON(t, ocitest.Config{Architecture: "amd64", OS: "linux"})
+	amd64 := mustJSON(t, ocitest.AMD64)
 	other := ocitest.DigestOf([]byte("other content"))
 
 	// The failures without a kind are those the package gives no
@@ -236,7 +236,7 @@ func TestLoadRefusesABrokenLayout(t *testing.T) {
 // machine.
 func TestLoadRefusesABrokenDockerArchive(t *testing.T) {
 	arm64 := mustJSON(t, ocitest.ARM64)
-	amd64 := mustJSON(t, ocitest.Config{Architecture: "amd64", OS: "linux"})
+	riscv64 := mustJSON(t, ocitest.Config{Architecture: "riscv64", OS: "linux"})
 	layer := ocitest.Layer(t, ocitest.File("content", "x", 0o644))
 	manifest := func(config string, layers ...string) []byte {
 		return mustJSON(t, []map[string]any{{"Config": config, "Layers": layers}})
@@ -251,7 +251,7 @@ func TestLoadRefusesABrokenDockerArchive(t *testing.T) {
 		"a manifest.json without images":   {map[string][]byte{"manifest.json": []byte("[]")}, nil},
 		"a missing configuration":          {map[string][]byte{"manifest.json": manifest("config.json", "layer.tar")}, is(fs.ErrNotExist)},
 		"an image for another processor only": {map[string][]byte{
-			"manifest.json": manifest("config.json", "layer.tar"), "config.json": amd64, "layer.tar": layer,
+			"manifest.json": manifest("config.json", "layer.tar"), "config.json": riscv64, "layer.tar": layer,
 		}, is(oci.ErrPlatform)},
 		"a missing layer": {map[string][]byte{
 			"manifest.json": manifest("config.json", "layer.tar"), "config.json": arm64,

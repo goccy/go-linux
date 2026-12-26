@@ -120,13 +120,24 @@ func (c *vcpu) charge() time.Duration {
 	return c.k.limit.use(now, used)
 }
 
-// limitUserCode has kw_run of c's instance, whichever is in its slot
-// (newGuestCPU), stop the CPU instead of running user code while the guest
-// owes processor time.
-func limitUserCode(c *vcpu) {
-	slot := &c.mod.T0[linuxwasm2go.KWRunSlot]
-	run := (*slot).(kwRunFunc)
-	*slot = kwRunFunc(func(m *base.Module, cpu, regs int64) int32 {
+// limitUserCode has kw_run and kw_x64_run of c's instance, whichever are
+// in their slots (newGuestCPU), stop the CPU instead of running user code
+// while the guest owes processor time.
+func limitUserCode(c *vcpu) error {
+	for name, slot := range map[string]int{"kw_run": linuxwasm2go.KWRunSlot, "kw_x64_run": linuxwasm2go.KWX64RunSlot} {
+		run, err := slotFunc[kwRunFunc](c.mod, slot, name)
+		if err != nil {
+			return err
+		}
+		c.mod.T0[slot] = limited(c, run)
+	}
+	return nil
+}
+
+// limited is run, which runs user code on c, with the stops of
+// limitUserCode.
+func limited(c *vcpu, run kwRunFunc) kwRunFunc {
+	return kwRunFunc(func(m *base.Module, cpu, regs int64) int32 {
 		if wait := c.charge(); wait > 0 {
 			// c.use.kernel goes on: a CPU that is interrupted again and
 			// again, and runs no user code between, is stopped as one
@@ -142,6 +153,28 @@ func limitUserCode(c *vcpu) {
 // code, until an interrupt is pending for it, and at most for wait or
 // limitPeriod. It returns kw_run's event.
 func (c *vcpu) stop(m *base.Module, cpu uint64, wait time.Duration) int32 {
+	notified, withdraw := c.awaitInterrupt(m, cpu)
+	if notified == nil {
+		return kwEvInterrupt
+	}
+	defer withdraw()
+	timer := time.NewTimer(min(wait, limitPeriod))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return kwEvBudget
+	case <-notified:
+		return kwEvInterrupt
+	case <-c.k.done:
+		panic(stackDropped{})
+	}
+}
+
+// awaitInterrupt parks a wait for the next interrupt of the CPU, whose
+// struct kw_cpu is at cpu: notified is closed once one is pending, and
+// withdraw takes the wait back. notified is nil when one is pending
+// already.
+func (c *vcpu) awaitInterrupt(m *base.Module, cpu uint64) (notified <-chan struct{}, withdraw func() bool) {
 	field, ok := guestBytes(m.Memory, cpu+kwCPUIRQPending, 8)
 	if !ok {
 		panic(fmt.Sprintf("struct kw_cpu at %#x is outside the memory", cpu))
@@ -153,21 +186,12 @@ func (c *vcpu) stop(m *base.Module, cpu uint64, wait time.Duration) int32 {
 	}
 	// Parked before the word is read, so that a notify after the read ends
 	// the wait.
-	notified, withdraw := base.WaitNotify(m, addr)
-	defer withdraw()
+	notified, withdraw = base.WaitNotify(m, addr)
 	if atomic.LoadUint32((*uint32)(unsafe.Pointer(&word[0]))) != 0 {
-		return kwEvInterrupt
+		withdraw()
+		return nil, nil
 	}
-	timer := time.NewTimer(min(wait, limitPeriod))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return kwEvBudget
-	case <-notified:
-		return kwEvInterrupt
-	case <-c.k.done:
-		panic(stackDropped{})
-	}
+	return notified, withdraw
 }
 
 // limitedWASI is what CPU c imports of WASI with a limit: its clock also

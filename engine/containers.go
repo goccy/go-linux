@@ -240,6 +240,11 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// A client told that there is no such image pulls it for the platform,
+	// as from docker's daemon.
+	if platform := platformOf(r.URL.Query().Get("platform")); platform != "" && platform != "linux/"+image.Config().Architecture {
+		return errors.Join(notFound("image with reference %s was found but does not provide the specified platform (%s)", request.Image, platform), image.Close())
+	}
 	c := &container{
 		id: newID(), name: r.URL.Query().Get("name"), request: request, image: image, imageID: cached.ID,
 		created: time.Now(), server: s, state: "created", out: newOutput(), next: make(chan struct{}), removed: make(chan struct{}),

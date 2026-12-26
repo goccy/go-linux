@@ -15,8 +15,10 @@
 //	err = vm.Entrypoint().Start(ctx)
 //	port, err := vm.Publish("tcp", "127.0.0.1:0", "127.0.0.1:6379")
 //
-// A machine's processor is an emulated 64-bit ARM one: an image has to
-// have a linux/arm64 variant, which is the one taken.
+// A machine runs the programs of 64-bit ARM and of x86-64 (amd64), each
+// on an emulated processor, whatever the host's. Of an image with
+// several variants the one for linux/arm64 is taken, else the one for
+// linux/amd64; Options.Platform asks for one of them.
 //
 // An image is converted once, into one file of the cache directory: its
 // layers laid over each other, as a read-only file system the machine's
@@ -70,13 +72,57 @@ type Options struct {
 	// Username and Password are sent to the registry's token service by
 	// Pull, for images that are not public.
 	Username, Password string
+	// Platform is the variant of an image that Pull and Load take:
+	// "linux/arm64" or "linux/amd64". Empty is linux/arm64 where the
+	// image has it, else linux/amd64. ErrPlatform reports an image
+	// without the variant.
+	Platform string
 }
 
-// The processor and system of a machine, as images name them.
-const (
-	architecture = "arm64"
-	system       = "linux"
-)
+// system is the system of a machine, as images name it.
+const system = "linux"
+
+// architectures are the processors whose programs a machine runs, as
+// images name them, the one taken where an image has several first.
+var architectures = []string{"arm64", "amd64"}
+
+// architectures are those of the image variants o asks for, the
+// preferred first.
+func (o Options) architectures() ([]string, error) {
+	if o.Platform == "" {
+		return architectures, nil
+	}
+	for _, a := range architectures {
+		if o.Platform == system+"/"+a {
+			return []string{a}, nil
+		}
+	}
+	return nil, fmt.Errorf("oci: the platform %q is none a machine runs (%s)", o.Platform, platformNames(architectures))
+}
+
+// platformNames names the platforms of architectures.
+func platformNames(architectures []string) string {
+	names := make([]string, len(architectures))
+	for i, a := range architectures {
+		names[i] = system + "/" + a
+	}
+	return strings.Join(names, " or ")
+}
+
+// noVariant is the ErrPlatform of an image that has none of the
+// architectures' variants.
+func noVariant(architectures []string) error {
+	return fmt.Errorf("%w for %s", ErrPlatform, platformNames(architectures))
+}
+
+// platformError is the ErrPlatform of a configuration that is for
+// another platform than those of architectures, or nil.
+func (c *imageConfig) platformError(architectures []string) error {
+	if c.OS == system && slices.Contains(architectures, c.Architecture) {
+		return nil
+	}
+	return fmt.Errorf("%w: it is for %s/%s", noVariant(architectures), c.OS, c.Architecture)
+}
 
 // volumeLabel is the name of an image's volume.
 const volumeLabel = "go-linux-root"
@@ -216,6 +262,9 @@ type imageConfig struct {
 type source struct {
 	config []byte
 	layers []func() (io.ReadCloser, error)
+	// architectures are those the configuration may be for: the one an
+	// index gave the image for, or else those asked for.
+	architectures []string
 }
 
 // conversion numbers how images are converted, in the names of the
@@ -236,12 +285,22 @@ func cached(key digest, opts Options, from func() (*source, error)) (*Image, err
 	if err != nil {
 		return nil, err
 	}
+	wanted, err := opts.architectures()
+	if err != nil {
+		return nil, err
+	}
 	dir, err := cacheDir(opts)
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, name+imageSuffix)
 	if image, err := open(path); err == nil {
+		// A digest may name a variant itself, which the cache then has
+		// whatever platform it was made for.
+		c := imageConfig{OS: system, Architecture: image.config.Architecture}
+		if err := c.platformError(wanted); err != nil {
+			return nil, errors.Join(err, image.Close())
+		}
 		return image, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -341,6 +400,11 @@ func read(r io.ReaderAt) (*Image, error) {
 	if err := json.Unmarshal(raw, &image.config); err != nil {
 		return nil, fmt.Errorf("the image's configuration: %w", err)
 	}
+	// A file from before machines ran more than arm64's programs does
+	// not say what its image is for.
+	if image.config.Architecture == "" {
+		image.config.Architecture = "arm64"
+	}
 	return image, nil
 }
 
@@ -390,8 +454,8 @@ func convert(src *source, out *os.File) (err error) {
 	if err := json.Unmarshal(src.config, &config); err != nil {
 		return fmt.Errorf("oci: the image's configuration: %w", err)
 	}
-	if config.OS != system || config.Architecture != architecture {
-		return fmt.Errorf("%w: it is for %s/%s", ErrPlatform, config.OS, config.Architecture)
+	if err := config.platformError(src.architectures); err != nil {
+		return err
 	}
 	tree, err := rootfs.New(out)
 	if err != nil {
@@ -409,7 +473,8 @@ func convert(src *source, out *os.File) (err error) {
 	}
 	c := config.Config
 	said := linux.ImageConfig{
-		Entrypoint: c.Entrypoint, Cmd: c.Cmd, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User,
+		Architecture: config.Architecture,
+		Entrypoint:   c.Entrypoint, Cmd: c.Cmd, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User,
 		ExposedPorts: slices.Sorted(maps.Keys(c.ExposedPorts)), Volumes: slices.Sorted(maps.Keys(c.Volumes)),
 	}
 	// A stop signal that is none of Linux's is left out, as SIGTERM:
@@ -485,20 +550,25 @@ func apply(tree *rootfs.Tree, open func() (io.ReadCloser, error)) (err error) {
 }
 
 // platformOf picks the manifest of an index for a machine: the one for
-// its system and processor, or the only one of an index that names no
-// platforms.
-func platformOf(index *manifest) (descriptor, error) {
+// its system and the first of the architectures wanted that the index
+// has, or the only one of an index that names no platforms. With it come
+// the architectures the image may be for: the one the index names.
+func platformOf(index *manifest, wanted []string) (descriptor, []string, error) {
+	for i, architecture := range wanted {
+		for _, m := range index.Manifests {
+			if m.Platform != nil && m.Platform.OS == system && m.Platform.Architecture == architecture {
+				return m, wanted[i : i+1], nil
+			}
+		}
+	}
 	var unnamed []descriptor
 	for _, m := range index.Manifests {
-		switch {
-		case m.Platform == nil:
+		if m.Platform == nil {
 			unnamed = append(unnamed, m)
-		case m.Platform.OS == system && m.Platform.Architecture == architecture:
-			return m, nil
 		}
 	}
 	if len(unnamed) == 1 {
-		return unnamed[0], nil
+		return unnamed[0], wanted, nil
 	}
-	return descriptor{}, ErrPlatform
+	return descriptor{}, nil, noVariant(wanted)
 }

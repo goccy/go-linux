@@ -12,9 +12,9 @@ import (
 	"github.com/goccy/go-linux/internal/translate"
 )
 
-// guestProgram builds the Go program in dir for the guest (linux/arm64,
-// static) and returns it.
-func guestProgram(t *testing.T, dir string) []byte {
+// guestProgram builds the Go program in dir for the guest, a static one
+// of the architecture arch, and returns it.
+func guestProgram(t *testing.T, dir, arch string) []byte {
 	t.Helper()
 	gobin, err := exec.LookPath("go")
 	if err != nil {
@@ -23,7 +23,7 @@ func guestProgram(t *testing.T, dir string) []byte {
 	out := filepath.Join(t.TempDir(), "prog")
 	cmd := exec.Command(gobin, "build", "-trimpath", "-ldflags=-s -w", "-o", out, ".")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=arm64", "CGO_ENABLED=0", "GOFLAGS=")
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0", "GOFLAGS=")
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", dir, err, msg)
 	}
@@ -39,7 +39,7 @@ func guestProgram(t *testing.T, dir string) []byte {
 // every size, made from every CPU at once, all arrive, and a barrier
 // keeps a message from being seen before its data.
 func TestCrossCPUInstructionsHold(t *testing.T) {
-	prog := guestProgram(t, "testdata/smpguest")
+	prog := guestProgram(t, "testdata/smpguest", "arm64")
 	for name, cfg := range map[string]kernel.Config{
 		"NoJIT":         {CPUs: 4},
 		"RegionJIT":     {CPUs: 4, JIT: true},

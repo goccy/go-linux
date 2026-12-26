@@ -90,6 +90,8 @@ type registry struct {
 	client *http.Client
 	ref    reference
 	opts   Options
+	// wanted are the architectures the image may be for.
+	wanted []string
 	// scheme is https, but http for a registry of the machine itself.
 	scheme string
 	// token is what the registry's token service gave for the
@@ -107,7 +109,11 @@ func Pull(ctx context.Context, ref string, opts Options) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &registry{ctx: ctx, client: http.DefaultClient, ref: parsed, opts: opts, scheme: "https"}
+	wanted, err := opts.architectures()
+	if err != nil {
+		return nil, err
+	}
+	r := &registry{ctx: ctx, client: http.DefaultClient, ref: parsed, opts: opts, wanted: wanted, scheme: "https"}
 	if host, _, _ := strings.Cut(parsed.registry, ":"); host == "localhost" || host == "127.0.0.1" {
 		r.scheme = "http"
 	}
@@ -127,7 +133,7 @@ func Pull(ctx context.Context, ref string, opts Options) (*Image, error) {
 		if len(config) > maxDocument {
 			return nil, errors.New("the image's configuration is larger than an image's documents are")
 		}
-		src := &source{config: config}
+		src := &source{config: config, architectures: r.wanted}
 		for _, layer := range m.Layers {
 			src.layers = append(src.layers, func() (io.ReadCloser, error) { return r.blob(layer.Digest) })
 		}
@@ -181,10 +187,11 @@ func (r *registry) manifest(tag string, depth int) (*manifest, digest, error) {
 	if len(m.Manifests) == 0 {
 		return &m, digestOf(raw), nil
 	}
-	chosen, err := platformOf(&m)
+	chosen, wanted, err := platformOf(&m, r.wanted)
 	if err != nil {
 		return nil, "", err
 	}
+	r.wanted = wanted
 	if _, err := chosen.Digest.hex(); err != nil {
 		return nil, "", err
 	}

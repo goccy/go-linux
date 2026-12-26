@@ -11,8 +11,8 @@
 //
 // A container is one machine on its image; it has the machine's
 // properties (package linux), which differ from docker's where the
-// README says so: the image has to have a linux/arm64 variant, the
-// processor is emulated, and the image's program is not process 1.
+// README says so: the image has to have a linux/arm64 or
+// linux/amd64 variant, the processor is emulated, and the image's program is not process 1.
 //
 // What is served is what running containers takes: images (pull, list,
 // inspect, remove), containers (create, start, attach, wait, logs,

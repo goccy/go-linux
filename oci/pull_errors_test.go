@@ -78,7 +78,7 @@ func TestPullRefusesABrokenImage(t *testing.T) {
 		return map[string][]byte{"team/app/blobs/" + ocitest.DigestOf(content): content}
 	}
 	large := padded(t, mustJSON(t, ocitest.ARM64))
-	amd64 := mustJSON(t, ocitest.Config{Architecture: "amd64", OS: "linux"})
+	riscv64 := mustJSON(t, ocitest.Config{Architecture: "riscv64", OS: "linux"})
 	notJSON := []byte("not JSON")
 	// A chain of indexes, each naming the one before for the machine.
 	chain := maps.Clone(whole)
@@ -105,13 +105,13 @@ func TestPullRefusesABrokenImage(t *testing.T) {
 		"a missing layer":                               {without("team/app/blobs/" + layer), nil},
 		"a manifest larger than a document may be":      {tagged(whole, padded(t, manifestOf(t, config, layer))), nil},
 		"a manifest that is not JSON":                   {tagged(whole, notJSON), as[*json.SyntaxError]()},
-		"an index without a variant for the machine":    {tagged(whole, indexOf(t, descriptorOf(image.Manifest, "linux/amd64"))), is(oci.ErrPlatform)},
+		"an index without a variant for the machine":    {tagged(whole, indexOf(t, descriptorOf(image.Manifest, "linux/riscv64"))), is(oci.ErrPlatform)},
 		"an index naming a variant by another digest":   {tagged(whole, indexOf(t, descriptorOf("md5:abc", "linux/arm64"))), nil},
 		"indexes nested deeper than any tool writes":    {chain, nil},
 		"a configuration named by another digest":       {tagged(whole, manifestOf(t, "md5:abc", layer)), nil},
 		"a configuration larger than a document may be": {with(tagged(whole, manifestOf(t, ocitest.DigestOf(large), layer)), blob(large)), nil},
 		"a configuration that is not JSON":              {with(tagged(whole, manifestOf(t, ocitest.DigestOf(notJSON), layer)), blob(notJSON)), as[*json.SyntaxError]()},
-		"a configuration for another processor":         {with(tagged(whole, manifestOf(t, ocitest.DigestOf(amd64), layer)), blob(amd64)), is(oci.ErrPlatform)},
+		"a configuration for another processor":         {with(tagged(whole, manifestOf(t, ocitest.DigestOf(riscv64), layer)), blob(riscv64)), is(oci.ErrPlatform)},
 	} {
 		opts := options(t)
 		pulled, err := oci.Pull(context.Background(), serveContent(t, c.content)+"/team/app:v1", opts)

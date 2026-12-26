@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -19,14 +20,19 @@ import (
 // save, podman save or another tool (an OCI image layout, or the
 // archive format of older Docker versions), or the directory of an OCI
 // image layout. An archive of several images or variants gives the one
-// for linux/arm64.
+// for linux/arm64, or without it the one for linux/amd64, unless
+// opts.Platform asks for one of them.
 func Load(name string, opts Options) (*Image, error) {
+	wanted, err := opts.architectures()
+	if err != nil {
+		return nil, err
+	}
 	files, err := openFiles(name)
 	if err != nil {
 		return nil, fmt.Errorf("oci: %w", err)
 	}
 	defer files.Close() //nolint:errcheck // only read, and the image is made: its close has nothing to lose
-	src, key, err := archiveSource(files)
+	src, key, err := archiveSource(files, wanted)
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s: %w", name, err)
 	}
@@ -153,10 +159,10 @@ func blobPath(d digest) (string, error) {
 // archiveSource finds the image in the files: by the index of an OCI
 // image layout, or else by the manifest.json of Docker's older archive
 // format. With the image comes the key that names it in the cache.
-func archiveSource(f files) (*source, digest, error) {
+func archiveSource(f files, wanted []string) (*source, digest, error) {
 	var index manifest
 	if _, err := document(f, "index.json", &index); err == nil {
-		return layoutSource(f, &index, 0)
+		return layoutSource(f, &index, wanted, 0)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, "", err
 	}
@@ -170,42 +176,54 @@ func archiveSource(f files) (*source, digest, error) {
 		}
 		return nil, "", err
 	}
-	// The variants of the archive: the one for a machine is taken.
-	var mismatch error
-	for _, image := range images {
-		var config imageConfig
-		raw, err := document(f, image.Config, &config)
+	// The variants of the archive: the one for the first of the
+	// architectures wanted is taken.
+	var (
+		chosen   int
+		rank     = len(wanted)
+		config   []byte
+		mismatch error
+	)
+	for i, image := range images {
+		var c imageConfig
+		raw, err := document(f, image.Config, &c)
 		if err != nil {
 			return nil, "", err
 		}
-		if config.OS != system || config.Architecture != architecture {
-			mismatch = fmt.Errorf("%w: it is for %s/%s", ErrPlatform, config.OS, config.Architecture)
+		if err := c.platformError(wanted); err != nil {
+			mismatch = err
 			continue
 		}
-		// This format names its files by paths, not by their content:
-		// the image's key is made of the content itself.
-		key := sha256.New()
-		key.Write(fmt.Appendf(nil, "%d\n", len(raw)))
-		key.Write(raw)
-		src := &source{config: raw}
-		for _, layer := range image.Layers {
-			content, err := f.open(layer)
-			if err != nil {
-				return nil, "", err
-			}
-			size, err := io.Copy(key, content)
-			if err := errors.Join(err, content.Close()); err != nil {
-				return nil, "", err
-			}
-			key.Write(fmt.Appendf(nil, "\n%d\n", size))
-			src.layers = append(src.layers, func() (io.ReadCloser, error) { return f.open(layer) })
+		if at := slices.Index(wanted, c.Architecture); at < rank {
+			chosen, rank, config = i, at, raw
 		}
-		return src, digest("sha256:" + hex.EncodeToString(key.Sum(nil))), nil
 	}
-	if mismatch != nil {
+	switch {
+	case config != nil:
+	case mismatch != nil:
 		return nil, "", mismatch
+	default:
+		return nil, "", errors.New("the archive has no image")
 	}
-	return nil, "", errors.New("the archive has no image")
+	// This format names its files by paths, not by their content: the
+	// image's key is made of the content itself.
+	key := sha256.New()
+	key.Write(fmt.Appendf(nil, "%d\n", len(config)))
+	key.Write(config)
+	src := &source{config: config, architectures: wanted}
+	for _, layer := range images[chosen].Layers {
+		content, err := f.open(layer)
+		if err != nil {
+			return nil, "", err
+		}
+		size, err := io.Copy(key, content)
+		if err := errors.Join(err, content.Close()); err != nil {
+			return nil, "", err
+		}
+		key.Write(fmt.Appendf(nil, "\n%d\n", size))
+		src.layers = append(src.layers, func() (io.ReadCloser, error) { return f.open(layer) })
+	}
+	return src, digest("sha256:" + hex.EncodeToString(key.Sum(nil))), nil
 }
 
 // maxIndexDepth is how deep indexes of indexes are followed.
@@ -214,11 +232,11 @@ const maxIndexDepth = 8
 // layoutSource follows an index of an OCI image layout to the image
 // for a machine. The image's key is the digest of its manifest, and
 // every blob is checked against the digest that names it.
-func layoutSource(f files, index *manifest, depth int) (*source, digest, error) {
+func layoutSource(f files, index *manifest, wanted []string, depth int) (*source, digest, error) {
 	if depth > maxIndexDepth {
 		return nil, "", errors.New("indexes nested too deeply")
 	}
-	chosen, err := platformOf(index)
+	chosen, wanted, err := platformOf(index, wanted)
 	if err != nil {
 		return nil, "", err
 	}
@@ -227,14 +245,14 @@ func layoutSource(f files, index *manifest, depth int) (*source, digest, error) 
 		return nil, "", err
 	}
 	if len(m.Manifests) > 0 {
-		return layoutSource(f, &m, depth+1)
+		return layoutSource(f, &m, wanted, depth+1)
 	}
 	var config imageConfig
 	raw, err := blobDocument(f, m.Config.Digest, &config)
 	if err != nil {
 		return nil, "", err
 	}
-	src := &source{config: raw}
+	src := &source{config: raw, architectures: wanted}
 	for _, layer := range m.Layers {
 		layerPath, err := blobPath(layer.Digest)
 		if err != nil {

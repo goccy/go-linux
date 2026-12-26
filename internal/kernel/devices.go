@@ -45,6 +45,11 @@ func (d *devices) Wasm_dump_stacktrace(m *base.Module, buf, max int64) {
 // 0 when the host does not know it.
 func (d *devices) Wasm_driver_console_size(*base.Module) int32 { return 0 }
 
+// The kernel tells the start and the end of a sync the host asked for by
+// an interrupt that this host never raises.
+func (d *devices) Wasm_sync_begin(*base.Module) { absent("wasm_sync_begin") }
+func (d *devices) Wasm_sync_end(*base.Module)   { absent("wasm_sync_end") }
+
 // The JIT of the guest CPU compiles hot guest code to wasm at run time,
 // which this host compiles to native code with Config.JIT (jit.go), and
 // otherwise refuses: the guest CPU then stays on its interpreter.

@@ -331,6 +331,9 @@ type OCIImage interface {
 // ImageConfig is what an OCI image says about the programs run
 // from it.
 type ImageConfig struct {
+	// Architecture is the processor the image's programs are for, as
+	// images name it: "arm64" or "amd64". A machine runs both.
+	Architecture string
 	// Entrypoint and Cmd are the image's own program: the program and
 	// its first arguments, and the arguments it gets when none are
 	// given.

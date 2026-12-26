@@ -25,7 +25,7 @@ func TestMainRunsTheSubcommandItIsGiven(t *testing.T) {
 		{[]string{"pull"}, 2, "", usage},
 		{[]string{"rmi"}, 2, "", usage},
 		{[]string{"run"}, 2, "", "usage: golinux run [flags] IMAGE [ARG...]\n"},
-		{[]string{"save", "alpine"}, 2, "", "usage: golinux save -o FILE IMAGE\n"},
+		{[]string{"save", "alpine"}, 2, "", "usage: golinux save -o FILE [-platform PLATFORM] IMAGE\n"},
 		{[]string{"dockerd", "-h"}, 0, "", "Usage of golinux dockerd:\n"},
 		{[]string{"images"}, 0, "ID SIZE CONVERTED REFERENCES", ""},
 		{[]string{"console", "-mem", "1"}, 1, "", ""},

@@ -9,9 +9,9 @@ nothing of the host but what its `Config` gives it. No daemon, no root,
 no hypervisor, no cgo.
 
 The kernel is [unkernel](https://github.com/pithings/unkernel)'s (Linux
-with an emulated 64-bit ARM processor, as WebAssembly), translated to Go
+with an emulated processor, as WebAssembly), translated to Go
 by [wasm2go](https://github.com/goccy/wasm2go). Programs of the guest
-are ordinary Linux programs for arm64.
+are ordinary Linux programs for arm64 or amd64.
 
 ## Features
 
@@ -63,8 +63,8 @@ are ordinary Linux programs for arm64.
 | Host systems | macOS, Linux, and Windows in part (see Requirements); amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
 | Kernel of the workload | its own Linux, in the process | the host's | gVisor's own, a reimplementation of Linux's system calls in user space | its own Linux, in a VM |
 | Isolation | a machine of its own; nothing of the host but what the `Config` grants | namespaces, cgroups, seccomp | system calls answered by a user-space kernel | hardware virtualization |
-| Workload's processor | emulated arm64, on any host's processor (JIT opt-in on amd64 and arm64 Linux and macOS hosts) | native | native | native |
-| Images | OCI, linux/arm64 | OCI | OCI | a root file system image |
+| Workload's processor | emulated arm64 and amd64, on any host's processor (JIT for arm64 programs, opt-in on amd64 and arm64 Linux and macOS hosts) | native | native | native |
+| Images | OCI, linux/arm64 and linux/amd64 | OCI | OCI | a root file system image |
 | One self-contained binary | yes, with the image embedded | no | no | no |
 
 The price of go-linux is speed: the guest's processor is emulated, so
@@ -218,10 +218,14 @@ conn, err := backend.Dial(ctx, "tcp", "db:5432")  // the test reaches db by name
 
 What does not work as with docker:
 
-- Images have to have a **linux/arm64** variant, whatever the host's
-  processor: the kernel unkernel builds runs its programs on kwemu, a
-  64-bit ARM processor emulated in the kernel. An image for amd64 only
-  is refused (`oci.ErrPlatform`).
+- Images have to have a **linux/arm64** or a **linux/amd64** variant,
+  whatever the host's processor: the kernel unkernel builds runs its
+  programs on kwemu, which emulates both. The arm64 variant is taken
+  where there is one, since it runs faster: the JITs compile arm64 code
+  only, and amd64 programs are always interpreted. `oci.Options.Platform`
+  (`golinux run --platform linux/amd64`) asks for the other. On an arm64
+  host only one of a machine's processors at a time runs amd64 programs,
+  which count on an order of memory accesses that arm64 does not keep.
 - The processor is emulated, so programs run many times slower than on
   the host (see Speed). Starting is fast; computing is not.
 - The image's program is not process 1: an init is, as with
