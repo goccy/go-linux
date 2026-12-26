@@ -43,6 +43,12 @@ func gxForms(f func(name string, code []byte)) {
 func TestEveryLoweredX86InstructionVerifies(t *testing.T) {
 	const pc = 0x401000
 	taken, failed := 0, 0
+	// Whether the host has the optional instructions that forms need.
+	const optional = ISAAES | ISAPMULL | ISASHA1 | ISASHA2 | ISACRC32 | ISALSE
+	everyForm := hostISA&optional == optional
+	if host.unit == amd64ISA.unit {
+		everyForm = x86FMA
+	}
 	gxForms(func(name string, code []byte) {
 		i, ok := decodeGX(code)
 		if !ok || failed > 20 {
@@ -60,7 +66,7 @@ func TestEveryLoweredX86InstructionVerifies(t *testing.T) {
 		for _, metered := range []bool{false, true} {
 			g := lowerGX(pc, code, len(code), 1, metered, nil)
 			if g.n() != 1 {
-				if x86FMA || host.unit != amd64ISA.unit {
+				if everyForm {
 					fail("not lowered")
 				}
 				return
@@ -96,5 +102,48 @@ func TestEveryLoweredX86InstructionVerifies(t *testing.T) {
 	t.Logf("%d encodings taken", taken)
 	if taken < 1000 {
 		t.Errorf("only %d encodings taken", taken)
+	}
+}
+
+// Encodings an x86 processor refuses, for a reserved field of the VEX prefix
+// or a LOCK of what cannot be locked, are left to kwemu, which refuses them;
+// their valid neighbors are taken.
+func TestReservedX86EncodingsAreKwemus(t *testing.T) {
+	s := NewShared()
+	c := &CPU{shared: s, x86: true}
+	for _, e := range []struct {
+		name  string
+		code  []byte
+		taken bool
+	}{
+		{"vmovaps ymm2, ymm3", []byte{0xc5, 0xfc, 0x28, 0xd3}, true},
+		{"vmovaps, vvvv", []byte{0xc5, 0xf4, 0x28, 0xd3}, false},
+		{"vucomiss, vvvv", []byte{0xc5, 0xf0, 0x2e, 0xd3}, false},
+		{"vsqrtss with a second source", []byte{0xc5, 0xf2, 0x51, 0xd3}, true},
+		{"vsqrtps, vvvv", []byte{0xc5, 0xf0, 0x51, 0xd3}, false},
+		{"vpermq ymm2, ymm3, 1", []byte{0xc4, 0xe3, 0xfd, 0x00, 0xd3, 1}, true},
+		{"vpermq, W0", []byte{0xc4, 0xe3, 0x7d, 0x00, 0xd3, 1}, false},
+		{"vpermd, W0", []byte{0xc4, 0xe2, 0x75, 0x36, 0xd3}, true},
+		{"vpermd, W1", []byte{0xc4, 0xe2, 0xf5, 0x36, 0xd3}, false},
+		{"vaesenc of 256 bits", []byte{0xc4, 0xe2, 0x7d, 0xdc, 0xd1}, false},
+		{"vpclmulqdq of 256 bits", []byte{0xc4, 0xe3, 0x7d, 0x44, 0xd1, 0}, false},
+		{"rorx eax, ebx, 3", []byte{0xc4, 0xe3, 0x7b, 0xf0, 0xc3, 3}, true},
+		{"rorx, vvvv", []byte{0xc4, 0xe3, 0x73, 0xf0, 0xc3, 3}, false},
+		{"lock movaps", []byte{0xf0, 0x0f, 0x28, 0x53, 0x40}, false},
+		{"lock cmpxchg16b", []byte{0xf0, 0x48, 0x0f, 0xc7, 0x4b, 0x40}, true},
+		{"cmpxchg16b with a VEX prefix", []byte{0xc4, 0xe1, 0xf8, 0xc7, 0x4b, 0x40}, false},
+	} {
+		i, ok := decodeGX(append(e.code, make([]byte, 8)...))
+		if !ok {
+			if e.taken {
+				t.Errorf("%s: not decoded", e.name)
+			}
+			continue
+		}
+		_, lowered := i.effect()
+		inGo := c.whole16(&i)
+		if (lowered || inGo) != e.taken {
+			t.Errorf("%s: lowered %v, run in Go %v; want taken %v", e.name, lowered, inGo, e.taken)
+		}
 	}
 }

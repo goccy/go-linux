@@ -13,7 +13,70 @@ func (i *gxInsn) vector() (v gxVec, ok bool) {
 	case gxOF3A:
 		v, ok = i.vector3A()
 	}
-	return v, ok && v.lower != nil
+	return v, ok && v.lower != nil && !i.reservedVEX()
+}
+
+// reservedVEX says whether a field of VEX instruction i, one vector takes,
+// has a value the architecture reserves for it: vvvv where there is no
+// second source, W, or a length of 256 bits.
+func (i *gxInsn) reservedVEX() bool {
+	if !i.vex {
+		return false
+	}
+	oneSource, w0, w1, l0 := false, false, false, false
+	op := i.op
+	switch i.m {
+	case gxOF:
+		switch op {
+		case 0x10, 0x11:
+			oneSource = i.pp <= 1 || i.isMem
+		case 0x12, 0x16:
+			oneSource = i.pp >= 2
+		case 0x51, 0x5a:
+			oneSource = i.pp <= 1
+		case 0x13, 0x17, 0x28, 0x29, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x50, 0x5b, 0x6e, 0x6f,
+			0x70, 0x77, 0x7e, 0x7f, 0xc5, 0xd6, 0xd7, 0xe6, 0xe7, 0xf0:
+			oneSource = true
+		}
+	case gxOF38:
+		switch op {
+		case 0x16, 0x36, 0x46:
+			w0 = true
+		case 0x18, 0x19, 0x1a, 0x58, 0x59, 0x5a, 0x78, 0x79:
+			oneSource, w0 = true, true
+		case 0x17, 0x1c, 0x1d, 0x1e, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x2a,
+			0x30, 0x31, 0x32, 0x33, 0x34, 0x35:
+			oneSource = true
+		case 0xdb:
+			oneSource, l0 = true, true
+		case 0xdc, 0xdd, 0xde, 0xdf: // of 256 bits: VAES, which kwemu lacks
+			l0 = true
+		}
+	case gxOF3A:
+		switch op {
+		case 0x00, 0x01:
+			oneSource, w1 = true, true
+		case 0x04, 0x05, 0x19, 0x39:
+			oneSource, w0 = true, true
+		case 0x02, 0x06, 0x18, 0x38, 0x46, 0x4a, 0x4b, 0x4c:
+			w0 = true
+		case 0x08, 0x09, 0x14, 0x15, 0x16, 0x17:
+			oneSource = true
+		case 0x44: // of 256 bits: VPCLMULQDQ, which kwemu lacks
+			l0 = true
+		case 0xdf:
+			oneSource, l0 = true, true
+		}
+	}
+	return oneSource && i.vvvv != 0 || w0 && i.w() || w1 && !i.w() || l0 && i.l256
+}
+
+// Shifts 66 0F op (and VEX) by the count in the low half of an XMM register
+// or of 16 bytes of memory, whatever the size of what they shift.
+var vecShifts = map[byte]laneFunc{
+	0xd1: shiftBy(vUSHL, 1, false), 0xd2: shiftBy(vUSHL, 2, false), 0xd3: shiftBy(vUSHL, 3, false),
+	0xe1: shiftBy(vSSHL, 1, false), 0xe2: shiftBy(vSSHL, 2, false),
+	0xf1: shiftBy(vUSHL, 1, true), 0xf2: shiftBy(vUSHL, 2, true), 0xf3: shiftBy(vUSHL, 3, true),
 }
 
 // Integer instructions 66 0F op (and VEX), by op.
@@ -23,9 +86,6 @@ var vecInts = map[byte]laneFunc{
 	0x63: pack(0x0e214800), 0x67: pack(0x2e212800), 0x6b: pack(0x0e214800 | sz(1)), // SQXTN, SQXTUN
 	0x64: same(vCMGT), 0x65: same(vCMGT | sz(1)), 0x66: same(vCMGT | sz(2)),
 	0x74: same(vCMEQ), 0x75: same(vCMEQ | sz(1)), 0x76: same(vCMEQ | sz(2)),
-	0xd1: shiftBy(vUSHL, 1, false), 0xd2: shiftBy(vUSHL, 2, false), 0xd3: shiftBy(vUSHL, 3, false),
-	0xe1: shiftBy(vSSHL, 1, false), 0xe2: shiftBy(vSSHL, 2, false),
-	0xf1: shiftBy(vUSHL, 1, true), 0xf2: shiftBy(vUSHL, 2, true), 0xf3: shiftBy(vUSHL, 3, true),
 	0xd4: same(vADD | sz(3)), 0xfc: same(vADD), 0xfd: same(vADD | sz(1)), 0xfe: same(vADD | sz(2)),
 	0xf8: same(vSUB), 0xf9: same(vSUB | sz(1)), 0xfa: same(vSUB | sz(2)), 0xfb: same(vSUB | sz(3)),
 	0xec: same(vSQADD), 0xed: same(vSQADD | sz(1)), 0xdc: same(vUQADD), 0xdd: same(vUQADD | sz(1)),
@@ -52,6 +112,9 @@ func (i *gxInsn) vector0F() (gxVec, bool) {
 	if pp == 1 {
 		if f, ok := vecInts[op]; ok {
 			return vecBinary(f), true
+		}
+		if f, ok := vecShifts[op]; ok {
+			return vecByCount(f), true
 		}
 	}
 	switch op {

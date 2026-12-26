@@ -63,11 +63,13 @@ type xinsn struct {
 	reg   xreg  // ModRM reg (with REX.R), or the register of b8+r / c8+r
 	rm    xreg  // ModRM rm register when !isMem
 	isMem bool
-	m     mem
-	rip   bool // m is RIP-relative: m.disp from the next instruction
-	imm   int64
-	sub   uint8 // ModRM reg field as an opcode extension, or the alu op
-	cc    xcond
+	// mAligned: m must be aligned to its 16 bytes, or the instruction faults.
+	mAligned bool
+	m        mem
+	rip      bool // m is RIP-relative: m.disp from the next instruction
+	imm      int64
+	sub      uint8 // ModRM reg field as an opcode extension, or the alu op
+	cc       xcond
 	// xLoadExt: how it extends.
 	signed bool
 	rel    int // xJcc, xJmp, xLea with rip: target position
@@ -477,7 +479,7 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 		if mod == 3 || mod == 0 && rm == 5 {
 			return xinsn{}, false, true
 		}
-		i.isMem = true
+		i.isMem, i.mAligned = true, prefix == 0x66
 		i.m = mem{base: rm | xreg(rex&1)<<3, index: rsp, scale: 1}
 		if rm == 4 {
 			if !at(1) || code[q]&7 == 5 && mod == 0 {

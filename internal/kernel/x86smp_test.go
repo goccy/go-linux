@@ -29,3 +29,20 @@ func TestX86ThreadsShareCodeAndMemory(t *testing.T) {
 		})
 	}
 }
+
+// TestCodeInPagesOfTheOtherArchitecture runs testdata/codereuse for amd64,
+// arm64 and amd64 again in one machine: each gets pages the one before ran
+// its code in.
+func TestCodeInPagesOfTheOtherArchitecture(t *testing.T) {
+	k := start(t, kernel.Config{CPUs: 2, BasicBlockJIT: true})
+	for _, arch := range []string{"amd64", "arm64", "amd64"} {
+		prog := guestProgram(t, "testdata/codereuse", arch)
+		stdout, stderr, status := run(t, k, session.Command{
+			Args: []string{"sh", "-c", "cat > /tmp/p && chmod +x /tmp/p && /tmp/p; rm /tmp/p"},
+			User: "root",
+		}, string(prog))
+		if stdout != "ok\n" {
+			t.Fatalf("%s: status %+v, stdout %q, stderr %q", arch, status, stdout, stderr)
+		}
+	}
+}

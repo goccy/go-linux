@@ -265,58 +265,100 @@ func (c *CPU) setUnenrolled(on bool) {
 	}
 }
 
-// wholeX86 says whether the instruction at pc is one that kwemu would make
-// as several accesses, where translated code of another CPU expects one:
-// locked ones (kwemu's of an address that is not aligned), and the aligned
-// moves of 16 bytes, which kwemu keeps whole under a lock of its own.
-func (c *CPU) wholeX86(i *gxInsn) bool {
-	if c.shared == nil || !i.isMem {
+// kwemuFollowed has kwemu run what the caller has prepared, as begin and end
+// have translated code run: no page of code changes from the last time c
+// followed the log, before which it decoded the instructions, to the end.
+// ran is false if one has.
+func (c *CPU) kwemuFollowed(cpu uint64, kwemu func() uint32) (ev uint32, ran bool) {
+	if !c.begin(cpu) {
+		return 0, false
+	}
+	defer c.end() // also where kwemu does not come back
+	return kwemu(), true
+}
+
+// whole16 says whether i accesses 16 bytes of memory at once, as other CPUs
+// see it, which kwemu does only for its own accesses: CMPXCHG16B, and the
+// moves whose address must be aligned.
+func (c *CPU) whole16(i *gxInsn) bool {
+	if !i.isMem || i.m != gxOF || i.rep || i.repne {
 		return false
 	}
-	switch {
-	case i.locked, i.m == gxOne && i.op&^1 == 0x86:
-		return true
-	case i.m != gxOF || i.l256 || i.rep || i.repne || i.vex && i.pp > 1:
-		return false
-	case i.op == 0x28, i.op == 0x29: // MOVAPS, MOVAPD
-		return true
-	case i.op == 0x6f, i.op == 0x7f: // MOVDQA
-		return i.size16 || i.vex && i.pp == 1
+	if i.op == 0xc7 {
+		return !i.vex && i.ext() == 1 && i.w() && !i.size16
+	}
+	if i.locked || i.reservedVEX() {
+		return false // kwemu's to refuse
+	}
+	switch i.op {
+	case 0x28, 0x29, 0x2b: // MOVAPS, MOVAPD, MOVNTPS, MOVNTPD
+		return c.shared != nil && !i.l256 && i.pp <= 1
+	case 0x6f, 0x7f, 0xe7: // MOVDQA, MOVNTDQ
+		return c.shared != nil && !i.l256 && (i.size16 || i.vex && i.pp == 1)
 	}
 	return false
 }
 
-// compareExchange16 runs CMPXCHG16B i at c.pc with the host's own
-// instruction: kwemu's is one access only to its own accesses. false: it
-// has done nothing, and kwemu runs i, to raise what it raises.
-func (c *CPU) compareExchange16(cpu uint64, i *gxInsn) bool {
-	if i.m != gxOF || i.op != 0xc7 || !i.isMem || i.ext() != 1 || !i.w() || i.rep || i.repne || i.size16 {
-		return false
-	}
+// access16 runs i, one of whole16's, at c.pc with the host's 16-byte
+// compare-and-swap. ran is false if it left i to kwemu, for a general
+// protection fault; ok is false if i faulted, with the event ev. (kwemu
+// must not run it to raise the fault: another CPU may map the page
+// meanwhile.)
+func (c *CPU) access16(cpu, regs, left uint64, i *gxInsn) (ev uint32, ran, ok bool) {
 	va := c.addressX86(i, c.pc)
-	if va&15 != 0 {
-		return false
+	if va&15 != 0 || va>>47 != 0 {
+		return 0, false, false
 	}
-	lin, ok := c.walk(cpu, va, accWrite)
-	if !ok {
-		return false
+	exchange, load := i.op == 0xc7, i.op == 0x28 || i.op == 0x6f
+	acc := accWrite
+	if load {
+		acc = accRead
 	}
-	r := &c.st.regs
+	lin, w := c.pageOf(cpu, va, acc)
+	switch w {
+	case walkKwemu:
+		return 0, false, false
+	case walkFault:
+		ev, _ = c.fault(cpu, regs, left, va, acc)
+		return ev, true, false
+	}
+	r, v := &c.st.regs, &c.st.vecs
 	p := (*[2]uint64)(unsafe.Pointer(&c.mem[lin+va&0xfff]))
-	c.nzcv |= 1 << nzcvZ
-	for !cas128(p, r[gxRAX], r[gxRDX], r[gxRBX], r[gxRCX]) {
-		// What it holds instead, as one access: a store of the same.
-		lo, hi := atomic.LoadUint64(&p[0]), atomic.LoadUint64(&p[1])
-		if (lo != r[gxRAX] || hi != r[gxRDX]) && cas128(p, lo, hi, lo, hi) {
-			r[gxRAX], r[gxRDX] = lo, hi
-			c.nzcv &^= 1 << nzcvZ
-			break
+	for {
+		old := [2]uint64{atomic.LoadUint64(&p[0]), atomic.LoadUint64(&p[1])}
+		now := old
+		switch {
+		case exchange:
+			if old == [2]uint64{r[gxRAX], r[gxRDX]} {
+				now = [2]uint64{r[gxRBX], r[gxRCX]}
+			}
+		case !load:
+			now = v.v[i.reg]
 		}
+		if !cas128(p, old[0], old[1], now[0], now[1]) {
+			continue // or old is no value it had
+		}
+		switch {
+		case exchange:
+			c.nzcv &^= 1 << nzcvZ
+			if old == [2]uint64{r[gxRAX], r[gxRDX]} {
+				c.nzcv |= 1 << nzcvZ
+			}
+			c.st.misc[miscNZCV] = c.nzcv
+			r[gxRAX], r[gxRDX] = old[0], old[1]
+		case load:
+			v.v[i.reg] = old
+			if i.vex {
+				v.upper[i.reg] = [2]uint64{}
+			}
+		}
+		break
 	}
-	c.st.misc[miscNZCV] = c.nzcv
+	if !load {
+		c.wroteGo(lin)
+	}
 	c.pc += uint64(i.len)
-	c.wroteGo(lin)
-	return true
+	return 0, true, true
 }
 
 // wroteGo is wrote after stores Go made for the guest, which kwemu does not

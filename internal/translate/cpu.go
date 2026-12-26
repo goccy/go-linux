@@ -1,8 +1,9 @@
-// Package translate runs the guest's aarch64 code on an arm64 or amd64
-// host by translating it into host code (translate.go for arm64,
-// x86translate.go for x86-64), in place of kwemu's interpreter, under
-// kwemu's contract (unkernel's include/kw_emu.h): CPU.Run is kw_run, and
-// the flush hooks follow kw_set_pgd, kw_flush_tlb_all and
+// Package translate runs the guest's aarch64 and x86-64 code on an arm64
+// or amd64 host by translating it into host code (translate.go for arm64,
+// x86translate.go for x86-64; x86-64 code is first lowered to instructions
+// those take, guestx86_lower.go), in place of kwemu's interpreter, under
+// kwemu's contract (unkernel's include/kw_emu.h): CPU.Run is kw_run,
+// CPU.RunX86 is kw_x64_run, and the flush hooks follow kw_set_pgd, kw_flush_tlb_all and
 // kw_flush_tlb_range. What it does not translate, kwemu runs, one
 // instruction at a time.
 package translate
@@ -513,7 +514,10 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 		if c.x86 && c.shared != nil && c.shared.x86.log.gen.Load() != c.seenX86 {
 			c.followX86()
 		}
-		b := c.lookup(cpu, c.pc)
+		var b *block
+		if !c.x86 || !c.untranslatedX86(regs) {
+			b = c.lookup(cpu, c.pc)
+		}
 		if b == nil || b.n == 0 {
 			run := c.cold
 			if b != nil && c.x86 {
@@ -608,8 +612,10 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 			// Only maxRun was given: a breath of Go, then on.
 			yield()
 		case exitIRQ, exitLoopIRQ:
-			if _, pending := c.irqWord(cpu); !pending {
-				continue // stopped to follow another CPU's change of code
+			if irq, pending := c.irqWord(cpu); !pending {
+				// Stopped to follow another CPU's change of code.
+				c.irqPointer().Store(uint64(irq))
+				continue
 			}
 			c.storeRegs(regs)
 			return c.event(cpu, evInterrupt, left)
@@ -762,8 +768,8 @@ func exclusiveWord(w uint32) bool {
 func (c *CPU) step(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
 	if c.x86 {
 		if i, ok := c.decodeAt(cpu, c.pc); ok {
-			if c.goX86(cpu, left, &i) {
-				return 0, true
+			if ev, ran, ok := c.goX86(cpu, regs, left, &i); ran {
+				return ev, ok
 			}
 			c.keepCodeX86(cpu, c.pc, i.len)
 			return c.kwemuRunX86(cpu, regs, left, kwemu, c.x87After(cpu, &i), &i)
@@ -1136,9 +1142,17 @@ func (c *CPU) kwemuRunStoring(cpu, regs uint64, left *uint64, kwemu func() uint3
 	words := c.featureWords(cpu, pc, n)
 	c.storeRegs(regs)
 	c.put64(cpu+cpuBudget, uint64(n))
-	ev := kwemu()
+	ev, ran := c.kwemuFollowed(cpu, kwemu)
+	if !ran {
+		c.put64(cpu+cpuBudget, *left)
+		return 0, true
+	}
 	for _, page := range stored {
-		c.wrote(page)
+		if page != everyPage {
+			c.wrote(page)
+		} else if ev != evFault {
+			c.wroteAnywhere()
+		}
 	}
 	retired := uint64(n) - c.le64(cpu+cpuBudget)
 	*left -= retired
@@ -1148,7 +1162,7 @@ func (c *CPU) kwemuRunStoring(cpu, regs uint64, left *uint64, kwemu func() uint3
 		c.put64(cpu+cpuBudget, *left)
 		return ev, false
 	}
-	if c.x86 && c.kwemusModeX86(regs) {
+	if c.x86 && c.compatX86(regs) {
 		return c.kwemuRest(cpu, left, kwemu), false
 	}
 	c.loadRegs(regs)
@@ -1421,7 +1435,7 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	if !known {
 		// Translate code that has run before: count its entries.
 		cnt := &c.entries[pcHash(pc)>>(64-entryBits)]
-		if int(*cnt) < threshold-1 && !c.wholeAt(cpu, pc) {
+		if int(*cnt) < threshold-1 {
 			*cnt++
 			return nil
 		}
@@ -1436,11 +1450,9 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		next, _ = c.fetchPage(cpu, pc+pageSize)
 	}
 	if c.x86 { // before code is read
-		if c.pages[lin] == nil {
-			c.keepPage(lin)
-		}
-		if next != 0 && c.pages[next] == nil {
-			c.keepPage(next)
+		c.keepX86(lin)
+		if next != 0 {
+			c.keepX86(next)
 		}
 	}
 	t, crosses := c.translation(pc, lin, next, maxBlock, false)
@@ -1579,8 +1591,8 @@ func (c *CPU) keepPage(lin uint64) {
 	if c.x86 {
 		c.enroll(lin)
 	}
+	c.protect(lin) // which may tell of stores into it, and so drop its record
 	c.pages[lin] = &codePage{hash: maphash.Bytes(pageSeed, c.mem[lin:lin+pageSize]), checked: c.flushes, x86: c.x86}
-	c.protect(lin)
 	if c.x86 && c.written != nil {
 		c.written(lin)
 	}

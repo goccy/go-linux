@@ -63,7 +63,7 @@ are ordinary Linux programs for arm64 or amd64.
 | Host systems | macOS, Linux, and Windows in part (see Requirements); amd64 and arm64 | Linux (macOS and Windows through a Linux VM) | Linux | Linux |
 | Kernel of the workload | its own Linux, in the process | the host's | gVisor's own, a reimplementation of Linux's system calls in user space | its own Linux, in a VM |
 | Isolation | a machine of its own; nothing of the host but what the `Config` grants | namespaces, cgroups, seccomp | system calls answered by a user-space kernel | hardware virtualization |
-| Workload's processor | emulated arm64 and amd64, on any host's processor (JIT for arm64 programs, opt-in on amd64 and arm64 Linux and macOS hosts) | native | native | native |
+| Workload's processor | emulated arm64 and amd64, on any host's processor (JIT, opt-in on amd64 and arm64 Linux and macOS hosts) | native | native | native |
 | Images | OCI, linux/arm64 and linux/amd64 | OCI | OCI | a root file system image |
 | One self-contained binary | yes, with the image embedded | no | no | no |
 
@@ -221,8 +221,9 @@ What does not work as with docker:
 - Images have to have a **linux/arm64** or a **linux/amd64** variant,
   whatever the host's processor: the kernel unkernel builds runs its
   programs on kwemu, which emulates both. The arm64 variant is taken
-  where there is one, since it runs faster: the JITs compile arm64 code
-  only, and amd64 programs are always interpreted. `oci.Options.Platform`
+  where there is one, since it runs faster: kwemu interprets it in a
+  quarter to a half of the time, and `RegionJIT` compiles arm64 code only
+  (`BasicBlockJIT` translates both). `oci.Options.Platform`
   (`golinux run --platform linux/amd64`) asks for the other. On an arm64
   host only one of a machine's processors at a time runs amd64 programs,
   which count on an order of memory accesses that arm64 does not keep. An
@@ -429,6 +430,15 @@ and compile code the guest chooses.
   memory (or of the unmapped page at address 0), reaching at most the few
   bytes just past it. Mispredicted branch targets (variant 2) are left to
   the processor's and the operating system's defenses.
+  The code of linux/amd64 images is translated in the same way, to the
+  code of either host: on GitHub runners a shell loop of an amd64 image
+  ran 10.4 times as fast on an arm64 host and 6.3 times on an amd64 one
+  (AMD EPYC 9V45), `sha256sum` 17 and 6.9 times, and a recursive function
+  in CPython 19 and 8 times. kwemu still runs 32-bit programs, x87
+  instructions (`long double` in C: musl's `printf` uses them for every
+  floating-point number, and a pipeline of `seq`, which prints one a
+  line, and `gzip` ran only 2 to 3 times as fast) and some rare ones (PDEP, PEXT, PUSHF, POPF, rotates
+  through the carry by more than one).
 - `RegionJIT` compiles regions of hot code: once a block has run 2^17
   instructions, the emulator compiles it with the hot blocks it branches
   to into WebAssembly, which the host compiles to native code. A shell

@@ -65,7 +65,7 @@ func (c *CPU) RunX86(mem []byte, cpu, regs uint64, kwemu func() uint32, yield fu
 	if left == 0 {
 		return c.event(cpu, evBudget, left)
 	}
-	if c.kwemusModeX86(regs) {
+	if c.compatX86(regs) {
 		return c.kwemuRest(cpu, &left, kwemu)
 	}
 	irq, pending := c.irqWord(cpu)
@@ -82,15 +82,27 @@ func (c *CPU) RunX86(mem []byte, cpu, regs uint64, kwemu func() uint32, yield fu
 	return ev
 }
 
-// kwemusModeX86 says whether the guest is in a mode only kwemu runs: 32-bit
-// code, single steps, alignment faults, and the instruction after a load
-// of SS.
-func (c *CPU) kwemusModeX86(regs uint64) bool {
-	return c.le32(regs+x64Compat) != 0 || c.le64(regs+x64RFLAGS)&(rflagsTF|rflagsAC) != 0 || c.le64(regs+x64Shadow) != 0
+// compatX86 says whether the guest runs 32-bit code, which kwemu runs by
+// itself.
+func (c *CPU) compatX86(regs uint64) bool { return c.le32(regs+x64Compat) != 0 }
+
+// untranslatedX86 says whether the guest's 64-bit code is in a mode that
+// translated code does not follow: single steps, the instruction after a
+// load of SS, and alignment faults.
+func (c *CPU) untranslatedX86(regs uint64) bool {
+	return c.steppedX86(regs) || c.st.regs[gxRFL]&rflagsAC != 0
+}
+
+// steppedX86 says whether kwemu has something to do after the guest's next
+// instruction: a single step's trap, or the end of a load of SS's shadow.
+func (c *CPU) steppedX86(regs uint64) bool {
+	return c.st.regs[gxRFL]&rflagsTF != 0 || c.le64(regs+x64Shadow) != 0
 }
 
 // kwemuRest has kwemu run the budget left, and returns its event. What it
-// stored in is not known: every page of code is looked at again.
+// stored in is not known: every page of code is looked at again, on the
+// other CPUs too, which see what a 32-bit program changes of code they run
+// (in memory it shares with a 64-bit one) no sooner.
 func (c *CPU) kwemuRest(cpu uint64, left *uint64, kwemu func() uint32) uint32 {
 	c.setUnenrolled(true)
 	c.put64(cpu+cpuBudget, *left)
@@ -251,27 +263,25 @@ func (c *CPU) decodeAt(cpu, pc uint64) (gxInsn, bool) {
 // coldX86 is cold of x86 code: up to an instruction that may go elsewhere
 // than to the next, in stretches that end before each that may store.
 func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint32, bool) {
-	start := c.pc
-	pc, n := start, 0
+	pc, n := c.pc, 0
 	var first gxInsn // of the n
 	for range maxBlock {
 		i, ok := c.decodeAt(cpu, pc)
-		if ok && n > 0 && i.mayStore() {
+		if ok && n > 0 && (i.mayStore() || c.whole16(&i)) {
 			if ev, ok := c.kwemuRunX86(cpu, regs, left, kwemu, n, &first); !ok || c.pc != pc {
 				return ev, ok
 			}
 			n = 0
 			i, ok = c.decodeAt(cpu, pc) // which the stretch may have written
 		}
-		if ok && c.wholeX86(&i) && pc != start {
-			break // lookup translates it
-		}
-		if ok && n == 0 && c.goX86(cpu, left, &i) {
-			pc = c.pc
-			if i.leaves() || *left == 0 {
-				return 0, true
+		if ok && n == 0 {
+			if ev, ran, ok := c.goX86(cpu, regs, left, &i); ran {
+				if !ok || *left == 0 {
+					return ev, ok
+				}
+				pc = c.pc
+				continue
 			}
-			continue
 		}
 		if n == 0 {
 			first = i
@@ -289,25 +299,29 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 	return c.kwemuRunX86(cpu, regs, left, kwemu, n, &first)
 }
 
-// wholeAt is wholeX86 of the instruction at pc.
-func (c *CPU) wholeAt(cpu, pc uint64) bool {
-	if !c.x86 || c.shared == nil {
-		return false
-	}
-	i, ok := c.decodeAt(cpu, pc)
-	return ok && c.wholeX86(&i)
-}
-
 // keepCodeX86 makes the page (or pages) of the instruction of n bytes at
 // pc, which kwemu is about to run, ones of c.pages.
 func (c *CPU) keepCodeX86(cpu, pc uint64, n int) {
 	for _, at := range []uint64{pc, pc + uint64(n) - 1} {
-		if lin, ok := c.fetchPage(cpu, at); ok && c.pages[lin] == nil {
-			c.keepPage(lin)
+		if lin, ok := c.fetchPage(cpu, at); ok {
+			c.keepX86(lin)
 		}
 		if pc>>12 == (pc+uint64(n)-1)>>12 {
 			return
 		}
+	}
+}
+
+// keepX86 makes lin one of c.pages, of x86-64 code: a record of arm64 code
+// it had is of a program that has gone, or runs beside.
+func (c *CPU) keepX86(lin uint64) {
+	p := c.pages[lin]
+	if p != nil && !p.x86 {
+		c.dropPage(lin)
+		p = nil
+	}
+	if p == nil {
+		c.keepPage(lin)
 	}
 }
 
@@ -651,6 +665,10 @@ func (c *CPU) invalidateStoreTargetX86(cpu uint64, i *gxInsn, stored []uint64) [
 		for va, n := a.va&^0xfff, (a.va&0xfff+a.size+pageSize-1)/pageSize; n > 0; va, n = va+pageSize, n-1 {
 			if page, ok := c.walk(cpu, va, accWrite); ok {
 				stored = c.target(page, stored)
+			} else if va == a.va&^0xfff && c.shared != nil {
+				// kwemu raises the fault, or stores through an entry of its
+				// TLB that is about to be flushed.
+				stored = append(stored, everyPage)
 			}
 		}
 	}
@@ -694,13 +712,22 @@ func (i *gxInsn) x87Stores() bool {
 }
 
 // goX86 has Go run instruction i at pc, if it is one Go runs rather than
-// kwemu: a repeated one, in large steps, and CMPXCHG16B.
-func (c *CPU) goX86(cpu uint64, left *uint64, i *gxInsn) bool {
-	if *left == 0 || !c.repeatX86(cpu, i) && !c.compareExchange16(cpu, i) {
-		return false
+// kwemu: a repeated one, in large steps, and those of 16 bytes at once.
+// ran says whether it did; ok is false when that ended the run with the
+// event ev.
+func (c *CPU) goX86(cpu, regs uint64, left *uint64, i *gxInsn) (ev uint32, ran, ok bool) {
+	if *left == 0 || c.steppedX86(regs) {
+		return 0, false, false
+	}
+	if c.whole16(i) {
+		if ev, ran, ok = c.access16(cpu, regs, *left, i); !ok {
+			return ev, ran, false
+		}
+	} else if c.untranslatedX86(regs) || !c.repeatX86(cpu, i) {
+		return 0, false, false
 	}
 	*left--
 	c.stats.Native++
 	c.put64(cpu+cpuICount, c.le64(cpu+cpuICount)+1)
-	return true
+	return 0, true, true
 }

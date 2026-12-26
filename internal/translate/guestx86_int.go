@@ -64,7 +64,7 @@ func (i *gxInsn) bmi() gxInt {
 		e.uses, e.defs, e.lower = flagSZ, flagsCOSZ, (*gxLower).bitField // SF stays
 	case i.m == gxOF38 && i.op == 0xf7:
 		e.lower = (*gxLower).shiftNoFlags
-	case i.m == gxOF3A && i.op == 0xf0 && i.pp == 3:
+	case i.m == gxOF3A && i.op == 0xf0 && i.pp == 3 && i.vvvv == 0:
 		e.lower = func(l *gxLower, i *gxInsn) {
 			size := i.size()
 			r := l.readRM(i, size, gxT0)

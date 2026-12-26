@@ -30,7 +30,10 @@ func run() error {
 			return fmt.Errorf("code written in way %d: %w", i, err)
 		}
 	}
-	return wholeAccesses()
+	if err := wholeAccesses(); err != nil {
+		return err
+	}
+	return firstAccesses()
 }
 
 // onCPU runs f on a thread of its own on CPU n.
@@ -69,7 +72,13 @@ func storeRepeated(p *uint32, v uint32)
 //go:noescape
 func storeVector(p *uint32, v uint32)
 
-var writers = []func(p *uint32, v uint32){storePlain, storeLocked, storeRepeated, storeVector, storeByKernel}
+// storeAligned stores with RFLAGS.AC set, which asks for a fault at every
+// access that is not aligned.
+//
+//go:noescape
+func storeAligned(p *uint32, v uint32)
+
+var writers = []func(p *uint32, v uint32){storePlain, storeLocked, storeRepeated, storeVector, storeAligned, storeByKernel}
 
 var pipe = func() (fds [2]int) {
 	if err := syscall.Pipe(fds[:]); err != nil {
@@ -153,8 +162,20 @@ func bodies() (code, end unsafe.Pointer)
 func call(code unsafe.Pointer, b *block, x uint64)
 
 func wholeAccesses() error {
-	raw := make([]byte, unsafe.Sizeof(block{})+64)
-	b := (*block)(unsafe.Pointer(&raw[63-(uintptr(unsafe.Pointer(&raw[0]))+63)&63]))
+	for _, inCode := range []bool{false, true} {
+		if err := wholeAccessesOf(inCode); err != nil {
+			return fmt.Errorf("block beside code: %v: %w", inCode, err)
+		}
+	}
+	return nil
+}
+
+// wholeAccessesOf is wholeAccesses of a block in a page of its own, or
+// (inCode) in one whose code runs all the time.
+func wholeAccessesOf(inCode bool) error {
+	page := codePages(1)
+	defer syscall.Munmap(page)
+	b := (*block)(unsafe.Pointer(&page[2048]))
 	const cpus, rounds = 4, 4000
 	var wg sync.WaitGroup
 	for n := range cpus {
@@ -163,6 +184,10 @@ func wholeAccesses() error {
 			mem := codePages(1)
 			defer syscall.Munmap(mem)
 			copy(mem, unsafe.Slice((*byte)(code), uintptr(end)-uintptr(code)))
+			if n == 0 && inCode {
+				copy(page, mem[:2048])
+				code = unsafe.Pointer(&page[0])
+			}
 			for i := range rounds {
 				if i%8 == 0 {
 					mem[4095]++
@@ -180,6 +205,52 @@ func wholeAccesses() error {
 	}
 	if b.torn != 0 || b.unequal != 0 {
 		return fmt.Errorf("%d loads of 16 bytes saw half of a store, %d of CMPXCHG16B's", b.torn, b.unequal)
+	}
+	return nil
+}
+
+// add16 adds one to both halves of the 16 bytes at p with CMPXCHG16B, which
+// it has not read before.
+//
+//go:noescape
+func add16(p unsafe.Pointer)
+
+// firstAccesses has every CPU add to 16 bytes of pages none has touched, at
+// the same time.
+func firstAccesses() error {
+	const pages, cpus, adds = 1500, 4, 10
+	mem := codePages(pages)
+	defer syscall.Munmap(mem)
+	var wg sync.WaitGroup
+	var at [cpus]atomic.Uint32
+	for n := range cpus {
+		onCPU(&wg, n, func() {
+			for k := range pages {
+				at[n].Store(uint32(k + 1))
+				for o := range cpus {
+					// The CPUs are to go on at the same time, but where they
+					// run in turn, the one that waits has to let go of it.
+					for spins := 1; at[o].Load() <= uint32(k); spins++ {
+						if spins%1000 == 0 {
+							syscall.RawSyscall(syscall.SYS_SCHED_YIELD, 0, 0, 0)
+						}
+					}
+				}
+				for range adds {
+					add16(unsafe.Pointer(&mem[k*4096]))
+				}
+			}
+		})
+	}
+	wg.Wait()
+	lost := 0
+	for k := range pages {
+		if *(*[2]uint64)(unsafe.Pointer(&mem[k*4096])) != [2]uint64{cpus * adds, cpus * adds} {
+			lost++
+		}
+	}
+	if lost != 0 {
+		return fmt.Errorf("CMPXCHG16B lost additions in %d of %d pages it was the first to touch", lost, pages)
 	}
 	return nil
 }

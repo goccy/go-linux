@@ -14,7 +14,7 @@ const repeatMost = 64 << 10
 func (c *CPU) repeatX86(cpu uint64, i *gxInsn) bool {
 	k := i.op &^ 1
 	r := &c.st.regs
-	if i.m != gxOne || !i.rep && !i.repne || k != 0xa4 && k != 0xaa || i.addr32 || r[gxRFL]&rflagsDF != 0 {
+	if i.m != gxOne || i.locked || !i.rep && !i.repne || k != 0xa4 && k != 0xaa || i.addr32 || r[gxRFL]&rflagsDF != 0 {
 		return false
 	}
 	if _, pending := c.irqWord(cpu); pending {

@@ -20,6 +20,17 @@ func (b *rb) stub(s int) {
 	b.refs = append(b.refs, x86Ref{at: p, stub: s})
 }
 
+// testAligned leaves for Go unless the bits of low are 0 in g.
+func (b *rb) testAligned(g xreg, low int32) {
+	b.a.testRI(false, g, low)
+	over := b.a.jcc(ccE)
+	at := b.a.pos()
+	b.sites = append(b.sites, uint32(at)<<8)
+	b.a.leaRIP(rcx, at)
+	b.stub(stubStep)
+	b.a.patch32(over, b.a.pos())
+}
+
 // prologue: sub r14, n; js budgetExit (patched in end)
 func (b *rb) prologue(n int) {
 	b.a.aluRI(true, aluSub, r14, int32(n))
@@ -479,6 +490,7 @@ func TestX86VerifyRefusesAdvSIMD(t *testing.T) {
 		b.a.store(true, gmem(3), rax)
 		b.a.movdquStore(vlo(3), 0)
 		b.a.load(true, rax, gmem(1))
+		b.testAligned(rax, 15)
 		b.tlb(true, 16, rax, rax, rdi)
 		b.a.movdquStore(memIdx(rdi, r8, 0), 0)
 		b.a.movdqaLoad(1, memIdx(rdi, r8, 0))
@@ -507,12 +519,39 @@ func TestX86VerifyRefusesAdvSIMD(t *testing.T) {
 		{"a store of an XMM register through the TLB's read half", block(func(b *rb) {
 			b.a.load(true, rax, gmem(1))
 			b.a.movdquLoad(0, vlo(1))
+			b.testAligned(rax, 15)
 			b.tlb(false, 16, rax, rax, rdi)
 			b.a.movdqaStore(memIdx(rdi, r8, 0), 0)
 		})},
 		{"a load of 16 bytes into an XMM register of a page looked at for 8", block(func(b *rb) {
 			b.a.load(true, rax, gmem(1))
+			b.testAligned(rax, 15)
 			b.tlb(true, 8, rax, rax, rdi)
+			b.a.movdqaLoad(0, memIdx(rdi, r8, 0))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"MOVDQA of an address not tested aligned", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.tlb(true, 16, rax, rax, rdi)
+			b.a.movdqaLoad(0, memIdx(rdi, r8, 0))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"MOVDQA of the V registers", block(func(b *rb) {
+			b.a.movdqaLoad(0, vlo(1))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"MOVDQA of an address tested for 8 bytes", block(func(b *rb) {
+			b.a.load(true, rax, gmem(1))
+			b.testAligned(rax, 7)
+			b.tlb(true, 16, rax, rax, rdi)
+			b.a.movdqaLoad(0, memIdx(rdi, r8, 0))
+			b.a.movdquStore(vlo(3), 0)
+		})},
+		{"MOVDQA of another address than the one tested", block(func(b *rb) {
+			b.a.load(true, rax, gmem(2))
+			b.testAligned(rax, 15)
+			b.a.load(true, rax, gmem(1))
+			b.tlb(true, 16, rax, rax, rdi)
 			b.a.movdqaLoad(0, memIdx(rdi, r8, 0))
 			b.a.movdquStore(vlo(3), 0)
 		})},

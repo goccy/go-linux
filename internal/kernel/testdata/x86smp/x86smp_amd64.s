@@ -30,6 +30,35 @@ TEXT ·storeVector(SB), NOSPLIT, $0-12
 	MOVSS X0, (DI)
 	RET
 
+// func storeAligned(p *uint32, v uint32)
+TEXT ·storeAligned(SB), NOSPLIT, $8-12
+	MOVQ   p+0(FP), DI
+	MOVL   v+8(FP), AX
+	PUSHFQ
+	POPQ   DX
+	MOVQ   DX, CX
+	ORQ    $0x40000, CX
+	PUSHQ  CX
+	POPFQ
+	MOVL   AX, (DI)
+	PUSHQ  DX
+	POPFQ
+	RET
+
+// func add16(p unsafe.Pointer)
+TEXT ·add16(SB), NOSPLIT, $0-8
+	MOVQ p+0(FP), DI
+	XORL AX, AX
+	XORL DX, DX
+
+add:
+	LEAQ 1(AX), BX
+	LEAQ 1(DX), CX
+	LOCK
+	CMPXCHG16B (DI)
+	JNE  add
+	RET
+
 // func callWhile(code unsafe.Pointer, version, stop *uint32) (got, want uint32)
 TEXT ·callWhile(SB), NOSPLIT, $8-32
 	MOVQ code+0(FP), BX

@@ -329,6 +329,24 @@ func byHalf(lo, hi laneFunc) gxVec {
 	return gxVec{lower: func(l *gxLower, i *gxInsn) { l.halves(i, i.first(), lo, hi) }}
 }
 
+// vecByCount is reg = first op r/m, whose operand is of 128 bits and the
+// same for both halves.
+func vecByCount(f laneFunc) gxVec {
+	return gxVec{lower: func(l *gxLower, i *gxInsn) {
+		a := i.first()
+		b, _ := l.src(i, 4)
+		if i.vecBytes() == 5 {
+			l.loadUpper(vUA, a)
+			f(l, vUA, vUA, b)
+			f(l, i.reg, a, b)
+			l.storeUpper(i.reg, vUA)
+			return
+		}
+		f(l, i.reg, a, b)
+		l.kept(i, i.reg)
+	}}
+}
+
 // vecUnary is reg = op r/m.
 func vecUnary(f laneFunc) gxVec { return vecBinary(f) }
 

@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	mathbits "math/bits"
 	"sync"
 )
 
@@ -124,6 +125,9 @@ type xval struct {
 	w     bool // annSign: of a 64-bit dividend
 	// nz, nm1: tested nonzero, not -1, at 32 bits ([0]) or 64 ([1]).
 	nz, nm1 [2]bool
+	// aligned: a multiple of 1 << aligned: tested, or low bits of one that
+	// was.
+	aligned uint8
 }
 
 // Flags the verifier follows.
@@ -133,6 +137,7 @@ const (
 	fBudget  // the charge of the budget
 	fTest    // TEST reg, reg (reg, ver, w)
 	fCmpM1   // CMP reg, -1 (reg, ver, w)
+	fLowBits // TEST reg, last (reg, ver), last one less than a power of 2
 	fStub    // a floating-point stub's own (x86stubs.go)
 	fFPState // TEST of miscFPState
 	// fRuntime: flags of the runtime's that nothing may read, neither a
@@ -620,7 +625,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if !i.w {
 			x = fresh()
 			if s.ann == annNone && s.ver >= 0 && i.rm != i.reg {
-				x.ann, x.org = annLow, s.ver
+				x.ann, x.org, x.aligned = annLow, s.ver, s.aligned
 			}
 		}
 		return v.wrote(k, &r, i.rm, x, all)
@@ -717,7 +722,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return v.wrote(k, &r, i.rm, y, all)
 		case aluOp(i.sub) == aluAnd && i.imm == 0xfff && !i.w && x.ann == annLow:
 			y := fresh()
-			y.ann, y.org = annOffset, x.org
+			y.ann, y.org, y.aligned = annOffset, x.org, x.aligned
 			return v.wrote(k, &r, i.rm, y, all)
 		}
 		return v.wrote(k, &r, i.rm, fresh(), all)
@@ -743,6 +748,8 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			if i.reg == g {
 				r.f = xflags{k: fTest, reg: g, ver: get(g).ver, w: i.w}
 			}
+		} else if i.imm > 0 && i.imm < 0xfff && i.imm&(i.imm+1) == 0 {
+			r.f = xflags{k: fLowBits, reg: g, ver: get(g).ver, last: int32(i.imm)}
 		}
 		return all(r)
 	case xShiftImm, xShiftCL:
@@ -954,9 +961,13 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if i.mxcsr && !r.fp {
 			return nil, v.fail(k, "floating point where the guest's MXCSR may not be loaded")
 		}
-		if (i.op == xSSELoad || i.op == xSSEStore) && !vregsAccess(&r, i.m, v.t.marks != nil, 16) {
+		if (i.op == xSSELoad || i.op == xSSEStore) && (i.mAligned || !vregsAccess(&r, i.m, v.t.marks != nil, 16)) {
 			if err := v.guestAccess(k, &r, i.m, 16, i.op == xSSEStore); err != nil {
 				return nil, err
+			}
+			// MOVDQA faults on an address that is not aligned (the page is).
+			if i.mAligned && (get(i.m.index).aligned < 4 || i.m.disp&15 != 0) {
+				return nil, v.fail(k, "an aligned access whose address was not tested aligned")
 			}
 		}
 		if i.xread&^r.xmm != 0 {
@@ -1147,6 +1158,21 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 					x.nm1[w] = true
 				}
 				neEdge.set(r.f.reg, x)
+			}
+		}
+	case fLowBits:
+		// All 0 on the JNE's fall-through, JE's branch.
+		var eqEdge *xregs
+		switch i.cc {
+		case ccNE:
+			eqEdge = &fall
+		case ccE:
+			eqEdge = &taken
+		}
+		if eqEdge != nil {
+			if x := eqEdge.get(r.f.reg); x.k == xkGuest && x.ver == r.f.ver && x.ver >= 0 {
+				x.aligned = uint8(mathbits.OnesCount32(uint32(r.f.last)))
+				eqEdge.set(r.f.reg, x)
 			}
 		}
 	case fFPState:
