@@ -22,14 +22,16 @@ func reference(name, tag string) string {
 	return name + ":" + tag
 }
 
-// platformOf is the platform a client asks for as oci.Options has it:
-// clients may name the variant of the processor too ("linux/arm64/v8"),
-// which is dropped where a machine's processor is one.
+// platformOf is the platform a client asks for as oci.Options has it.
+// Clients may leave out the system ("arm64"), call the processor by its
+// other name ("linux/aarch64") and name its variant ("linux/arm64/v8"),
+// which is dropped where a machine's processor is one. Any other platform
+// is returned as it is, for oci to refuse.
 func platformOf(asked string) string {
-	switch asked {
-	case "linux/arm64/v8":
+	switch strings.TrimPrefix(asked, "linux/") {
+	case "arm64", "arm64/v8", "aarch64", "aarch64/v8":
 		return "linux/arm64"
-	case "linux/amd64/v1", "linux/amd64/v2", "linux/amd64/v3":
+	case "amd64", "amd64/v1", "amd64/v2", "amd64/v3", "x86_64", "x86-64":
 		return "linux/amd64"
 	}
 	return asked

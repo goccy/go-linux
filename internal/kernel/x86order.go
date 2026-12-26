@@ -16,7 +16,8 @@ import (
 // whose operations order everything the CPU before did before everything
 // the next one does, so the CPUs see each other's x86 code run whole
 // stretches in turn. arm64 programs, and the kernel, keep running on
-// every CPU at once.
+// every CPU at once, so the order does not hold between an x86 program
+// and an arm64 one that share memory.
 
 // hostKeepsX86Order is whether the host's processor orders loads and
 // stores as x86's do.

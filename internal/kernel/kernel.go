@@ -131,6 +131,8 @@ type Kernel struct {
 	// x86Turn holds an entry while a CPU runs x86 user code, where only
 	// one may at a time (x86order.go).
 	x86Turn chan struct{}
+	// x86CPUs is how many CPUs may hold decoded x86 code (x86code.go).
+	x86CPUs atomic.Int32
 
 	// irqWord is CPU 0's word of pending interrupts, which raiseIRQs sets,
 	// until the memory goes (irqMu).

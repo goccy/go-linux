@@ -285,6 +285,8 @@ func TestPlatformAClientAsksFor(t *testing.T) {
 	for _, c := range []struct{ asked, architecture, other string }{
 		{"linux/amd64", "amd64", "linux/arm64"},
 		{"linux/arm64/v8", "arm64", "linux/amd64"},
+		{"amd64", "amd64", "arm64"},
+		{"linux/aarch64", "arm64", "linux/x86_64"},
 		{"", "arm64", "linux/amd64"},
 	} {
 		lines := d.pulled("fromImage=" + reference + "&platform=" + c.asked)

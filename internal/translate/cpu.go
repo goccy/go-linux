@@ -69,6 +69,9 @@ type CPU struct {
 	// changed pages it has dropped the translations of.
 	shared *Shared
 	seen   uint64
+	// stored, unless nil, is told of pages this CPU stored in outside
+	// kwemu (OnStores).
+	stored func(page uint64)
 	// resv is what the load-exclusive that opened the monitor read, which
 	// a store-exclusive compares with on several CPUs (exclusiveGo).
 	resv [2]uint64
@@ -77,6 +80,10 @@ type CPU struct {
 	// FlushAll, which a guest does at every switch of address space,
 	// costs what was filled rather than the table's size.
 	filled []uint16
+	// writable: of filled, the sets setTLB wrote a write half of since
+	// Stores last emptied those (kept with stored only), so that Stores,
+	// which runs at every return to the kernel, looks at no others.
+	writable []uint16
 
 	// mem is the kernel's memory as of the current Run.
 	mem  []byte
@@ -259,6 +266,37 @@ func (c *CPU) Close() error {
 	return err
 }
 
+// OnStores has c call stored with the linear address of each page it has
+// stored in outside kwemu, after the stores, which kwemu does not see: as
+// it loses track of the page, and for the others in Stores.
+func (c *CPU) OnStores(stored func(page uint64)) { c.stored = stored }
+
+// Stores calls OnStores' function for every page translated code may have
+// stored in since the last call: those it has the write half of a TLB
+// entry of. It empties them, so that the next call is told of the pages
+// stored in from now on, not of all those in use.
+func (c *CPU) Stores() {
+	take := func(i uint16) {
+		for w := range c.st.tlb[i] {
+			if e := &c.st.tlb[i][w]; e[2] != invalidTag {
+				c.stored(e[3] - uint64(c.base))
+				e[2], e[3] = invalidTag, 0
+			}
+		}
+	}
+	if len(c.writable) <= maxFilled {
+		for _, i := range c.writable {
+			take(i)
+		}
+	} else {
+		for i := range uint16(tlbSets) {
+			take(i)
+		}
+	}
+	c.writable = c.writable[:0]
+	c.st.clearPageCaches()
+}
+
 // Stats returns the counters.
 func (c *CPU) Stats() Stats { return c.stats }
 
@@ -276,6 +314,7 @@ func (c *CPU) FlushAll() {
 		}
 	}
 	c.filled = c.filled[:0]
+	c.writable = c.writable[:0]
 	c.st.clearPageCaches()
 	c.unlinkFar()
 	c.st.newEpoch()
@@ -693,6 +732,9 @@ func (c *CPU) caspGo(cpu, regs uint64, left *uint64, w uint32, kwemu func() uint
 			break
 		}
 	}
+	if c.stored != nil {
+		c.stored(lin)
+	}
 	if rs != 31 {
 		c.st.regs[rs] = old[0]
 	}
@@ -778,6 +820,9 @@ func (c *CPU) exclusiveGo(cpu, regs uint64, left *uint64, i insn, kwemu func() u
 				}
 				if c.storeExclusive(lin+va&0xfff, bytes, v1, v2) {
 					status = 0
+					if c.stored != nil {
+						c.stored(lin)
+					}
 				}
 			}
 			c.st.misc[miscResvAddr] = closedMonitor
@@ -1151,8 +1196,17 @@ func (c *CPU) setTLB(vpn, page uint64, write bool) {
 	if len(c.filled) <= maxFilled {
 		c.filled = append(c.filled, uint16(i))
 	}
+	if write && c.stored != nil && len(c.writable) <= maxFilled {
+		c.writable = append(c.writable, uint16(i))
+	}
 	first, second := &c.st.tlb[i][0], &c.st.tlb[i][1]
 	if first[h] != invalidTag && first[h] != vpn {
+		if write && second[h] != invalidTag && c.stored != nil {
+			// Stores no longer finds this page, nor may a page cache's
+			// copy of the entry take more stores to it.
+			c.stored(second[h+1] - uint64(c.base))
+			c.st.clearPageCaches()
+		}
 		second[h], second[h+1] = first[h], first[h+1]
 	}
 	first[h], first[h+1] = vpn, page
@@ -1590,6 +1644,9 @@ func (c *CPU) protect(lin uint64) {
 			e := &c.st.tlb[i][w]
 			if e[2] != invalidTag && e[3] == host {
 				e[2], e[3] = invalidTag, 0
+				if c.stored != nil {
+					c.stored(lin) // Stores no longer finds it
+				}
 			}
 		}
 	}

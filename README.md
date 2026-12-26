@@ -225,7 +225,9 @@ What does not work as with docker:
   only, and amd64 programs are always interpreted. `oci.Options.Platform`
   (`golinux run --platform linux/amd64`) asks for the other. On an arm64
   host only one of a machine's processors at a time runs amd64 programs,
-  which count on an order of memory accesses that arm64 does not keep.
+  which count on an order of memory accesses that arm64 does not keep. An
+  amd64 program that shares memory with an arm64 one does not get that
+  order from it there.
 - The processor is emulated, so programs run many times slower than on
   the host (see Speed). Starting is fast; computing is not.
 - The image's program is not process 1: an init is, as with

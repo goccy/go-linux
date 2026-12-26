@@ -35,6 +35,7 @@ type guestCPU struct {
 	setPgd     kwSetPgdFunc
 	flushAll   kwFlushAllFunc
 	flushRange kwFlushRangeFunc
+	x86        x86Code
 }
 
 // slotFunc returns the function in slot of m's table as a T.
@@ -98,17 +99,29 @@ func newGuestCPU(c *vcpu) (*guestCPU, error) {
 		// kwemu does it all.
 		return g, nil
 	}
+	if len(k.cpus) > 1 {
+		if err := g.trackX86Code(m); err != nil {
+			return nil, err
+		}
+	}
 	m.T0[linuxwasm2go.KWRunSlot] = kwRunFunc(func(m *base.Module, cpu, regs int64) int32 {
-		return int32(g.tr.Run(memory(m), uint64(cpu), uint64(regs), func() uint32 {
+		g.x86.cpu = cpu
+		ev := int32(g.tr.Run(memory(m), uint64(cpu), uint64(regs), func() uint32 {
 			return uint32(g.run(m, cpu, regs))
 		}, g.yield))
+		if len(k.cpus) > 1 && g.x86CodeAnywhere() {
+			g.tr.Stores()
+		}
+		return ev
 	})
 	m.T0[linuxwasm2go.KWSetPgdSlot] = kwSetPgdFunc(func(m *base.Module, cpu, pgd int64) {
 		g.setPgd(m, cpu, pgd)
+		g.dropX86Code()
 		g.tr.FlushAll()
 	})
 	m.T0[linuxwasm2go.KWFlushTLBAllSlot] = kwFlushAllFunc(func(m *base.Module, cpu int64) {
 		g.flushAll(m, cpu)
+		g.dropX86Code()
 		g.tr.FlushAll()
 	})
 	m.T0[linuxwasm2go.KWFlushTLBRangeSlot] = kwFlushRangeFunc(func(m *base.Module, cpu, start, end int64) {

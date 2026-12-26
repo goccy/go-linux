@@ -166,7 +166,9 @@ func TestAStopIsNoUserCode(t *testing.T) {
 	const ran = 99
 	c, slot := k.cpus[0], &k.mod.T0[linuxwasm2go.KWRunSlot]
 	*slot = kwRunFunc(func(*base.Module, int64, int64) int32 { return ran })
-	limitUserCode(c)
+	if err := limitUserCode(c); err != nil {
+		t.Fatal(err)
+	}
 	run := (*slot).(kwRunFunc)
 	atomic.StoreUint32((*uint32)(unsafe.Pointer(&k.mod.Memory[word])), 1)
 
