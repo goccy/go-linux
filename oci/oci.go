@@ -73,11 +73,23 @@ type Options struct {
 	// Pull, for images that are not public.
 	Username, Password string
 	// Platform is the variant of an image that Pull and Load take:
-	// "linux/arm64" or "linux/amd64". Empty is linux/arm64 where the
-	// image has it, else linux/amd64. ErrPlatform reports an image
-	// without the variant.
-	Platform string
+	// LinuxARM64 or LinuxAMD64. Empty is LinuxARM64 where the image has
+	// it, else LinuxAMD64. ErrPlatform reports an image without the
+	// variant.
+	Platform Platform
 }
+
+// Platform is the system and the processor a variant of an image is
+// for, as docker's --platform names them.
+type Platform string
+
+// The platforms whose programs a machine runs.
+const (
+	// LinuxARM64 is Linux on 64-bit ARM.
+	LinuxARM64 Platform = "linux/arm64"
+	// LinuxAMD64 is Linux on x86-64.
+	LinuxAMD64 Platform = "linux/amd64"
+)
 
 // system is the system of a machine, as images name it.
 const system = "linux"
@@ -93,7 +105,7 @@ func (o Options) architectures() ([]linux.Architecture, error) {
 		return architectures, nil
 	}
 	for _, a := range architectures {
-		if o.Platform == system+"/"+string(a) {
+		if o.Platform == Platform(system+"/"+string(a)) {
 			return []linux.Architecture{a}, nil
 		}
 	}

@@ -114,7 +114,7 @@ func pull(args []string) int {
 		usage()
 	}
 	for _, name := range flags.Args() {
-		image, err := load(context.Background(), name, oci.Options{Platform: *platform})
+		image, err := load(context.Background(), name, oci.Options{Platform: oci.Platform(*platform)})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "golinux:", err)
 			return 1
@@ -148,7 +148,7 @@ func save(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: golinux save -o FILE [-platform PLATFORM] IMAGE")
 		return 2
 	}
-	image, err := load(context.Background(), flags.Arg(0), oci.Options{Platform: *platform})
+	image, err := load(context.Background(), flags.Arg(0), oci.Options{Platform: oci.Platform(*platform)})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "golinux:", err)
 		return 1
@@ -380,7 +380,7 @@ func run(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	image, err := load(ctx, flags.Arg(0), oci.Options{Platform: *platform})
+	image, err := load(ctx, flags.Arg(0), oci.Options{Platform: oci.Platform(*platform)})
 	if err != nil {
 		return fail(err)
 	}

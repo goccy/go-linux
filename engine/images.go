@@ -27,14 +27,14 @@ func reference(name, tag string) string {
 // other name ("linux/aarch64") and name its variant ("linux/arm64/v8"),
 // which is dropped where a machine's processor is one. Any other platform
 // is returned as it is, for oci to refuse.
-func platformOf(asked string) string {
+func platformOf(asked string) oci.Platform {
 	switch strings.TrimPrefix(asked, "linux/") {
 	case "arm64", "arm64/v8", "aarch64", "aarch64/v8":
-		return "linux/arm64"
+		return oci.LinuxARM64
 	case "amd64", "amd64/v1", "amd64/v2", "amd64/v3", "x86_64", "x86-64":
-		return "linux/amd64"
+		return oci.LinuxAMD64
 	}
-	return asked
+	return oci.Platform(asked)
 }
 
 // imagePull pulls an image, and tells of it as docker does: a line of
@@ -59,7 +59,7 @@ func (s *Server) imagePull(w http.ResponseWriter, r *http.Request) error {
 	}
 	pulling := "Pulling " + ref
 	if opts.Platform != "" {
-		pulling += " (" + opts.Platform + ")"
+		pulling += " (" + string(opts.Platform) + ")"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

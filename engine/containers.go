@@ -242,7 +242,7 @@ func (s *Server) containerCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	// A client told that there is no such image pulls it for the platform,
 	// as from docker's daemon.
-	if platform := platformOf(r.URL.Query().Get("platform")); platform != "" && platform != "linux/"+string(image.Config().Architecture) {
+	if platform := platformOf(r.URL.Query().Get("platform")); platform != "" && platform != oci.Platform("linux/"+string(image.Config().Architecture)) {
 		return errors.Join(notFound("image with reference %s was found but does not provide the specified platform (%s)", request.Image, platform), image.Close())
 	}
 	c := &container{

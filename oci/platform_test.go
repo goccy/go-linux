@@ -27,10 +27,10 @@ func TestPlatformOfAnImageWithSeveralVariants(t *testing.T) {
 	docker := dockerArchive(t, ocitest.AMD64, ocitest.ARM64)
 
 	for _, c := range []struct {
-		platform     string
+		platform     oci.Platform
 		architecture linux.Architecture
 	}{
-		{"", linux.ARM64}, {"linux/arm64", linux.ARM64}, {"linux/amd64", linux.AMD64},
+		{"", linux.ARM64}, {oci.LinuxARM64, linux.ARM64}, {oci.LinuxAMD64, linux.AMD64},
 	} {
 		// One cache for all: the variants of an image are kept apart.
 		opts := options(t)
@@ -73,7 +73,7 @@ func TestPlatformOfAnImageForAMD64Alone(t *testing.T) {
 			t.Errorf("the variant taken is for %q", got)
 		}
 		asked := opts
-		asked.Platform = "linux/arm64"
+		asked.Platform = oci.LinuxARM64
 		if image, err := oci.Load(layout, asked); !errors.Is(err, oci.ErrPlatform) {
 			if err == nil {
 				closeNow(t, image)
