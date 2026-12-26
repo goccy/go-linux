@@ -410,8 +410,8 @@ and compile code the guest chooses.
   starting a program 1.4 times, and writing and reading a 32 MiB file
   1.1 times (after its first runs, which translate). On an amd64 host
   each instruction is translated to x86-64 code, vector ones to SSE or
-  to general registers: on a GitHub runner (AMD EPYC 7763) a shell loop
-  ran 4.9 times as fast, `sha256sum` 3.1 times and `gzip` 6.3 times.
+  to general registers: on a GitHub runner (Intel Xeon 6975P) a shell
+  loop ran 6.1 times as fast, `sha256sum` 4.3 times and `gzip` 6 times.
   Every instruction the emulator runs is translated but reads of the
   ID registers that say which optional features the kernel enabled,
   the forms the architecture leaves unpredictable, which
@@ -432,9 +432,9 @@ and compile code the guest chooses.
   the processor's and the operating system's defenses.
   The code of linux/amd64 images is translated in the same way, to the
   code of either host: on GitHub runners a shell loop of an amd64 image
-  ran 10.2 times as fast on an arm64 host and 5.4 times on an amd64 one
-  (AMD EPYC 7763), `sha256sum` 17 and 6.6 times, and a recursive function
-  in CPython 19 and 7.8 times. kwemu still runs 32-bit programs, x87
+  ran 10.2 times as fast on an arm64 host and 7.5 times on an amd64 one
+  (Intel Xeon 6975P), `sha256sum` 17 and 10.5 times, and a recursive
+  function in CPython 19 and 11.8 times. kwemu still runs 32-bit programs, x87
   instructions (`long double` in C: musl's `printf` uses them for every
   floating-point number, and a pipeline of `seq`, which prints one a
   line, and `gzip` ran only 2 to 3 times as fast) and some rare ones (PDEP, PEXT, PUSHF, POPF, rotates
