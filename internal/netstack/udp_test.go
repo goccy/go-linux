@@ -92,8 +92,8 @@ func TestRefusedDatagramIsAnsweredPortUnreachable(t *testing.T) {
 }
 
 // The remote's datagrams reach the guest from the address the guest
-// sent to, with a checksum that verifies, a computed zero sent as all
-// ones; a datagram beyond the guest's MTU is lost, as the stack sends no
+// sent to, with a checksum that verifies, a computed zero sent as it is;
+// a datagram beyond the guest's MTU is lost, as the stack sends no
 // fragments.
 func TestRemoteDatagramsReachTheGuest(t *testing.T) {
 	remote := listenUDP(t)
@@ -135,8 +135,8 @@ func TestRemoteDatagramsReachTheGuest(t *testing.T) {
 	if src, sport, dport := binary.BigEndian.Uint32(f[26:]), binary.BigEndian.Uint16(p[0:]), binary.BigEndian.Uint16(p[2:]); src != remoteIP || sport != 7 || dport != 40000 {
 		t.Errorf("the datagram comes from %#x:%d to port %d, want %#x:7 to port 40000", src, sport, dport, remoteIP)
 	}
-	if sum := binary.BigEndian.Uint16(p[6:]); sum != 0xffff {
-		t.Errorf("the checksum field is %#x, want 0xffff for a computed zero", sum)
+	if sum := binary.BigEndian.Uint16(p[6:]); sum != 0 {
+		t.Errorf("the checksum field is %#x, want 0 for a computed zero", sum)
 	}
 	if sum := transportSum(p, remoteIP, guestIP, protoUDP); sum != 0 {
 		t.Errorf("the datagram's checksum does not verify (%#x)", sum)

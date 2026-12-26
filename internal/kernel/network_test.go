@@ -1,8 +1,10 @@
 package kernel_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/goccy/go-linux/internal/kernel"
@@ -218,6 +221,52 @@ func TestGuestNetworkGoesThroughTheBackend(t *testing.T) {
 		if out, _, code := sh(t, k, script); code == 0 {
 			t.Errorf("%s succeeded: %q", script, out)
 		}
+	}
+}
+
+// zeroSums is a Network whose DHCP replies all have the UDP checksum 0:
+// a reply repeats the flags of the message it answers, so the flags are
+// set to what the checksum is without them. By itself it comes out so for
+// one transaction ID in 65536, which a client keeps when it asks again.
+type zeroSums struct {
+	kernel.Network
+	backend netstack.Backend
+}
+
+func (z *zeroSums) Input(frame []byte) {
+	const (
+		protocol, udp       = 14 + 9, 17
+		destination, server = 14 + 20 + 2, 67
+		checksum            = 14 + 20 + 6
+		flags               = 14 + 20 + 8 + 10
+	)
+	if len(frame) > flags+2 && frame[protocol] == udp && binary.BigEndian.Uint16(frame[destination:]) == server {
+		clear(frame[flags : flags+2])
+		probe := netstack.New(z.backend, func(reply []byte) { copy(frame[flags:flags+2], reply[checksum:]) })
+		probe.Input(bytes.Clone(frame))
+		probe.Close()
+	}
+	z.Network.Input(frame)
+}
+
+// The guest's DHCP client takes the replies whose checksum is 0.
+func TestGuestTakesADHCPReplyWhoseChecksumIsZero(t *testing.T) {
+	world := &internet{}
+	var zeros atomic.Int32
+	k := start(t, kernel.Config{Network: func(deliver func([]byte)) kernel.Network {
+		return &zeroSums{Network: netstack.New(world, func(frame []byte) {
+			if checksum := frame[14+20+6:]; checksum[0] == 0 && checksum[1] == 0 {
+				zeros.Add(1)
+			}
+			deliver(frame)
+		}), backend: world}
+	}})
+	if _, stderr, code := sh(t, k, "/usr/lib/kw/net wait"); code != 0 {
+		t.Fatalf("the guest got no network: %s", stderr)
+	}
+	// The offer and the acknowledgement.
+	if n := zeros.Load(); n < 2 {
+		t.Errorf("%d replies had the checksum 0, want 2", n)
 	}
 }
 
