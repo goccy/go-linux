@@ -143,8 +143,9 @@ func protectExecutable(win []byte) error {
 	return nil
 }
 
-// run enters translated code at target.
-func (a *arena) run(target uintptr, s *state, budget int64) int64 {
+// run enters translated code at target. Which guest's code it is does not
+// matter here: its registers are in the same of the host's.
+func (a *arena) run(target uintptr, s *state, budget int64, _ bool) int64 {
 	sp := uintptr(unsafe.Pointer(&s.misc[0]))
 	if a.fresh {
 		a.fresh = false

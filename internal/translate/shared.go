@@ -1,9 +1,6 @@
 package translate
 
-import (
-	"sync"
-	"sync/atomic"
-)
+import "slices"
 
 // Shared is what the translators of a guest's CPUs share, one CPU each
 // (NewCPU): the guest's code that changed under them.
@@ -30,20 +27,28 @@ import (
 //     ISB and at each entry to kw_run. Code the kernel writes reaches each
 //     CPU's translator as on one CPU, through the flushes of the kernel's
 //     TLB maintenance, which runs on every CPU that maps it.
+//
+// x86-64 code needs more, which is x86Code's.
 type Shared struct {
-	// gen counts the pages recorded; page g is at pages[g%sharedPages]
-	// while g is among the last sharedPages (mu).
-	gen   atomic.Uint64
-	mu    sync.Mutex
-	pages [sharedPages]uint64
+	log changeLog // the pages of arm64 code recorded
+	x86 x86Code
 }
 
 // sharedPages is how many recorded pages a translator can catch up on:
-// one that has missed more drops every translation it has.
-const sharedPages = 256
+// one that has missed more drops every translation it has. The pages of
+// x86-64 code are recorded as code is first run from them too.
+const (
+	sharedPages    = 256
+	sharedPagesX86 = 4096
+)
 
 // NewShared returns the Shared of a guest with several CPUs.
-func NewShared() *Shared { return &Shared{} }
+func NewShared() *Shared {
+	s := &Shared{}
+	s.log.pages = make([]uint64, sharedPages)
+	s.x86.log.pages = make([]uint64, sharedPagesX86)
+	return s
+}
 
 // NewCPU returns the translator of one of s's CPUs, with codeMemory as
 // New takes it, or an error where translated code cannot run.
@@ -53,42 +58,30 @@ func (s *Shared) NewCPU(codeMemory int64) (*CPU, error) {
 		return nil, err
 	}
 	c.shared = s
-	c.seen = s.gen.Load()
+	c.seen = s.log.gen.Load()
+	s.x86.mu.Lock()
+	defer s.x86.mu.Unlock()
+	c.seenX86 = s.x86.log.gen.Load()
+	s.x86.cpus = append(slices.Clip(s.x86.cpus), c)
 	return c, nil
 }
 
 // changed records that the code on the linear page lin changed. Each IC
 // IVAU records its page, the same page again too: a CPU may have dropped
 // and translated it again since the last record.
-func (s *Shared) changed(lin uint64) {
-	s.mu.Lock()
-	g := s.gen.Load()
-	s.pages[g%sharedPages] = lin
-	s.gen.Store(g + 1)
-	s.mu.Unlock()
-}
+func (s *Shared) changed(lin uint64) { s.log.add(lin) }
 
 // syncCode drops the translations of the pages whose code another CPU's
 // guest (or this one's) said changed since c last looked: what ISB and
 // the entry to kw_run see.
 func (c *CPU) syncCode() {
 	s := c.shared
-	if s == nil || s.gen.Load() == c.seen {
+	if s == nil || s.log.gen.Load() == c.seen {
 		return
 	}
-	s.mu.Lock()
-	g := s.gen.Load()
-	var pages []uint64
-	all := g-c.seen > sharedPages
-	if !all {
-		pages = make([]uint64, 0, g-c.seen)
-		for x := c.seen; x < g; x++ {
-			pages = append(pages, s.pages[x%sharedPages])
-		}
-	}
-	s.mu.Unlock()
+	pages, g, missed := s.log.since(c.seen)
 	c.seen = g
-	if all {
+	if missed {
 		for lin := range c.pages {
 			c.dropPage(lin)
 		}

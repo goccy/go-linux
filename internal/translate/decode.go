@@ -31,6 +31,13 @@ const (
 	opAtomic              // LSE: LD<op>, SWP (rm: Rs), CAS (cas; rm: Rs)
 	opVecStruct           // AdvSIMD load and store structures (vecstruct.go; rn, rm, load)
 	opBarrier             // DMB, DSB on several CPUs: DMB ISH (translate, forCPUs)
+	// Of an x86 guest's code only (guestx86_lower.go).
+	opStep  // Go runs the guest instruction if Xt is 0, or (nonzero) is not
+	opFlipC // C = !C (CFINV)
+
+	// The high half of an x86-64 guest's YMM register rn (gxVecs.upper):
+	opUpper     // to V register rt (load), or from it
+	opUpperZero // 0
 )
 
 // field is a register field of a copied instruction.
@@ -66,12 +73,15 @@ type insn struct {
 	// opADR: ADRP (the address of the instruction's page plus off).
 	page bool
 	// opCB, opTB: branch if non-zero / bit set (CBNZ, TBNZ); opTB: the bit;
-	// opCB: 64-bit register.
+	// opCB, opStep: 64-bit register.
 	nonzero bool
 	bit     uint32
 	is64    bool
 	// opBCond: the condition.
 	cond uint32
+	// opBCond, opCB, opTB of an x86 guest's code: what the way to the
+	// target does first (to the flags).
+	out []insn
 
 	// Register operands of branches, ADR, MRS/MSR and loads/stores.
 	rt, rt2, rn, rm uint32
@@ -546,6 +556,9 @@ func fpEnvWord(w uint32) bool {
 // x86translate.go), CRC32 (x86dp.go) and the crypto instructions
 // (crypto.go). Set at start.
 var hostISA uint64
+
+// hostFlagM says whether an arm64 host has FEAT_FlagM (CFINV).
+var hostFlagM bool
 
 // isExclusive says whether w is an instruction translated code and Go
 // run against the translator's exclusive monitor (opExclusive, opCLREX),

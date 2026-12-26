@@ -52,6 +52,11 @@ func (a *xasm) pShift(op byte, ext, x xreg, n uint8) {
 func (a *xasm) movdquLoad(x xreg, m mem)  { a.xmmMem(0xf3, false, []byte{0x6f}, x, m) }
 func (a *xasm) movdquStore(m mem, x xreg) { a.xmmMem(0xf3, false, []byte{0x7f}, x, m) }
 
+// movdqaLoad / movdqaStore: the same of an m aligned to 16 bytes, which is
+// one access to the other processors.
+func (a *xasm) movdqaLoad(x xreg, m mem)  { a.xmmMem(0x66, false, []byte{0x6f}, x, m) }
+func (a *xasm) movdqaStore(m mem, x xreg) { a.xmmMem(0x66, false, []byte{0x7f}, x, m) }
+
 // pmovmskb: r = the top bit of each of x's bytes.
 func (a *xasm) pmovmskb(r, x xreg) { a.xmmOp(0x66, false, []byte{0xd7}, r, x) }
 

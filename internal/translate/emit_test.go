@@ -52,7 +52,6 @@ func TestEncodings(t *testing.T) {
 	a.adr(17, 0)                           // adr x17, .
 	a.adr(27, 7)                           // adr x27, .+28
 	a.adr(17, -10)                         // adr x17, .-40
-	a.andHighOrLow(16, 17)                 // and x16, x17, #0xffff000000000003
 	a.pageOffset(24, 16)                   // and x24, x16, #0xfff
 	a.insertPageOffset(17, 16)             // bfxil x17, x16, #0, #12
 	a.andW(24, 3, fpcrBits)                // and w24, w3, #0x07c00000
@@ -74,7 +73,7 @@ func TestEncodings(t *testing.T) {
 		0xa95f8e02, 0x14000002, 0x17ffffff, 0x54000061, 0x54ffffc0, 0xb5000098, 0x34000050,
 		0x35fffff0, 0xb7f800ba, 0x362fffc3, 0xd61f0200, 0xd65f03c0, 0xd53b4210, 0xd51b4210,
 		0xd2770231, 0xd2400041, 0xad480600, 0xad177e1e, 0x91403330, 0xa9037e3f,
-		0x10000011, 0x100000fb, 0x10fffed1, 0x92504630, 0x92402e18, 0xb3402e11, 0x120a1078, 0xa1b0078, 0xb81ec238, 0xb85f0225, 0x92400218, 0x92400a18, 0x92400e18, 0x92800011, 0x92402e18, 0x9275df7b, 0xb2760618, 0x9274ce1b,
+		0x10000011, 0x100000fb, 0x10fffed1, 0x92402e18, 0xb3402e11, 0x120a1078, 0xa1b0078, 0xb81ec238, 0xb85f0225, 0x92400218, 0x92400a18, 0x92400e18, 0x92800011, 0x92402e18, 0x9275df7b, 0xb2760618, 0x9274ce1b,
 	}
 	if len(a.w) != len(want) {
 		t.Fatalf("%d words, want %d", len(a.w), len(want))

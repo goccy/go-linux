@@ -37,6 +37,7 @@ package translate
 //	              empties the cache at once
 //	linkedOffset  the addresses of the slots the unlinked stub linked
 //	              since Go took its notes (miscLinked), linkedRing of them
+//	upperOffset   an x86-64 guest's vector registers (gxVecs)
 //	linksOffset   the link slots: maxLinks of {the address a link goes to,
 //	              its pc}, a link's slot read as [x25, x17, LSL #3] with
 //	              x17 = linkIndex(slot)
@@ -118,7 +119,8 @@ const (
 	linkedOffset = jumpOffset + jumpEntries*16 // the slots linked since Go took its notes
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
-	linksOffset  = linkedOffset + linkedRing*8 // the link slots
+	upperOffset  = linkedOffset + linkedRing*8 // the high halves of an x86 guest's YMM0-YMM15 (gxVecs)
+	linksOffset  = upperOffset + gxVecsBytes   // the link slots
 	// maxLinks: the slots of every chunk (chunks.go): chunk k has
 	// slotsPerChunk from k*slotsPerChunk on.
 	maxLinks = maxChunks * slotsPerChunk
@@ -155,8 +157,23 @@ type state struct {
 	// linked are the addresses of the slots the unlinked stub linked
 	// since Go took its notes, the first linkedRing of them (miscLinked).
 	linked [linkedRing]uint64
+	vecs   gxVecs
 	links  [maxLinks][2]uint64
 }
+
+// gxVecs are the vector registers of an x86-64 guest: where miscVRegs
+// points to v while its code runs, with FPCR and FPSR before it as struct
+// kw_regs has them (guestx86_run.go fills it from struct kw_x64_regs).
+type gxVecs struct {
+	upper [16][2]uint64 // the high halves of YMM0-YMM15
+	fp    [regsV - regsFPCR + 12]byte
+	v     [32][2]uint64 // XMM0-XMM15, and the lowering's scratch
+}
+
+const (
+	gxVecsBytes = 16*16 + 32 + 32*16
+	gxVOffset   = upperOffset + 16*16 + 32 // gxVecs.v
+)
 
 const invalidTag = ^uint64(0)
 
@@ -180,18 +197,24 @@ func (a *asm) tlbIndexCode() { a.ubfx(t1, t0, 12, tlbBits) }
 // The caches hold copies of TLB entries: emptied (clearPageCaches) where
 // an entry is (a mapping or a permission gone), not where one is evicted
 // (the page stays mapped).
-var pageCacheSlot = func() (s [32]int8) {
+var pageCacheSlot = slotOfBase(pageCacheSlots)
+
+// pageCacheSlots are the base registers with a page cache, in order.
+var pageCacheSlots = [...]int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31}
+
+// gxPageCacheSlot is pageCacheSlot of an x86-64 guest's registers (whose
+// page caches they are while its code runs: CPU.enter).
+var gxPageCacheSlot = slotOfBase([...]int{gxRAX, gxRCX, gxRDX, gxRBX, gxRSP, gxRBP, gxRSI, gxRDI, 12, 13, 14, 15})
+
+func slotOfBase(bases [12]int) (s [32]int8) {
 	for g := range s {
 		s[g] = -1
 	}
-	for k, g := range pageCacheSlots {
+	for k, g := range bases {
 		s[g] = int8(k)
 	}
 	return s
-}()
-
-// pageCacheSlots are the base registers with a page cache, in order.
-var pageCacheSlots = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31}
+}
 
 const (
 	pageCacheOffset   = -512  // S + pageCacheOffset: page cache 0
@@ -224,10 +247,12 @@ func (s *state) clearSet(i uint16) {
 }
 
 // newEpoch empties the jump cache: entries of an older epoch never
-// match. After 2^16 epochs the tags would come round: clear it then.
+// match. After 2^16-1 epochs, all but the one whose tags could be
+// invalidTag, they come round: it is cleared then.
 func (s *state) newEpoch() {
 	s.misc[miscEpoch] += 1 << 48
-	if s.misc[miscEpoch] == 0 {
+	if s.misc[miscEpoch]>>48 == 0xffff {
+		s.misc[miscEpoch] = 0
 		s.clearJump()
 	}
 }
@@ -239,8 +264,8 @@ func (s *state) clearJump() {
 }
 
 // current says whether a jump cache tag is of the current epoch (its
-// bits 48-63; a pc in the jump cache is word-aligned and below 2^48,
-// and dispatch looks no other up there, so that no tag is invalidTag).
+// bits 48-63: a pc in the jump cache is below 2^48, and dispatch looks no
+// other up there).
 func (s *state) current(tag uint64) bool {
 	return tag != invalidTag && tag>>48 == s.misc[miscEpoch]>>48
 }

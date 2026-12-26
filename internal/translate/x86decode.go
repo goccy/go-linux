@@ -50,8 +50,8 @@ const (
 	xSSEFromGen // an XMM register written from general register rm
 	xSSEToGen   // general register reg written from an XMM register
 	xSSEFlags   // UCOMIS, COMIS: ZF, PF, CF of a compare, the rest cleared
-	xSSELoad    // MOVDQU xmm, [m]: 16 bytes
-	xSSEStore   // MOVDQU [m], xmm
+	xSSELoad    // MOVDQU or MOVDQA xmm, [m]: 16 bytes
+	xSSEStore   // MOVDQU or MOVDQA [m], xmm
 )
 
 // xinsn is a decoded instruction.
@@ -63,11 +63,13 @@ type xinsn struct {
 	reg   xreg  // ModRM reg (with REX.R), or the register of b8+r / c8+r
 	rm    xreg  // ModRM rm register when !isMem
 	isMem bool
-	m     mem
-	rip   bool // m is RIP-relative: m.disp from the next instruction
-	imm   int64
-	sub   uint8 // ModRM reg field as an opcode extension, or the alu op
-	cc    xcond
+	// mAligned: m must be aligned to its 16 bytes, or the instruction faults.
+	mAligned bool
+	m        mem
+	rip      bool // m is RIP-relative: m.disp from the next instruction
+	imm      int64
+	sub      uint8 // ModRM reg field as an opcode extension, or the alu op
+	cc       xcond
 	// xLoadExt: how it extends.
 	signed bool
 	rel    int // xJcc, xJmp, xLea with rip: target position
@@ -464,19 +466,31 @@ func decodeSSE(code []byte, p int) (i xinsn, ok, sse bool) {
 	}
 	op := code[q+1]
 	q += 2
-	// MOVDQU of V registers: [base + disp], REX.B for the base.
-	if prefix == 0xf3 && (op == 0x6f || op == 0x7f) {
-		if !at(1) || rex&^1 != 0x40 && rex != 0 {
+	// MOVDQU and MOVDQA to or from memory: [base + index * scale + disp],
+	// REX.B for the base, REX.X for the index. (MOVDQA of two registers is
+	// below.)
+	if (prefix == 0xf3 || prefix == 0x66 && at(1) && code[q]>>6 != 3) && (op == 0x6f || op == 0x7f) {
+		if !at(1) || rex&^3 != 0x40 && rex != 0 {
 			return xinsn{}, false, true
 		}
 		mr := code[q]
 		q++
 		mod, reg, rm := mr>>6, xreg(mr>>3&7), xreg(mr&7)
-		if mod == 3 || rm == 4 || mod == 0 && rm == 5 {
+		if mod == 3 || mod == 0 && rm == 5 {
 			return xinsn{}, false, true
 		}
-		i.isMem = true
+		i.isMem, i.mAligned = true, prefix == 0x66
 		i.m = mem{base: rm | xreg(rex&1)<<3, index: rsp, scale: 1}
+		if rm == 4 {
+			if !at(1) || code[q]&7 == 5 && mod == 0 {
+				return xinsn{}, false, true
+			}
+			sib := code[q]
+			q++
+			i.m = mem{base: xreg(sib&7 | rex&1<<3), index: xreg(sib>>3&7 | rex>>1&1<<3), scale: 1 << (sib >> 6)}
+		} else if rex&2 != 0 {
+			return xinsn{}, false, true // an index it has not
+		}
 		switch mod {
 		case 0:
 		case 1:

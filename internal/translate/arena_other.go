@@ -26,7 +26,7 @@ func (a *arena) openLinks(int, int) error { return nil }
 
 func (a *arena) decommit(int) {}
 
-func (a *arena) run(uintptr, *state, int64) int64 { return 0 }
+func (a *arena) run(uintptr, *state, int64, bool) int64 { return 0 }
 
 // Available reports whether translated code runs here: never on this
 // system or processor.

@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -213,7 +214,7 @@ func TestX86PatchLink(t *testing.T) {
 // STMXCSR of the state and cas16's LOCK CMPXCHG16B (which blocks never
 // have), and each stub's offset starts one of them.
 func TestX86StubsDecode(t *testing.T) {
-	code, entry, offs := x86StubCode()
+	code, entries, offs := x86StubCode()
 	var cx xasm
 	cx.lockCmpxchg16b(memIdx(rdi, r8, 0))
 	cas := bytes.Index(code[offs[stubCAS16]:], cx.b)
@@ -237,7 +238,7 @@ func TestX86StubsDecode(t *testing.T) {
 		p += n
 	}
 	for _, s := range []int{stubExit, stubDispatch, stubBudget, stubLoopIRQ, stubMiss, stubStep, stubUnlinked, stubFPLoad, stubFPSave, stubFPRoundZero, stubFPDone, stubFPFlags, stubCAS16} {
-		if !starts[offs[s]] || offs[s] == entry {
+		if !starts[offs[s]] || slices.Contains(entries[:], offs[s]) {
 			t.Errorf("stub %d at %d starts no instruction of its own", s, offs[s])
 		}
 	}

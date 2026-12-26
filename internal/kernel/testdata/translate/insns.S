@@ -696,6 +696,7 @@ body:
 	movz	x4, #0x33
 	movz	x5, #0x44
 	casp	x2, x3, x4, x5, [x0]		// passes: x2, x3 = 0x11, 0x22
+	mov	x20, x0				// the base as a value: as it was
 	ldp	x6, x7, [x0]
 	casp	x2, x3, x4, x5, [x0]		// fails: x2, x3 = 0x33, 0x44
 	mov	x16, x4

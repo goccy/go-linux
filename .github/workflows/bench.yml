@@ -51,7 +51,7 @@ jobs:
       # guest program run on kwemu and translated, on this host's
       # processor (FMA, for one, is only where the host has it).
       - name: Test the translator
-        run: go test -count=1 ./internal/translate/ && go test -count=1 -run TranslatedCodeMatchesKwemu ./internal/kernel/
+        run: go test -count=1 ./internal/translate/ && go test -count=1 -run 'TranslatedCodeMatchesKwemu|X86' ./internal/kernel/
       - name: Build golinux
         run: go build -o golinux ./cmd/golinux
       # The images as files, so that no registry is asked while timing. A
@@ -61,9 +61,9 @@ jobs:
         env:
           DOTNET: ${{ inputs.dotnet && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
         run: |
-          save() {
+          save() { # image, file, platform
             for try in 1 2 3 4 5; do
-              if docker pull -q --platform linux/arm64 "$1" >/dev/null; then
+              if docker pull -q --platform "$3" "$1" >/dev/null; then
                 break
               fi
               if [ "$try" = 5 ]; then
@@ -71,11 +71,13 @@ jobs:
               fi
               sleep $((try * 30))
             done
-            docker save --platform linux/arm64 -o "$2" "$1"
+            docker save --platform "$3" -o "$2" "$1"
           }
-          save public.ecr.aws/docker/library/alpine:3.22 alpine.tar
-          save public.ecr.aws/docker/library/python:3.14-alpine python.tar
-          if [ -n "$DOTNET" ]; then save "$DOTNET" dotnet.tar; fi
+          save public.ecr.aws/docker/library/alpine:3.22 alpine.tar linux/arm64
+          save public.ecr.aws/docker/library/alpine:3.22 alpine-amd64.tar linux/amd64
+          save public.ecr.aws/docker/library/python:3.14-alpine python.tar linux/arm64
+          save public.ecr.aws/docker/library/python:3.14-alpine python-amd64.tar linux/amd64
+          if [ -n "$DOTNET" ]; then save "$DOTNET" dotnet.tar linux/arm64; fi
       - name: Time the programs
         env:
           GOLINUX: ./golinux
@@ -93,4 +95,8 @@ jobs:
             echo "Seconds of the whole golinux command, the fastest of $ROUNDS; commit ${GITHUB_SHA::7}."
             echo
             tools/bench.sh
+            echo
+            echo "The same of linux/amd64 images:"
+            echo
+            ALPINE=alpine-amd64.tar PYTHON=python-amd64.tar OPENSSL= DOTNET= JITS="none basicblock" PLATFORM=linux/amd64 tools/bench.sh
           } | tee -a "$GITHUB_STEP_SUMMARY"

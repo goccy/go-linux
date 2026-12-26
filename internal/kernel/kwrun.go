@@ -99,10 +99,8 @@ func newGuestCPU(c *vcpu) (*guestCPU, error) {
 		// kwemu does it all.
 		return g, nil
 	}
-	if len(k.cpus) > 1 {
-		if err := g.trackX86Code(m); err != nil {
-			return nil, err
-		}
+	if err := g.takeX86Code(m); err != nil {
+		return nil, err
 	}
 	m.T0[linuxwasm2go.KWRunSlot] = kwRunFunc(func(m *base.Module, cpu, regs int64) int32 {
 		g.x86.cpu = cpu

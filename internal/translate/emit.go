@@ -64,13 +64,6 @@ func (a *asm) eorLSR(d, n, m reg, shift uint32) {
 	a.emit(0xca400000 | uint32(m)<<16 | shift<<10 | uint32(n)<<5 | uint32(d))
 }
 
-// andHighOrLow emits AND Xd, Xn, #0xffff000000000003: the bits of an
-// address past 48 bits, and those a word-aligned one has clear.
-func (a *asm) andHighOrLow(d, n reg) {
-	// N=1, immr=16, imms=17: 18 ones rotated right by 16.
-	a.emit(0x92000000 | 1<<22 | 16<<16 | 17<<10 | uint32(n)<<5 | uint32(d))
-}
-
 // pageOffset emits AND Xd, Xn, #0xfff: the offset of Xn in its page.
 func (a *asm) pageOffset(d, n reg) { a.emit(0x92402c00 | uint32(n)<<5 | uint32(d)) }
 

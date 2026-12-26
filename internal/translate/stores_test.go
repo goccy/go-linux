@@ -69,6 +69,7 @@ func TestStoresTellsOfEveryPage(t *testing.T) {
 // takes its TLB entry away.
 func TestStoresTellsOfAPageTranslatedSince(t *testing.T) {
 	m := newMachine(t)
+	m.cpu.shared = NewShared()
 	const code, data, alias = 0x400000, 0x10000000, 0x20000000
 	p, page := m.page(), m.page()
 	m.put(p, 0xf9000261, 0xd61f0060) // str x1, [x19]; br x3

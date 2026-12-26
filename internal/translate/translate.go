@@ -80,8 +80,9 @@ type builder struct {
 	sites []uint32 // accesses: word index << 8 | instruction index (positions: isa.unit)
 	links []linkRef
 	pc    uint64 // the block's first instruction
-	n     int    // its instructions
-	k     int    // the instruction being translated
+	g     guestOps
+	n     int // its instructions
+	k     int // the instruction being translated
 	// metered: charge an instruction at a time (translateMetered).
 	metered bool
 	// starts holds the word index of each instruction's code.
@@ -106,6 +107,8 @@ type translation struct {
 	links   []linkRef
 	// metered: charged an instruction at a time (translateMetered).
 	metered bool
+	// marks are guestOps.marks.
+	marks []uint32
 }
 
 // size is the bytes of t's host code.
@@ -131,6 +134,10 @@ type isa struct {
 	unit             int // bytes of a position in a translation
 	translateUpTo    func(pc uint64, insns []uint32, features uint64, cpus bool, start func(pc uint64) bool) translation
 	translateMetered func(pc uint64, insns []uint32, features uint64, cpus bool) translation
+	// takes says whether the translator takes instruction i on this host.
+	takes func(i insn) bool
+	// build translates g, the code of an x86 guest's block at pc.
+	build func(pc uint64, g guestOps, metered bool) translation
 	// verify checks a translation whose links may take the slots from
 	// lo to hi.
 	verify func(pc uint64, t translation, lo, hi int, metered bool) error
@@ -142,6 +149,8 @@ var arm64ISA = isa{
 	unit:             4,
 	translateUpTo:    translateUpTo,
 	translateMetered: translateMetered,
+	takes:            arm64Takes,
+	build:            build,
 	verify:           verifyIn,
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOVZ x17, #x & 0xffff; MOVK x17, #x >> 16, LSL #16.
@@ -233,20 +242,26 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, cpus bo
 			break
 		}
 	}
-	if len(ds) == 0 {
+	return build(pc, guestOps{ops: ds}, metered)
+}
+
+// build translates g, the code of the block at pc.
+func build(pc uint64, g guestOps, metered bool) translation {
+	n := g.n()
+	if n == 0 {
 		return translation{}
 	}
-	b := &builder{pc: pc, n: len(ds), metered: metered}
+	b := &builder{pc: pc, g: g, n: n, metered: metered}
 	b.prologue()
-	for _, i := range ds {
+	for _, i := range g.ops {
 		if fpEnvWord(i.word) {
 			b.fpLoad()
 			break
 		}
 	}
 	ended := false
-	b.starts = make([]int, len(ds))
-	for k, i := range ds {
+	b.starts = make([]int, n)
+	for k := range n {
 		b.k = k
 		if k > 0 {
 			b.starts[k] = b.a.pos()
@@ -254,10 +269,12 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, cpus bo
 				b.meter()
 			}
 		}
-		ended = b.insn(i)
+		for _, i := range g.of(k) {
+			ended = b.insn(i)
+		}
 	}
 	if !ended {
-		b.jumpTo(pc + 4*uint64(len(ds)))
+		b.jumpTo(g.pcOf(pc, n))
 	}
 	for len(b.cold) > 0 {
 		c := b.cold[0]
@@ -265,7 +282,7 @@ func translate(pc uint64, insns []uint32, metered bool, features uint64, cpus bo
 		b.a.patch(c.branch, b.a.pos())
 		c.emit(b)
 	}
-	return translation{words: b.a.w, refs: b.refs, n: len(ds), sites: b.sites, links: b.links, metered: metered}
+	return translation{words: b.a.w, refs: b.refs, n: n, sites: b.sites, links: b.links, metered: metered, marks: g.marks}
 }
 
 // forCPUs is what a guest with several CPUs makes of i (shared.go): its
@@ -344,9 +361,16 @@ func (b *builder) jumpTo(pc uint64) {
 // instead: the way there gives back the charge of the instructions it
 // skips. (A TLB miss after it is charged right too: Run gives back the
 // instructions from the access on, and those skipped were given back
-// here.)
-func (b *builder) sideExit(taken uint64) {
-	if t := int(taken-b.pc) / 4; taken > b.insnPC() && taken < b.pc+4*uint64(b.n) {
+// here.) out is done on the way.
+func (b *builder) sideExit(taken uint64, out []insn) {
+	k := b.k
+	before := func(b *builder) {
+		b.k = k
+		for _, i := range out {
+			b.insn(i)
+		}
+	}
+	if t, ok := b.g.indexOf(b.pc, taken); ok && t > k {
 		skipped := t - b.k - 1
 		if b.metered {
 			skipped = 0 // charged at t's own meter
@@ -355,6 +379,7 @@ func (b *builder) sideExit(taken uint64) {
 			if skipped > 0 {
 				b.a.addImm(regBudget, regBudget, uint64(skipped))
 			}
+			before(b)
 			b.a.b(b.starts[t] - b.a.pos())
 		})
 		return
@@ -367,6 +392,7 @@ func (b *builder) sideExit(taken uint64) {
 		if rest > 0 {
 			b.a.addImm(regBudget, regBudget, uint64(rest))
 		}
+		before(b)
 		b.jumpTo(taken)
 	})
 }
@@ -447,7 +473,7 @@ func (b *builder) fpLoad() {
 }
 
 // insnPC is the guest address of the instruction being translated.
-func (b *builder) insnPC() uint64 { return b.pc + 4*uint64(b.k) }
+func (b *builder) insnPC() uint64 { return b.g.pcOf(b.pc, b.k) }
 
 // load puts guest register g (0-30, or guestSP) in a host register:
 // its home, or scratch s loaded from the state.
@@ -570,7 +596,7 @@ func (b *builder) insn(i insn) bool {
 	case opBCond:
 		taken := b.insnPC() + uint64(i.off)
 		b.a.bcond(i.cond, 0)
-		b.sideExit(taken)
+		b.sideExit(taken, i.out)
 	case opCB, opTB:
 		taken := b.insnPC() + uint64(i.off)
 		r := zr
@@ -587,7 +613,7 @@ func (b *builder) insn(i insn) bool {
 		default:
 			b.a.tbz(r, i.bit, 0)
 		}
-		b.sideExit(taken)
+		b.sideExit(taken, i.out)
 	case opBR:
 		if i.rn == 31 {
 			b.a.movz(t1, 0, 0)
@@ -604,11 +630,50 @@ func (b *builder) insn(i insn) bool {
 	case opSVC:
 		b.exit(exitSyscall, b.insnPC()+4)
 		return true
+	case opStep:
+		r := b.load(i.rt, t2)
+		if i.nonzero {
+			b.a.cbnz(i.is64, r, 0)
+		} else {
+			b.a.cbz(i.is64, r, 0)
+		}
+		k := b.k
+		b.later(func(b *builder) { b.stepExit(k) })
+	case opFlipC:
+		if hostFlagM {
+			b.a.emit(wFlipC)
+			break
+		}
+		b.a.mrsNZCV(t0)
+		b.a.eorBit(t0, t0, nzcvC)
+		b.a.msrNZCV(t0)
+	case opUpper, opUpperZero:
+		b.a.emit(wUpperBase)
+		switch {
+		case i.op == opUpperZero:
+			b.a.stpX(zr, zr, t0, upperPage+16*int64(i.rn))
+		case i.load:
+			b.a.emit(wUpperLoad | (upperPage/16+i.rn)<<10 | i.rt)
+		default:
+			b.a.emit(wUpperStore | (upperPage/16+i.rn)<<10 | i.rt)
+		}
 	default:
 		panic(fmt.Sprintf("translate: op %d in a block", i.op))
 	}
 	return false
 }
+
+// opUpper's code: x16 = the page of the state gxVecs.upper is in, and LDR
+// or STR Qt of [x16, #upperPage + 16*n].
+const (
+	upperPage   = upperOffset & 0xfff
+	wUpperBase  = 0x91400000 | upperOffset>>12<<10 | uint32(regS)<<5 | uint32(t0) // ADD x16, x25, #upperOffset&^0xfff
+	wUpperLoad  = 0x3dc00000 | uint32(t0)<<5
+	wUpperStore = 0x3d800000 | uint32(t0)<<5
+)
+
+// wFlipC is CFINV (FEAT_FlagM).
+const wFlipC = 0xd500401f
 
 // fpcrBits and fpsrBits are the bits of FPCR and FPSR kwemu keeps
 // (ARMv8.0's, with no trap enables): AHP, DN, FZ, RMode; QC, IDC and the
@@ -708,7 +773,11 @@ func (b *builder) loadStore(i insn) {
 	// offset, an unaligned field) would fail the cache's alignment every
 	// time: the TLB checks it. (A post-index access is at the register's
 	// own address.)
-	if s := pageCacheSlot[i.rn]; s >= 0 && i.mode != modeLiteral && total&(total-1) == 0 && (i.mode == modeReg || i.mode == modePost || i.imm%total == 0) {
+	slots := &pageCacheSlot
+	if b.g.marks != nil {
+		slots = &gxPageCacheSlot
+	}
+	if s := slots[i.rn]; s >= 0 && i.mode != modeLiteral && total&(total-1) == 0 && (i.mode == modeReg || i.mode == modePost || i.imm%total == 0) {
 		b.pageCache(int(s), !i.load, total)
 	} else {
 		b.tlbCheck(!i.load, total)
@@ -727,7 +796,7 @@ func (b *builder) loadStore(i insn) {
 				b.store(i.rt2, r2)
 			}
 		}
-	} else if i.aligned {
+	} else if i.aligned && !i.simd {
 		// LDAR, STLR: the host's own, at the host address (t1 with t0's
 		// offset in its page), for their ordering, which a guest with
 		// several CPUs sees (a store-release that a later load-acquire
