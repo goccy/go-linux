@@ -344,11 +344,10 @@ func (s *Stack) sendUDP(dstMAC [6]byte, src uint32, srcPort uint16, dst uint32, 
 	binary.BigEndian.PutUint16(p[4:], uint16(8+len(data)))
 	p[6], p[7] = 0, 0
 	copy(p[8:], data)
-	sum := transportSum(p, src, dst, protoUDP)
-	if sum == 0 {
-		sum = 0xffff
-	}
-	binary.BigEndian.PutUint16(p[6:], sum)
+	// A sum of 0 stays 0, which says that the datagram has none, though RFC
+	// 768 sends it as 0xffff: busybox's DHCP client drops a reply with
+	// that, and gets the same sum each time it asks again.
+	binary.BigEndian.PutUint16(p[6:], transportSum(p, src, dst, protoUDP))
 	s.output(f)
 }
 
