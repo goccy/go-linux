@@ -116,7 +116,7 @@ type CPU struct {
 	// notes (state.linked; drainLinked): unlinkPages undoes them.
 	farLinked []uint32
 	// metered: the metered translation of a block (meteredOf), by the
-	// block's record; it goes when the block does (forget).
+	// block's record; it goes when the block does (dropVersion).
 	metered map[uint32]uint32
 	byPC    pcTable // the block of each pc of each version (block.tag)
 	// pages: the pages that hold translated code, by linear address.
@@ -186,7 +186,7 @@ func (s *Stats) Add(o Stats) {
 
 // codePage is a page that holds translated code: the versions translated
 // from it that are in use, and a hash of its content as they were
-// translated, against which the page is checked (once per flush generation)
+// translated, against which the page is checked (once per flush)
 // before they run again after a flush. The hash is keyed with a seed of
 // this process the guest cannot know; a guest that still made two
 // contents collide would only run its old code, which verify proved as
@@ -1938,7 +1938,7 @@ func (m *chunkMeta) empty() {
 }
 
 // recordBytes is what a block record costs: its own bytes, its place in
-// byPC (at most half full), in its chunk's list and in its page's.
+// byPC (at most half full), in its chunk's list and in its version's.
 const recordBytes = int(unsafe.Sizeof(block{})) + 8 + 8 + 4
 
 // used is the bytes the translations take: the chunks' code, the block

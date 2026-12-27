@@ -170,12 +170,11 @@ var arm64ISA = isa{
 //
 // A slot holds the address of its pc's translation once linked, of the
 // unlinked stub before. A link to the block's own page is never undone:
-// the blocks of one virtual page translated from one linear page are
-// checked, made valid again, and dropped together (cpu.go: lookup,
-// dropPage, dropVPage), so a block that runs has live targets. A link to
-// another page is undone (CPU.unlinkPages) wherever that page's blocks
-// may be stale: its mapping flushed (FlushAll, FlushRange) or a block of
-// it dropped (forget). An arena reset drops the slots with the code.
+// the blocks of one version of a virtual page (versions.go) run, and are
+// dropped, together, so a block that runs has live targets. A link to
+// another page is undone (CPU.unlinkPages) wherever that page may hold
+// another version: its mapping flushed (FlushAll, FlushRange) or its code
+// changed (dropPage). An arena reset drops the slots with the code.
 type linkRef struct {
 	at int
 	pc uint64

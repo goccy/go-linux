@@ -35,8 +35,8 @@ are ordinary Linux programs for arm64 or amd64.
   restores in 2 to 3 ms, and a PostgreSQL restored from one takes
   connections 46 ms later.
 - **JIT.** Two opt-in JITs compile the guest's code to native code:
-  `BasicBlockJIT` translates each basic block once it has run a few
-  times, to arm64 or x86-64 code (on an arm64 host a shell loop 12.8
+  `BasicBlockJIT` translates each basic block as it is first run,
+  to arm64 or x86-64 code (on an arm64 host a shell loop 12.8
   times as fast, `sha256sum` 12 times), and `RegionJIT` compiles regions
   of hot code through WebAssembly on arm64 hosts (2.1 and 6 times). Both prove each piece of code they
   make on its machine code, to keep its memory accesses in the guest's
@@ -402,8 +402,10 @@ are off by default, since they map executable memory into the process
 and compile code the guest chooses.
 
 - `BasicBlockJIT` translates each basic block of the guest's code
-  (straight-line code up to a branch) once it has run four times, and
-  direct branches are linked block to block. On an arm64 host,
+  (straight-line code up to a branch) as it is first run, and
+  direct branches are linked block to block. The translations of a
+  page of code are kept by its content, and run again in every process
+  that has that code at that address, one started later too. On an arm64 host,
   whose processor is the guest's, most instructions are copied, with
   their memory accesses checked against the guest's page tables: a shell
   loop ran 12.8 times as fast, `sort` 4.1 times, `sha256sum` 12 times,

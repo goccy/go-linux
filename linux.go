@@ -141,12 +141,11 @@ const (
 	// refused.
 	RegionJIT
 	// BasicBlockJIT translates the guest's code to native code a block at
-	// a time once it has run four times (a block goes on past its
-	// conditional branches, up to an unconditional branch or 64
-	// instructions), and runs the guest's code from those translations;
-	// the processor interprets code that has run less, and the
-	// instructions the translator leaves to it: those the host's
-	// processor has no counterpart of (the optional ones an arm64 host
+	// a time as it is first run (a block goes on past its conditional
+	// branches, up to an unconditional branch or 64 instructions), and
+	// runs the guest's code from those translations; the processor
+	// interprets the instructions the translator leaves to it: those the
+	// host's processor has no counterpart of (the optional ones an arm64 host
 	// lacks, such as the LSE atomics or the cryptographic ones; on amd64,
 	// those that need FMA, AES-NI or PCLMULQDQ where it lacks them), the
 	// system instructions without a fixed value, and other rare ones. On
