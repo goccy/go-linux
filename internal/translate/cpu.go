@@ -1103,7 +1103,7 @@ func (c *CPU) learnFeatures(cpu, pc uint64, words []uint32, n uint64) {
 	}
 	c.features |= seen
 	// The blocks found untranslatable so far may be of an instruction of
-	// it: forgotten, they are counted and translated afresh (they have no
+	// it: forgotten, they are translated afresh (they have no
 	// code, so no link goes to them).
 	for _, p := range c.vpages {
 		for _, v := range p.versions {
@@ -1398,9 +1398,18 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	if pc>>48 != 0 || pc&3 != 0 && !c.x86 {
 		return nil // no translation: dispatch looks no pc of 2^48 or more up
 	}
+	// A block of the version that translated code finds at the page: no
+	// other's has its epoch, nor any the epoch of a page without one.
+	if id, ok := c.byPC.get(c.blocks, pc^c.st.epochs[epochIndex(pc>>12)]); ok {
+		b := &c.blocks[id]
+		if b.n > 0 {
+			c.stats.JumpMisses++
+		}
+		c.cache(b)
+		return b
+	}
 	v := c.known(pc >> 12)
-	found := v != nil
-	if !found {
+	if v == nil {
 		lin, ok := c.fetchPage(cpu, pc)
 		if !ok {
 			return nil
@@ -1409,14 +1418,10 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 			return nil
 		}
 	}
-	id, ok := c.byPC.get(c.blocks, pc^v.epoch)
-	if !ok {
-		return c.translate(cpu, pc, v)
+	if id, ok := c.byPC.get(c.blocks, pc^v.epoch); ok {
+		return c.ready(v, id)
 	}
-	if found && c.blocks[id].n > 0 {
-		c.stats.JumpMisses++
-	}
-	return c.ready(v, id)
+	return c.translate(cpu, pc, v)
 }
 
 // ready lets translated code find block id of v, a known version.
@@ -1430,6 +1435,10 @@ func (c *CPU) ready(v *version, id uint32) *block {
 // translate is lookup of code of v, a known version, that has no block at
 // pc.
 func (c *CPU) translate(cpu, pc uint64, v *version) *block {
+	if v.wait > 0 {
+		v.wait--
+		return nil // kwemu runs it
+	}
 	if c.used() > c.budget {
 		if c.makeRoom(); !c.inUse(v) {
 			return c.lookup(cpu, pc) // anew: there is room now
@@ -1447,6 +1456,13 @@ func (c *CPU) translate(cpu, pc uint64, v *version) *block {
 	if !c.inUse(v) {
 		return nil
 	}
+	if next != 0 && !v.goesOn && c.vpages[v.vpn].find(v.hash, v.x86, c.pages[next]) != v {
+		// The page after was not mapped when v was found; there is a
+		// version whose blocks go on in it.
+		c.unlinkPages(v.vpn, v.vpn)
+		c.deactivate(v)
+		return c.lookup(cpu, pc)
+	}
 	t, crosses := c.translation(pc, v, next, maxBlock, false)
 	if !c.inUse(v) {
 		return nil
@@ -1454,13 +1470,15 @@ func (c *CPU) translate(cpu, pc uint64, v *version) *block {
 	if t.n > 0 && !c.arena.ring.fits(t.size()) {
 		// The current chunk is full: the next one, emptied first, before
 		// the block takes link slots in it.
-		if c.nextChunk(); !c.inUse(v) {
+		// The page after may have gone with its own versions.
+		if c.nextChunk(); !c.inUse(v) || next != 0 && c.pages[next] == nil {
 			return c.lookup(cpu, pc) // anew, into the empty chunk
 		}
 	}
 	if t.n == 0 && atEnd && next == 0 {
-		// The instruction may go on in a page that is not mapped yet.
-		return nil
+		if _, ok := c.decodeAt(cpu, pc); !ok {
+			return nil // it may go on in a page that is not mapped yet
+		}
 	}
 	if t.n > 0 && !c.linkSlots(&t) {
 		// The slots' memory could not be had: kwemu runs the code.
@@ -1675,7 +1693,7 @@ func (c *CPU) noteFarLinks(pc uint64, t translation, k, first int) {
 
 // unlinkPages undoes the links to virtual pages first to last from
 // other pages: their slots go back to the unlinked stub, which looks their
-// pcs up again (in the jump cache, which a flush empties as well) and
+// pcs up again (in the jump cache, once their page's version is known) and
 // links them again, noting them (drainLinked). A link to another page is
 // not checked again with its block, as one to the block's own page is.
 func (c *CPU) unlinkPages(first, last uint64) {
@@ -1825,24 +1843,23 @@ func (c *CPU) unchanged(lin uint64) bool {
 	return true
 }
 
-// cache puts a block with code in the jump cache.
+// cache puts a block with code in the jump cache: in the way that dispatch
+// looks at first, whose entry takes the other. Entries stay as long as
+// their versions, so that those of code that ran once would keep code that
+// runs often to the second way.
 func (c *CPU) cache(b *block) {
 	if b.n == 0 {
 		return
 	}
 	i := jumpIndex(b.pc())
 	first, second := &c.st.jump[i], &c.st.jump[i^jumpWay]
-	tag, addr := b.tag, uint64(c.code(b))
-	switch {
-	case first[0] == tag || second[0] == tag:
-	case first[0] == invalidTag:
-		first[0], first[1] = tag, addr
-	case second[0] == invalidTag:
-		second[0], second[1] = tag, addr
-	default:
-		*second = *first
-		first[0], first[1] = tag, addr
+	if first[0] == b.tag || second[0] == b.tag {
+		return
 	}
+	if first[0] != invalidTag {
+		*second = *first
+	}
+	first[0], first[1] = b.tag, uint64(c.code(b))
 }
 
 // protect drops the write-TLB entries of a page that now holds
@@ -1877,7 +1894,9 @@ func (c *CPU) dropPage(lin uint64) {
 	}
 	c.stats.Dropped++
 	vpns := map[uint64]bool{}
-	for _, v := range slices.Clone(p.users) {
+	users := p.users
+	p.users = nil // so that deactivate does not look for each in it
+	for _, v := range users {
 		if v.gen == c.gen { // else none was linked since the flush
 			vpns[v.vpn] = true
 		}

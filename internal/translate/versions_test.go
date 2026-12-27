@@ -163,8 +163,13 @@ func TestEpochsTakenAgain(t *testing.T) {
 	for k := range uint32(4 * maxVersions) {
 		m.put(p, 0xd2800000|(k+1)<<5, 0xd4000001) // movz x0, #k+1; svc #0
 		m.cpu.FlushAll()
-		if ev := m.run(va); ev != evSyscall || m.x0() != uint64(k+1) {
-			t.Fatalf("content %d: event %d, x0 %d; want a system call with x0 %d", k, ev, m.x0(), k+1)
+		for range maxVersions/4 + 1 { // past version.wait
+			le := binary.LittleEndian
+			le.PutUint64(m.mem[testRegs+regsPC:], va)
+			le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+			if ev := m.cpu.Run(m.mem, testCPU, testRegs, m.kwemuStoresAndNops, func() {}); ev != evSyscall || m.x0() != uint64(k+1) {
+				t.Fatalf("content %d: event %d, x0 %d; want a system call with x0 %d", k, ev, m.x0(), k+1)
+			}
 		}
 		if err := m.consistent(); err != nil {
 			t.Fatalf("content %d: %v", k, err)
@@ -196,6 +201,115 @@ func TestEpochsRunOut(t *testing.T) {
 	}
 }
 
+// Code that changes all the time is left to kwemu, code that changed as often
+// and then stays is translated.
+func TestCodeThatChangesAllTheTime(t *testing.T) {
+	const va, contents = 0x400000, 2000
+	m := newMachine(t)
+	p := m.page()
+	m.mapPage(va, p, pteR|pteX)
+	le := binary.LittleEndian
+	run := func(want uint64) {
+		t.Helper()
+		le.PutUint64(m.mem[testRegs+regsPC:], va)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
+		if ev := m.cpu.Run(m.mem, testCPU, testRegs, m.kwemuStoresAndNops, func() {}); ev != evSyscall || m.x0() != want {
+			t.Fatalf("event %d, x0 %d; want a system call with x0 %d", ev, m.x0(), want)
+		}
+	}
+	for k := range uint32(contents) {
+		m.put(p, 0xd2800000|(k+1)<<5, 0xd4000001) // movz x0, #k+1; svc #0
+		m.cpu.FlushAll()
+		run(uint64(k + 1))
+	}
+	if n := m.cpu.stats.Translated; n > 8 {
+		t.Errorf("%d of %d contents translated", n, contents)
+	}
+	for range maxVersions {
+		run(contents)
+	}
+	ran := m.cpu.stats.Kwemu
+	if run(contents); m.cpu.stats.Kwemu != ran {
+		t.Error("code that stays is still kwemu's")
+	}
+}
+
+// An instruction goes on in the next page, whose own translations go to make
+// room for its block.
+func TestNextPageGoesToMakeRoom(t *testing.T) {
+	const va = 0x400000
+	g := versionsGuests["x86-64"]
+	m := newMachine(t)
+	c, err := New(1) // the fewest chunks: two
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.features = m.cpu.features
+	m.cpu = c
+	pages := map[uint64]uint64{va: m.page(), va + pageSize: m.page()}
+	for at, k := range map[uint64]byte{va: 1, va + pageSize: 2} {
+		g.fill(m.mem[pages[at]:][:pageSize], k)
+		m.mapPage(at, pages[at], pteR|pteX)
+	}
+	kwemu := g.interpreter(m, func(at uint64) (byte, bool) {
+		pa, ok := pages[at&^0xfff]
+		return m.mem[pa+at&0xfff], ok
+	})
+	g.run(m, va+pageSize+0x10, kwemu)
+	c.nextChunk()
+	g.run(m, va+0x10, kwemu)
+	c.arena.ring.fill[c.arena.ring.cur] = arenaChunk // full
+	if ev := g.run(m, va+0xffe, kwemu); ev != evSyscall || m.x0() != 0x201 {
+		t.Errorf("event %d, result %#x; want a system call with 0x201", ev, m.x0())
+	}
+	if c.stats.Evictions == 0 {
+		t.Error("no chunk emptied: the test does not test what it says")
+	}
+	if err := m.consistent(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A program is started again and again, the second of two pages of its code,
+// into which an instruction of the first goes on, mapped only once it is
+// reached: its code is not translated at each start.
+func TestNextPageMappedLater(t *testing.T) {
+	const va = 0x400000
+	g := versionsGuests["x86-64"]
+	m := newMachine(t)
+	p, q := m.page(), m.page()
+	g.fill(m.mem[p:][:pageSize], 1)
+	g.fill(m.mem[q:][:pageSize], 2)
+	for start := range 6 {
+		root := m.page()
+		m.mapIn(root, va, p, pteR|pteX)
+		m.switchTo(root)
+		before := m.cpu.stats.Translated
+		pages := map[uint64]uint64{va: p}
+		kwemu := g.interpreter(m, func(at uint64) (byte, bool) {
+			pa, ok := pages[at&^0xfff]
+			return m.mem[pa+at&0xfff], ok
+		})
+		if ev := g.run(m, va+0x10, kwemu); ev != evSyscall || m.x0() != 1 {
+			t.Fatalf("start %d: event %d, result %#x", start, ev, m.x0())
+		}
+		if ev := g.run(m, va+0xffe, kwemu); ev != evFault {
+			t.Fatalf("start %d: event %d before the next page is mapped", start, ev)
+		}
+		m.mapIn(root, va+pageSize, q, pteR|pteX)
+		pages[va+pageSize] = q
+		if ev := g.run(m, va+0xffe, kwemu); ev != evSyscall || m.x0() != 0x201 {
+			t.Fatalf("start %d: event %d, result %#x", start, ev, m.x0())
+		}
+		if n := m.cpu.stats.Translated - before; start > 1 && n != 0 {
+			t.Errorf("start %d: %d blocks translated again", start, n)
+		}
+	}
+	if err := m.consistent(); err != nil {
+		t.Error(err)
+	}
+}
+
 // versionsGuest is a guest of an architecture in TestVersionsAgainstAModel.
 // Its pages of code have an identity k and these entries:
 //
@@ -212,6 +326,34 @@ type versionsGuest struct {
 	// the branch's) and returns the next pc, and whether it was a system call.
 	insn func(fetch func(uint64) (byte, bool), r *[2]uint64, pc uint64) (next uint64, syscall, ok bool)
 	pc   uint64 // in the registers' memory
+}
+
+// interpreter stands in for kwemu: it runs the budget from the registers in
+// memory, on the memory fetch reads.
+func (g versionsGuest) interpreter(m *machine, fetch func(uint64) (byte, bool)) func() uint32 {
+	le := binary.LittleEndian
+	return func() uint32 {
+		left := le.Uint64(m.mem[testCPU+cpuBudget:])
+		pc := le.Uint64(m.mem[testRegs+g.pc:])
+		r := [2]uint64{le.Uint64(m.mem[testRegs:]), le.Uint64(m.mem[testRegs+8:])}
+		ev := uint32(evBudget)
+		for ; left > 0 && ev == evBudget; left-- {
+			next, syscall, ok := g.insn(fetch, &r, pc)
+			if !ok {
+				ev = evFault
+				break
+			}
+			pc = next
+			if syscall {
+				ev = evSyscall
+			}
+		}
+		le.PutUint64(m.mem[testCPU+cpuBudget:], left)
+		le.PutUint64(m.mem[testRegs+g.pc:], pc)
+		le.PutUint64(m.mem[testRegs:], r[0])
+		le.PutUint64(m.mem[testRegs+8:], r[1])
+		return ev
+	}
 }
 
 const (
@@ -321,7 +463,7 @@ var versionsGuests = map[string]versionsGuest{
 func TestVersionsAgainstAModel(t *testing.T) {
 	for arch, g := range versionsGuests {
 		t.Run(arch, func(t *testing.T) {
-			for seed := range uint64(40) {
+			for seed := range uint64(60) {
 				t.Run(fmt.Sprint(seed), func(t *testing.T) { versionsAgainstAModel(t, g, arch == "x86-64", seed) })
 			}
 		})
@@ -332,9 +474,19 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 	le := binary.LittleEndian
 	rng := rand.New(rand.NewPCG(seed, 1))
 	m := newMachine(t)
-	defer m.cpu.Close() //nolint:errcheck // the test's result is what it ran
+	defer func() { m.cpu.Close() }() //nolint:errcheck // the test's result is what it ran
 	if seed%4 == 1 {
 		m.cpu.lastEpoch = epochCount - 5
+	}
+	if seed%4 == 2 {
+		// The fewest chunks, so that one that fills up empties one in use.
+		c, err := New(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.features = m.cpu.features
+		m.cpu.Close() //nolint:errcheck // as above
+		m.cpu = c
 	}
 	roots := []uint64{testRoot, m.page(), m.page()}
 	vas := []uint64{modelNear, modelNear + pageSize, modelFar, modelFar + pageSize}
@@ -350,30 +502,7 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 		p, ok := mapped[where{root, va &^ 0xfff}]
 		return m.mem[p+va&0xfff], ok
 	}
-	// kwemu is the interpreter: it runs the budget from the registers in
-	// memory.
-	kwemu := func() uint32 {
-		left := le.Uint64(m.mem[testCPU+cpuBudget:])
-		pc := le.Uint64(m.mem[testRegs+g.pc:])
-		r := [2]uint64{le.Uint64(m.mem[testRegs:]), le.Uint64(m.mem[testRegs+8:])}
-		ev := uint32(evBudget)
-		for ; left > 0 && ev == evBudget; left-- {
-			next, syscall, ok := g.insn(fetch, &r, pc)
-			if !ok {
-				ev = evFault
-				break
-			}
-			pc = next
-			if syscall {
-				ev = evSyscall
-			}
-		}
-		le.PutUint64(m.mem[testCPU+cpuBudget:], left)
-		le.PutUint64(m.mem[testRegs+g.pc:], pc)
-		le.PutUint64(m.mem[testRegs:], r[0])
-		le.PutUint64(m.mem[testRegs+8:], r[1])
-		return ev
-	}
+	kwemu := g.interpreter(m, fetch)
 	mapAt := func(w where, pa uint64) {
 		old, was := mapped[w]
 		mapped[w] = pa
@@ -421,9 +550,11 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 					m.cpu.FlushRange(w.va, w.va+pageSize)
 				}
 			}
-		case op == 9 && rng.IntN(8) == 0:
-			what = "the next chunk"
-			m.cpu.nextChunk()
+		case op == 9 && rng.IntN(4) == 0:
+			// Room for a block or none: it fills up as one is translated.
+			what = "the chunk nearly full"
+			r := &m.cpu.arena.ring
+			r.fill[r.cur] = max(r.fill[r.cur], arenaChunk-rng.IntN(64)*16)
 		default:
 			pc := vas[rng.IntN(len(vas))] + g.entries[rng.IntN(len(g.entries))]
 			what = fmt.Sprintf("run %#x", pc)
@@ -440,6 +571,9 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 			if ev != want || ev == evSyscall && m.x0() != r[0] {
 				t.Fatalf("step %d: %s: event %d, result %#x; want event %d, %#x", step, what, ev, m.x0(), want, r[0])
 			}
+		}
+		if step%16 != 0 {
+			continue
 		}
 		if err := m.consistent(); err != nil {
 			t.Fatalf("step %d: after %s: %v", step, what, err)

@@ -203,6 +203,11 @@ func ldstUnscaled(size, opc uint32, t, n reg, off int64) uint32 {
 // ldpX emits LDP Xt1, Xt2, [Xn, #off] (signed offset, multiple of 8).
 func (a *asm) ldpX(t1, t2, n reg, off int64) { a.emit(ldstPair(1, t1, t2, n, off)) }
 
+// ldrIndex emits LDR Xt, [Xn, Xm, LSL #3].
+func (a *asm) ldrIndex(t, n, m reg) {
+	a.emit(0xf8607800 | uint32(m)<<16 | uint32(n)<<5 | uint32(t))
+}
+
 // stpX emits STP Xt1, Xt2, [Xn, #off].
 func (a *asm) stpX(t1, t2, n reg, off int64) { a.emit(ldstPair(0, t1, t2, n, off)) }
 

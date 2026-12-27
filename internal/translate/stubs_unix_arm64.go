@@ -147,8 +147,7 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 			a.addReg(t0, regS, t0, 4)
 			a.addImm(t0, t0, jumpOffset&^0xfff)
 		}
-		hit := func() {
-			a.ldrImm(3, t0, t0, jumpOffset&0xfff+8)
+		hit := func() { // t0 = the translation's address
 			if link {
 				// Link the slot, and note it for Go, which undoes the
 				// links to another page (CPU.drainLinked); past
@@ -170,19 +169,18 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		}
 		// t2 = the tag pc has, with the epoch of its page's version.
 		a.ubfx(t2, t1, 12, epochBits)
-		a.addReg(t2, regS, t2, 3)
-		a.addImm(t2, t2, epochsOffset&^0xfff)
-		a.ldrImm(3, t2, t2, epochsOffset&0xfff)
+		a.addImm(t2, t2, epochsOffset/8)
+		a.ldrIndex(t2, regS, t2)
 		a.eorLSR(t2, t2, t1, 0)
 		slotOf(false)
-		a.ldrImm(3, t3, t0, jumpOffset&0xfff)
+		a.ldpX(t3, t0, t0, jumpOffset&0xfff)
 		a.eorLSR(t3, t3, t2, 0)
 		second := a.pos()
 		a.cbnz(true, t3, 0)
 		hit()
 		a.patch(second, a.pos())
 		slotOf(true)
-		a.ldrImm(3, t3, t0, jumpOffset&0xfff)
+		a.ldpX(t3, t0, t0, jumpOffset&0xfff)
 		a.eorLSR(t3, t3, t2, 0)
 		miss := a.pos()
 		a.cbnz(true, t3, 0)

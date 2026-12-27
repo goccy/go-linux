@@ -121,7 +121,10 @@ const (
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
 	upperOffset  = linkedOffset + linkedRing*8 // the high halves of an x86 guest's YMM0-YMM15 (gxVecs)
-	epochsOffset = upperOffset + gxVecsBytes   // the epochs of virtual pages' versions
+	// epochsOffset: the epochs of virtual pages' versions. A multiple of
+	// 2^15 (the pages between are never touched), so that dispatch adds it to
+	// an index of 8-byte words in one ADD on arm64.
+	epochsOffset = (upperOffset + gxVecsBytes + 1<<15 - 1) &^ (1<<15 - 1)
 	epochBits    = 16
 	epochEntries = 1 << epochBits
 	linksOffset  = epochsOffset + epochEntries*8 // the link slots
@@ -162,6 +165,7 @@ type state struct {
 	// since Go took its notes, the first linkedRing of them (miscLinked).
 	linked [linkedRing]uint64
 	vecs   gxVecs
+	_      [epochsOffset - upperOffset - gxVecsBytes]byte
 	epochs [epochEntries]uint64
 	links  [maxLinks][2]uint64
 }

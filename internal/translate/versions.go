@@ -31,6 +31,11 @@ type version struct {
 	nextHash uint64
 	goesOn   bool
 	ids      []uint32 // its blocks
+	// wait is how many times kwemu is still to run code of it before it is
+	// translated. A page whose content changes all the time (code beside
+	// data it writes) has every content translated for nothing: the more
+	// contents it had, the longer a new one waits.
+	wait int
 
 	// While it is the one its virtual page holds (vpage.now): the linear
 	// pages of its code and (goesOn) of the page after, and the flush
@@ -124,8 +129,8 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 		c.vpages[vpn] = p
 	}
 	next := uint64(0)
-	is := func(v *version) bool { return v.hash == c.pages[lin].hash && v.x86 == c.x86 }
-	if slices.ContainsFunc(p.versions, func(v *version) bool { return is(v) && v.goesOn }) {
+	hash := c.pages[lin].hash
+	if slices.ContainsFunc(p.versions, func(v *version) bool { return v.goesOn && v.hash == hash && v.x86 == c.x86 }) {
 		if at, ok := c.fetchPage(cpu, (vpn+1)<<12); ok {
 			if !c.unchanged(at) {
 				c.keepPage(at)
@@ -137,20 +142,16 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 			next = at
 		}
 	}
-	k := slices.IndexFunc(p.versions, func(v *version) bool {
-		return is(v) && (!v.goesOn || next != 0 && v.nextHash == c.pages[next].hash)
-	})
-	var v *version
-	if k >= 0 {
+	v := p.find(hash, c.x86, c.pages[next])
+	if v != nil {
 		c.freeEpochs = append(c.freeEpochs, epoch)
-		v = p.versions[k]
-		p.versions = slices.Delete(p.versions, k, k+1)
+		p.versions = slices.DeleteFunc(p.versions, func(o *version) bool { return o == v })
 		c.stats.Revived += len(v.ids)
 	} else {
 		if len(p.versions) == maxVersions {
 			c.dropVersion(p.versions[0])
 		}
-		v = &version{vpn: vpn, epoch: epoch, hash: c.pages[lin].hash, x86: c.x86}
+		v = &version{vpn: vpn, epoch: epoch, hash: hash, x86: c.x86, wait: len(p.versions) / 4}
 	}
 	p.versions = append(p.versions, v)
 	p.now = v
@@ -160,6 +161,24 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 		c.setNext(v, next)
 	}
 	return v
+}
+
+// find returns the version of a content of the page, by its hash, that may
+// run before the page next (nil: none, or not known), or nil: one with
+// blocks that go on there rather than one without.
+func (p *vpage) find(hash uint64, x86 bool, next *codePage) *version {
+	var found *version
+	for _, v := range p.versions {
+		if v.hash != hash || v.x86 != x86 {
+			continue
+		}
+		if !v.goesOn {
+			found = v
+		} else if next != nil && v.nextHash == next.hash {
+			return v
+		}
+	}
+	return found
 }
 
 // nextHolds says whether the page after v's, if code of v goes on there, is
@@ -232,7 +251,11 @@ func (c *CPU) dropVersion(v *version) {
 	if len(p.versions) == 0 {
 		delete(c.vpages, v.vpn)
 	}
-	c.spentEpochs = append(c.spentEpochs, v.epoch)
+	if len(v.ids) == 0 {
+		c.freeEpochs = append(c.freeEpochs, v.epoch) // never in the jump cache
+	} else {
+		c.spentEpochs = append(c.spentEpochs, v.epoch)
+	}
 }
 
 // takeEpoch takes an epoch no entry of the jump cache has.

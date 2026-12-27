@@ -9,7 +9,13 @@ type pcTable struct {
 	n     int // entries
 }
 
-func tagHash(tag uint64) uint64 { return (tag ^ tag>>36) * 0x9e3779b97f4a7c15 }
+// tagHash spreads both the pc and the epoch above it, which one product
+// leaves in its top bits. Its bits 32 and up are used.
+func tagHash(tag uint64) uint64 {
+	const m = 0x9e3779b97f4a7c15
+	h := tag * m
+	return (h ^ h>>32) * m
+}
 
 // find returns the slot of tag, which holds its block or is empty.
 func (t *pcTable) find(blocks []block, tag uint64) int {
