@@ -742,23 +742,21 @@ func (b *xbuilder) fpMinMax(s fpSem, f fpFormat) {
 
 // ---- comparisons --------------------------------------------------------
 
-// fpNZCV is NZCV (in its nibble) of a compare's x86 flags, indexed by
-// ZF*4 + PF*2 + CF: greater 0010, less 1000, equal 0110, unordered 0011.
-const fpNZCV = 0x3<<(4*7) | 0x6<<(4*4) | 0x8<<(4*1) | 0x2<<(4*0)
-
-// fpCompare emits FCMP, FCMPE, FCCMP, FCCMPE: NZCV into the state.
+// fpCompare emits FCMP, FCMPE, FCCMP, FCCMPE.
 func (b *xbuilder) fpCompare(s fpSem, f fpFormat) {
-	a := &b.a
-	var skip int
 	if s.op == fpCCmp {
-		// The condition fails: NZCV = nzcv.
-		b.condCF(s.cond)
-		holds := a.jcc(ccB)
-		a.movImm(rax, uint64(s.nzcv)<<28)
-		a.store(true, memOf(xS, 8*miscNZCV), rax)
-		skip = a.jmp()
-		a.patch32(holds, a.pos())
+		b.condFlags(s.cond, s.nzcv, func() { b.fpFlags(s, f) })
+		return
 	}
+	b.fpFlags(s, f)
+	b.setFlags(flagsSub)
+}
+
+// fpFlags leaves the flags of a compare in x86's as a subtraction does:
+// greater !C, equal Z, less N and C, and for unordered V alone, NZCV being
+// 0010, 0110, 1000 and 0011.
+func (b *xbuilder) fpFlags(s fpSem, f fpFormat) {
+	a := &b.a
 	a.load(s.double, r10, vlo(s.rn))
 	if s.zero {
 		a.movImm(r11, 0)
@@ -774,29 +772,19 @@ func (b *xbuilder) fpCompare(s fpSem, f fpFormat) {
 	start = a.pos()
 	b.toX(f, 0, r10)
 	b.toX(f, 1, r11)
+	a.movImm(rax, 0)
+	a.movImm(rcx, 0)
 	// UCOMIS raises IE for a signalling NaN, COMIS for any: FCMP's and
 	// FCMPE's IOC.
 	a.ucomis(f.double, s.signal, 0, 1)
-	for _, r := range []xreg{rax, rcx, rdx} {
-		a.movImmKeepFlags(r, 0)
-	}
-	a.setcc(ccE, rax)
-	a.setcc(ccP, rcx)
-	a.setcc(ccB, rdx)
-	a.shiftRI(false, shShl, rax, 2)
-	a.aluRR(false, aluAdd, rcx, rcx)
-	a.aluRR(false, aluOr, rax, rcx)
-	a.aluRR(false, aluOr, rax, rdx)
-	a.shiftRI(false, shShl, rax, 2)
-	a.movRR(false, rcx, rax)
-	a.movImm(rax, fpNZCV)
-	a.shiftRCL(false, shShr, rax)
-	a.aluRI(false, aluAnd, rax, 0xf)
-	a.shiftRI(false, shShl, rax, 28)
-	a.store(true, memOf(xS, 8*miscNZCV), rax)
-	if s.op == fpCCmp {
-		a.patch32(skip, a.pos())
-	}
+	unordered := a.jcc(ccP)
+	a.setcc(ccA, rax)
+	a.setcc(ccB, rcx)
+	a.aluRR(false, aluCmp, rax, rcx) // 1 - 0, 0 - 0 or 0 - 1
+	done := a.jmp()
+	a.patch32(unordered, a.pos())
+	b.constFlags(3)
+	a.patch32(done, a.pos())
 }
 
 // ---- rounding to integral -----------------------------------------------

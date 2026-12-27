@@ -17,9 +17,9 @@ import (
 //   - the guest's registers are in the state (S-256 + 8*g), five of them
 //     in host registers too (x86pins.go), r15 holds S and r14 the budget,
 //     and every other register is scratch;
-//   - the guest's NZCV is in the state in its own format (miscNZCV) at
-//     every instruction boundary: an instruction that sets the flags
-//     stores them, and one that reads them tests them there.
+//   - the guest's NZCV is in the x86 flags after the instruction that
+//     sets them, and in the state wherever the block may leave
+//     (x86flags.go).
 //
 // The registers (xS, xBudget) are those of x86stubs.go and of enter.
 
@@ -181,6 +181,7 @@ func x86Build(pc uint64, g guestOps, metered bool) translation {
 	}
 	ended := false
 	b.starts = make([]int, n)
+	next := 0 // the index in g.ops of the instruction after this one
 	for k := range n {
 		b.k = k
 		if k > 0 {
@@ -193,7 +194,8 @@ func x86Build(pc uint64, g guestOps, metered bool) translation {
 			}
 		}
 		for _, i := range g.of(k) {
-			ended = b.insn(i)
+			next++
+			ended = b.insn(i, g.ops[next:])
 		}
 	}
 	if !ended {
@@ -268,7 +270,7 @@ func (b *xbuilder) sideExit(taken uint64, out []insn) {
 	before := func(b *xbuilder) {
 		b.k, b.pending, b.stale = k, kind, stale
 		for _, i := range out {
-			b.insn(i)
+			b.insn(i, nil)
 		}
 		b.settle()
 	}
@@ -298,88 +300,6 @@ func (b *xbuilder) sideExit(taken uint64, out []insn) {
 		}
 		b.jumpTo(taken)
 	})
-}
-
-// setFlags records that the operation just done set the guest's NZCV
-// in the x86 flags (kind): stored now in a metered block (whose meters
-// change the flags), else when they must be (flush).
-func (b *xbuilder) setFlags(kind int) {
-	if b.metered {
-		b.saveFlags(kind)
-		return
-	}
-	b.pending = kind
-}
-
-// flush stores the pending NZCV, if any.
-func (b *xbuilder) flush() {
-	if b.pending >= 0 {
-		b.saveFlags(b.pending)
-		b.pending = -1
-	}
-}
-
-// Ways guest condition c can be had of pending flags (liveCond).
-const (
-	liveCC     = iota // the x86 condition
-	liveAlways        // c holds
-	liveNever         // c fails
-	liveNone          // no x86 condition is c
-)
-
-// liveCond is guest condition c (EQ ... NV) of the x86 flags of an
-// operation of kind: for a subtraction x86's CF is the borrow, ARM's C
-// its inverse; a logical operation leaves C and V 0.
-func liveCond(kind int, c uint32) (xcond, int) {
-	if c >= 14 {
-		return 0, liveAlways
-	}
-	base := [7]xcond{ccE, ccAE, ccS, ccO, ccA, ccGE, ccG}[c>>1] // sub's, for c even
-	switch kind {
-	case flagsAdd:
-		switch c >> 1 {
-		case 1:
-			base = ccB // C = CF
-		case 4:
-			return 0, liveNone // HI, LS: CF && !ZF has no x86 condition
-		}
-	case flagsLogic:
-		switch c >> 1 {
-		case 1, 3, 4: // HS, VS, HI: never (C = V = 0); LO, VC, LS: always
-			if c&1 == 0 {
-				return 0, liveNever
-			}
-			return 0, liveAlways
-		}
-	}
-	if c&1 == 1 {
-		base ^= 1 // x86's negation of a condition is its low bit
-	}
-	return base, liveCC
-}
-
-// liveConsumer says whether instruction i reads pending flags as they
-// are (B.cond, and the conditional selects that change no flags), so
-// that they need not be stored first.
-func (b *xbuilder) liveConsumer(i insn) bool {
-	if b.pending < 0 {
-		return false
-	}
-	var c uint32
-	switch i.op {
-	case opBCond:
-		c = i.cond
-	case opCopy:
-		s, ok := decodeSem(i.word)
-		if !ok || s.op != semCondSel || s.csOp == 3 { // CSNEG's NEG changes the flags
-			return false
-		}
-		c = s.cond
-	default:
-		return false
-	}
-	_, how := liveCond(b.pending, c)
-	return how != liveNone
 }
 
 // loopBack branches to the block's start, or exits through stubLoopIRQ
@@ -438,101 +358,25 @@ func (b *xbuilder) meter() {
 	})
 }
 
-// ---- flags -------------------------------------------------------------
-
-// Kinds of the x86 flags an operation left, for saveFlags.
-const (
-	flagsAdd   = iota // C = CF
-	flagsSub          // C = !CF (x86's borrow)
-	flagsLogic        // C = 0, V = 0
-)
-
-// saveFlags stores the guest's NZCV from the x86 flags of the operation
-// just done (kind), in its format: N 31, Z 30, C 29, V 28. Every flag is
-// taken before anything changes them. Uses rax, rcx, rdx, r8.
-func (b *xbuilder) saveFlags(kind int) {
-	a := &b.a
-	for _, r := range []xreg{rax, rcx, rdx, r8} {
-		a.movImmKeepFlags(r, 0)
-	}
-	a.setcc(ccS, rax) // N
-	a.setcc(ccE, rcx) // Z
-	if kind != flagsLogic {
-		if kind == flagsAdd {
-			a.setcc(ccB, rdx)
-		} else {
-			a.setcc(ccAE, rdx)
-		}
-		a.setcc(ccO, r8) // V
-	}
-	a.shiftRI(false, shShl, rax, 3)
-	a.shiftRI(false, shShl, rcx, 2)
-	a.shiftRI(false, shShl, rdx, 1)
-	a.aluRR(false, aluOr, rax, rcx)
-	a.aluRR(false, aluOr, rax, rdx)
-	a.aluRR(false, aluOr, rax, r8)
-	a.shiftRI(false, shShl, rax, 28)
-	a.store(true, memOf(xS, 8*miscNZCV), rax)
-}
-
-// condTable[c] has bit nzcv set where condition c holds for flags nzcv
-// (N 8, Z 4, C 2, V 1).
-var condTable = func() (t [16]uint16) {
-	for c := range uint32(16) {
-		for f := range uint32(16) {
-			n, z, cf, v := f&8 != 0, f&4 != 0, f&2 != 0, f&1 != 0
-			var r bool
-			switch c >> 1 {
-			case 0:
-				r = z
-			case 1:
-				r = cf
-			case 2:
-				r = n
-			case 3:
-				r = v
-			case 4:
-				r = cf && !z
-			case 5:
-				r = n == v
-			case 6:
-				r = n == v && !z
-			case 7:
-				r = true
-			}
-			if c&1 == 1 && c != 15 {
-				r = !r
-			}
-			if r {
-				t[c] |= 1 << f
-			}
-		}
-	}
-	return t
-}()
-
-// condCF leaves CF set if guest condition c holds for the guest's NZCV.
-// Uses rax and rdx.
-func (b *xbuilder) condCF(c uint32) {
-	a := &b.a
-	a.load(false, rax, memOf(xS, 8*miscNZCV))
-	a.shiftRI(false, shShr, rax, 28)
-	a.movImmKeepFlags(rdx, uint64(condTable[c]))
-	// BT edx, eax: CF = bit eax of edx.
-	a.opRR(false, []byte{0x0f, 0xa3}, rax, rdx)
-}
-
 // ---- instructions ------------------------------------------------------
 
-// insn translates one instruction and says whether it ended the block.
-func (b *xbuilder) insn(i insn) bool {
+// insn translates one instruction, which rest follow, and says whether it
+// ended the block.
+func (b *xbuilder) insn(i insn, rest []insn) bool {
 	a := &b.a
-	if i.op == opFlipC && (b.pending == flagsAdd || b.pending == flagsSub) {
-		b.pending = flagsAdd + flagsSub - b.pending // the other's C
-		return false
-	}
-	if !b.liveConsumer(i) {
-		b.flush()
+	if b.pending >= 0 {
+		switch flagsUseOf(i) {
+		case flagsKept, flagsRead:
+		case flagsSet:
+			b.pending = -1
+		case flagsLost:
+			if flagsDead(rest) {
+				b.pending = -1
+			}
+			b.flush()
+		default:
+			b.flush()
+		}
 	}
 	switch i.op {
 	case opCopy:
@@ -562,7 +406,7 @@ func (b *xbuilder) insn(i insn) bool {
 			if i.page {
 				v = b.insnPC()&^0xfff + uint64(i.off)
 			}
-			a.movImm(rax, v)
+			a.movImmKeepFlags(rax, v)
 			b.set(i.rt, false, true, rax)
 		}
 	case opMRS:
@@ -571,7 +415,7 @@ func (b *xbuilder) insn(i insn) bool {
 			case sysTPIDR:
 				a.load(true, rax, memOf(xS, 8*miscTPIDR))
 			case sysNZCV:
-				a.load(true, rax, memOf(xS, 8*miscNZCV))
+				b.readNZCV()
 			case sysConst:
 				a.movImm(rax, i.constVal)
 			case sysFPCR:
@@ -598,8 +442,7 @@ func (b *xbuilder) insn(i insn) bool {
 		case sysTPIDR:
 			a.store(true, memOf(xS, 8*miscTPIDR), rax)
 		case sysNZCV:
-			a.aluRI(false, aluAnd, rax, -1<<28) // bits 28-31 (a 32-bit AND clears the rest)
-			a.store(true, memOf(xS, 8*miscNZCV), rax)
+			b.writeNZCV()
 		case sysFPCR:
 			// The flags MXCSR gathered into FPSR, FPCR's bits kwemu keeps
 			// (fpcrBits) written, and MXCSR loaded again of it.
@@ -648,14 +491,7 @@ func (b *xbuilder) insn(i insn) bool {
 		return true
 	case opBCond:
 		taken := b.insnPC() + uint64(i.off)
-		cc, how := ccB, liveAlways
-		switch {
-		case b.pending >= 0:
-			cc, how = liveCond(b.pending, i.cond)
-		case i.cond < 14:
-			b.condCF(i.cond)
-			how = liveCC
-		}
+		cc, how := b.cond(i.cond)
 		switch how {
 		case liveCC:
 			a.jcc(cc)
@@ -707,9 +543,7 @@ func (b *xbuilder) insn(i insn) bool {
 		k := b.k
 		b.later(func(b *xbuilder) { b.stepExit(k) })
 	case opFlipC:
-		a.load(true, rax, memOf(xS, 8*miscNZCV))
-		a.aluRI(false, aluXor, rax, 1<<nzcvC)
-		a.store(true, memOf(xS, 8*miscNZCV), rax)
+		b.flipC()
 	case opUpper, opUpperZero:
 		a.load(true, r9, memOf(xS, 8*miscVRegs))
 		upper := int32(upperOffset-gxVOffset) + 16*int32(i.rn)
@@ -739,6 +573,8 @@ var amd64ISA = isa{
 	takes:            x86Translatable,
 	build:            x86Build,
 	verify:           x86VerifyIn,
+	flags:            x86Flags,
+	nzcv:             x86NZCV,
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOV ECX, x: its imm32.
 		binary.LittleEndian.PutUint32(t.code[at:], x)

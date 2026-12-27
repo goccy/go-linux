@@ -344,7 +344,7 @@ func (c *CPU) access16(cpu, regs, left uint64, i *gxInsn) (ev uint32, ran, ok bo
 			if old == [2]uint64{r[gxRAX], r[gxRDX]} {
 				c.nzcv |= 1 << nzcvZ
 			}
-			c.st.misc[miscNZCV] = c.nzcv
+			c.st.misc[miscNZCV] = host.flags(c.nzcv)
 			r[gxRAX], r[gxRDX] = old[0], old[1]
 		case load:
 			v.v[i.reg] = old

@@ -548,7 +548,7 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 		reason := c.st.misc[miscReason]
 		pc := c.st.misc[miscPC]
 		at := pc // for exitMiss, the access's host address
-		c.nzcv = c.st.misc[miscNZCV]
+		c.nzcv = host.nzcv(c.st.misc[miscNZCV])
 		switch reason {
 		case exitBudget, exitLoopIRQ, exitMiss, exitStep:
 			// pc is a host address in a block: the block charged its
@@ -682,7 +682,7 @@ func (c *CPU) loadRegs(regs uint64) {
 	copy(bytesOf(&c.st.regs), c.mem[regs:]) // x0-x30, sp
 	c.pc = c.le64(regs + regsPC)            // untagged on entry (Run)
 	c.nzcv = uint64(c.le32(regs + regsNZCV))
-	c.st.misc[miscNZCV] = c.nzcv
+	c.st.misc[miscNZCV] = host.flags(c.nzcv)
 	c.st.misc[miscTPIDR] = c.le64(regs + regsTPIDR)
 }
 

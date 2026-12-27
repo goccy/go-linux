@@ -324,10 +324,15 @@ func (b *xbuilder) vecInsn(s vecSem) {
 	case vecFCsel:
 		a.load(s.esize == 8, rsi, vlo(s.rn))
 		a.load(s.esize == 8, rdi, vlo(s.rm))
-		b.condCF(s.cond)
-		a.cmov(true, ccB, rdi, rsi)
+		cc, how := b.cond(s.cond)
+		switch how {
+		case liveCC:
+			a.cmov(true, cc, rdi, rsi)
+		case liveAlways:
+			a.movRR(true, rdi, rsi)
+		}
 		a.store(true, vlo(s.rd), rdi)
-		a.movImm(rsi, 0)
+		a.movImmKeepFlags(rsi, 0)
 		a.store(true, vhi(s.rd), rsi)
 	}
 }

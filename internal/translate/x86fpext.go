@@ -758,9 +758,9 @@ func (b *xbuilder) recpx(f fpFormat) {
 func (b *xbuilder) fpJS(s fpSem) {
 	a := &b.a
 	a.load(true, r10, vlo(s.rn))
-	a.movImm(rax, 0) // the result
-	a.movImm(r8, 0)  // NZCV
-	a.movImm(rdi, 0) // FPSR's flags
+	a.movImm(rax, 0)          // the result
+	a.movImm(r8, x86Flags(0)) // the flags
+	a.movImm(rdi, 0)          // FPSR's flags
 	a.movRR(true, rdx, r10)
 	a.shiftRI(true, shShl, rdx, 1)
 	a.shiftRI(true, shShr, rdx, 1) // the magnitude
@@ -772,7 +772,7 @@ func (b *xbuilder) fpJS(s fpSem) {
 	// A zero: exact unless negative.
 	a.testRR(true, r10, r10)
 	done = append(done, a.jcc(ccNE))
-	a.movImm(r8, 1<<30)
+	a.movImm(r8, x86Flags(1<<nzcvZ))
 	toDone()
 	a.patch32(nonzero, a.pos())
 	a.movRR(true, rcx, rdx)
@@ -817,7 +817,7 @@ func (b *xbuilder) fpJS(s fpSem) {
 	a.movImm(rcx, 0)
 	a.aluRR(true, aluCmp, r8, rdx)
 	a.setcc(ccNE, rcx)
-	a.movImm(r8, 0)
+	a.movImm(r8, x86Flags(0))
 	shifted := a.jmp()
 	a.patch32(left, a.pos())
 	a.aluRI(true, aluSub, rcx, 52)
@@ -838,7 +838,7 @@ func (b *xbuilder) fpJS(s fpSem) {
 	flag(fpsrIXC)
 	value := a.jmp()
 	a.patch32(exact, a.pos())
-	a.movImm(r8, 1<<30)
+	a.movImm(r8, x86Flags(1<<nzcvZ))
 	value2 := a.jmp()
 	a.patch32(over, a.pos())
 	a.patch32(over2, a.pos())
@@ -857,6 +857,6 @@ func (b *xbuilder) fpJS(s fpSem) {
 	a.load(false, rdx, fpsrMem())
 	a.aluRR(false, aluOr, rdx, rdi)
 	a.store(false, fpsrMem(), rdx)
-	a.store(true, memOf(xS, 8*miscNZCV), r8)
+	a.store16(memOf(xS, 8*miscNZCV), r8)
 	b.set(s.rd, false, false, rax)
 }

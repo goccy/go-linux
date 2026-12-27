@@ -363,6 +363,17 @@ func (a *xasm) setcc(c xcond, d xreg) {
 	a.modrmReg(0, d)
 }
 
+// lahf puts SF, ZF, AF, PF and CF in AH; sahf takes them from there. They
+// leave OF alone, and lahf every flag.
+func (a *xasm) lahf() { a.byte1(0x9f) }
+func (a *xasm) sahf() { a.byte1(0x9e) }
+
+// cmc makes CF its inverse.
+func (a *xasm) cmc() { a.byte1(0xf5) }
+
+// addAL emits ADD AL, imm: of AL's 8 bits, and OF of them.
+func (a *xasm) addAL(imm int8) { a.byte1(0x04, byte(imm)) }
+
 // cmov: d = s if cond.
 func (a *xasm) cmov(sf bool, c xcond, d, s xreg) { a.opRR(sf, []byte{0x0f, 0x40 + byte(c)}, d, s) }
 

@@ -126,7 +126,7 @@ func (c *CPU) loadRegsX86(regs uint64) {
 	// instruction, which any that runs is.
 	c.st.regs[gxRFL] = f &^ (rflagsArith | rflagsRF)
 	c.nzcv, c.st.regs[gxRes], c.st.regs[gxArg] = canonicalFlags(f)
-	c.st.misc[miscNZCV] = c.nzcv
+	c.st.misc[miscNZCV] = host.flags(c.nzcv)
 	c.loadVecsX86(regs)
 }
 
@@ -239,7 +239,7 @@ func (c *CPU) atInsnX86(b *block, k int) uint64 {
 	if f := gxMarkFlags(m); f.kind != gxCanonical {
 		r := &c.st.regs
 		c.nzcv, r[gxRes], r[gxArg] = canonicalFlags(arithFlags(f, c.nzcv, r[gxRes], r[gxArg]))
-		c.st.misc[miscNZCV] = c.nzcv
+		c.st.misc[miscNZCV] = host.flags(c.nzcv)
 	}
 	return b.pc&^0xfff | gxMarkOffset(m)
 }

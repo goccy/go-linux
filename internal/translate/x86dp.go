@@ -149,7 +149,7 @@ func (b *xbuilder) semInsn(s sem) {
 				v = ^v & ones(ds)
 			}
 			d := b.result(rax, s.rd, false)
-			a.movImm(d, v)
+			a.movImmKeepFlags(d, v)
 			b.setWhole(s.rd, false, d)
 			break
 		}
@@ -172,11 +172,9 @@ func (b *xbuilder) semInsn(s sem) {
 	case semAdcSbc:
 		b.get(rax, s.rn, false)
 		b.get(rcx, s.rm, false)
-		a.load(false, rdx, memOf(xS, 8*miscNZCV))
-		a.btRI(rdx, 29) // CF = C
+		b.carryIn(s.sub)
 		op, kind := aluAdc, flagsAdd
 		if s.sub {
-			a.byte1(0xf5) // CMC: x86 subtracts its borrow, !C
 			op, kind = aluSbb, flagsSub
 		}
 		a.aluRR(s.sf, op, rax, rcx)
@@ -185,22 +183,16 @@ func (b *xbuilder) semInsn(s sem) {
 			b.setFlags(kind)
 		}
 	case semCondCmp:
-		b.condCF(s.cond)
-		skip := a.jcc(ccAE) // the condition fails: nzcv
-		b.get(rax, s.rn, false)
-		y := b.operand2(s)
-		if s.sub {
-			a.aluRR(s.sf, aluSub, rax, y)
-			b.saveFlags(flagsSub)
-		} else {
-			a.aluRR(s.sf, aluAdd, rax, y)
-			b.saveFlags(flagsAdd)
-		}
-		done := a.jmp()
-		a.patch32(skip, a.pos())
-		a.movImm(rax, uint64(s.nzcv)<<28)
-		a.store(true, memOf(xS, 8*miscNZCV), rax)
-		a.patch32(done, a.pos())
+		b.condFlags(s.cond, s.nzcv, func() {
+			b.get(rax, s.rn, false)
+			y := b.operand2(s)
+			if s.sub {
+				a.aluRR(s.sf, aluCmp, rax, y)
+			} else {
+				a.aluRR(s.sf, aluAdd, rax, y)
+				a.cmc()
+			}
+		})
 	case semCondSel:
 		b.get(rsi, s.rn, false)
 		b.get(rdi, s.rm, false)
@@ -210,14 +202,11 @@ func (b *xbuilder) semInsn(s sem) {
 		case 2:
 			a.unary(s.sf, unNot, rdi)
 		case 3:
-			a.unary(s.sf, unNeg, rdi)
+			// Its complement and 1, which leaves the flags.
+			a.unary(s.sf, unNot, rdi)
+			a.lea(rdi, memOf(rdi, 1))
 		}
-		cc, how := ccB, liveCC
-		if b.pending >= 0 {
-			cc, how = liveCond(b.pending, s.cond)
-		} else {
-			b.condCF(s.cond)
-		}
+		cc, how := b.cond(s.cond)
 		switch how {
 		case liveCC:
 			a.cmov(s.sf, cc, rdi, rsi)

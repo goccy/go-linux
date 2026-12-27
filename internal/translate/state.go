@@ -81,7 +81,7 @@ const (
 	miscIRQ             // host address of the interrupt word
 	miscReason          // why translated code returned (exit*)
 	miscPC              // the guest pc it returned at
-	miscNZCV            // the guest NZCV when it returned
+	miscNZCV            // the guest NZCV when it returned (amd64: x86flags.go has its form)
 	miscHostLR          // the return address into enter
 	miscZero            // a zero word: the interrupt word when there is none
 	miscEpoch           // the jump cache's epoch, in bits 48-63

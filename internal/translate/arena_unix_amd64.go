@@ -43,6 +43,13 @@ func newArena(chunks int) (*arena, error) {
 	if _, _, ecx, _ := cpuid(1, 0); ecx&(1<<13) == 0 {
 		return nil, errors.New("translate: the processor has no CMPXCHG16B")
 	}
+	// LAHF and SAHF in 64-bit mode (x86flags.go), which the same ones lack.
+	if last, _, _, _ := cpuid(1<<31, 0); last <= 1<<31 {
+		return nil, errors.New("translate: the processor has no LAHF")
+	}
+	if _, _, ecx, _ := cpuid(1<<31+1, 0); ecx&1 == 0 {
+		return nil, errors.New("translate: the processor has no LAHF")
+	}
 	mem, err := syscall.Mmap(-1, 0, chunks*arenaChunk, syscall.PROT_NONE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
 	if err != nil {
 		return nil, fmt.Errorf("translate: reserving code memory: %w", err)

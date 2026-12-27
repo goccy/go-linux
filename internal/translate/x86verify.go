@@ -99,6 +99,8 @@ const (
 	xkCode          // the address of block position cval
 	xkVRegs         // the address of the guest's V registers (miscVRegs)
 	xkFPState       // miscFPState: whether the guest's MXCSR is loaded, to test only
+	xkFlagsAH       // rax after LAHF: the guest's flags in AH, the rest anything
+	xkFlags         // and after SETcc of AL: the guest's in the low 16 bits
 )
 
 // Annotations of a guest value derived from an access's address (org:
@@ -748,6 +750,10 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return all(r)
 		}
 		x := get(i.rm)
+		if x.k == xkFlags && aluOp(i.sub) == aluAnd && !i.w && i.imm >= 0 && i.imm <= 0xffff {
+			clobber()
+			return v.wrote(k, &r, i.rm, fresh(), all) // of the guest's bits alone
+		}
 		if err := guestIn(i.rm); err != nil {
 			return nil, err
 		}
@@ -886,11 +892,35 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		}
 		clobber()
 		return v.wrote(k, &r, i.rm, fresh(), all)
+	case xLahf:
+		if hostFlags(r.f) {
+			return nil, v.fail(k, "a LAHF of flags of the runtime's")
+		}
+		return v.wrote(k, &r, rax, xval{k: xkFlagsAH, ver: -1}, all)
+	case xSahf:
+		// All but OF, which stays whose it is.
+		if err := guestIn(rax); err != nil {
+			return nil, err
+		}
+		if hostFlags(r.f) {
+			return nil, v.fail(k, "a SAHF that leaves OF of the runtime's")
+		}
+		clobber()
+		return all(r)
+	case xAddAL:
+		if err := guestIn(rax); err != nil {
+			return nil, err
+		}
+		clobber()
+		return v.wrote(k, &r, rax, fresh(), all)
 	case xSetcc:
 		if hostFlags(r.f) {
 			return nil, v.fail(k, "a SETcc of flags of the runtime's")
 		}
 		x := get(i.rm)
+		if x.k == xkFlagsAH {
+			return v.wrote(k, &r, i.rm, xval{k: xkFlags, ver: -1}, all)
+		}
 		if !x.known || x.cval != 0 {
 			return nil, v.fail(k, "a SETcc into a register not cleared first")
 		}
@@ -1073,7 +1103,7 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 	m := i.m
 	guest := xval{k: xkGuest, ver: int32(k)}
 	switch {
-	case i.op == xLoad && guestField(m):
+	case i.op == xLoad && guestField(m), i.op == xLoadExt && i.size == 2 && !i.signed && stateField(m, miscNZCV):
 		return v.wrote(k, r, i.reg, guest, all)
 	case i.op == xLoad && i.w && stateField(m, miscCounter):
 		// CNTVCT_EL0 plus the budget (x86translate.go, sysCounter).
@@ -1111,10 +1141,13 @@ func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, e
 // store checks a store: of a guest value, to a guest register, NZCV,
 // TPIDR, or the guest's memory.
 func (v *x86verifier) store(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, error)) ([]xedge, error) {
+	m := i.m
+	if x := r.get(i.reg); stateField(m, miscNZCV) && i.size == 2 && (x.k == xkFlags || isGuestVal(x)) {
+		return all(*r)
+	}
 	if !isGuestVal(r.get(i.reg)) {
 		return nil, v.fail(k, "a store of a value that is no guest value")
 	}
-	m := i.m
 	if vregsAccess(r, m, v.t.marks != nil, int32(i.size)) {
 		return all(*r)
 	}

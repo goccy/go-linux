@@ -143,6 +143,10 @@ type isa struct {
 	verify func(pc uint64, t translation, lo, hi int, metered bool) error
 	// patchLink writes link index x into the link at position at.
 	patchLink func(t *translation, at int, x uint32)
+	// flags is the guest's NZCV (in bits 28-31) as this host's code has it
+	// in the state (miscNZCV), and nzcv NZCV of that.
+	flags func(nzcv uint64) uint64
+	nzcv  func(flags uint64) uint64
 }
 
 var arm64ISA = isa{
@@ -152,6 +156,8 @@ var arm64ISA = isa{
 	takes:            arm64Takes,
 	build:            build,
 	verify:           verifyIn,
+	flags:            func(nzcv uint64) uint64 { return nzcv },
+	nzcv:             func(flags uint64) uint64 { return flags },
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOVZ x17, #x & 0xffff; MOVK x17, #x >> 16, LSL #16.
 		t.words[at] = t.words[at]&^(0xffff<<5) | (x&0xffff)<<5

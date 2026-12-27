@@ -39,6 +39,9 @@ const (
 	xJmpMem       // jmp [m] (ff /4, memory)
 	xLea          // reg = address of m (8d), m may be RIP-relative
 	xCmc          // f5
+	xLahf         // 9f: AH = SF, ZF, AF, PF, CF
+	xSahf         // 9e: those of AH
+	xAddAL        // al = al + imm (04)
 	xRet          // c3
 	xLfence       // 0f ae e8
 	xMfence       // 0f ae f0
@@ -300,6 +303,13 @@ func decodeX86(code []byte, p int) (xinsn, bool) {
 		i.op = xLea
 	case b0 == 0xf5:
 		i.op, ok = xCmc, true
+	case b0 == 0x9f:
+		i.op, ok = xLahf, rex == 0
+	case b0 == 0x9e:
+		i.op, ok = xSahf, rex == 0
+	case b0 == 0x04:
+		ok = rex == 0 && imm8()
+		i.op = xAddAL
 	case b0 == 0xc3:
 		i.op, ok = xRet, rex == 0
 	case b0 == 0xe9:
