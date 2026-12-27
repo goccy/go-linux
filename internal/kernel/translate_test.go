@@ -12,6 +12,10 @@ import (
 	"github.com/goccy/go-linux/internal/translate"
 )
 
+// The code these tests make runs once: it is to be the translator that runs
+// it, not kwemu.
+func init() { translate.TranslateFirstRuns() }
+
 // recordBytes is the size of one checkpoint of testdata/translate/insns.S
 // (dump): x0-x30, sp, NZCV, a pad word, q0-q31.
 const recordBytes = 800

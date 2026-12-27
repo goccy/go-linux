@@ -27,7 +27,7 @@ const (
 )
 
 // The tests' code is translated at its first run, unless they say otherwise.
-func init() { host.coldRuns = 1 }
+func init() { TranslateFirstRuns() }
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()

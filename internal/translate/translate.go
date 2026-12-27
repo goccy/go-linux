@@ -164,6 +164,11 @@ var arm64ISA = isa{
 	},
 }
 
+// TranslateFirstRuns has every block translated as it is first run, whatever
+// the host. It is for tests that compare translated code with kwemu, most of
+// whose code runs once; it is to be called before any CPU runs.
+func TranslateFirstRuns() { host.coldRuns = 1 }
+
 // linkRef is an exit to a pc other than the block's own start (that is
 // loopBack), through a link slot (state.links): the MOVZ and MOVK at word
 // at take the slot's index when the block is placed. Its code:
