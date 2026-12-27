@@ -405,7 +405,8 @@ and compile code the guest chooses.
 - `BasicBlockJIT` translates each basic block of the guest's code
   (straight-line code up to a branch) as it is first run (on an
   amd64 host, where a translation costs more, the fourth time), and
-  direct branches are linked block to block. The translations of a
+  direct branches are linked block to block. Code in a page whose content
+  keeps changing is translated after more runs. The translations of a
   page of code are kept by its content, and run again in every process
   that has that code at that address, one started later too. On an arm64 host,
   whose processor is the guest's, most instructions are copied, with

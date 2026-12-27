@@ -143,7 +143,8 @@ const (
 	// BasicBlockJIT translates the guest's code to native code a block at
 	// a time as it is first run, on an amd64 host the fourth time (a block
 	// goes on past its conditional branches, up to an unconditional branch
-	// or 64 instructions), and runs the guest's code from those
+	// or 64 instructions), later in a page whose content keeps changing,
+	// and runs the guest's code from those
 	// translations; the processor interprets the instructions the
 	// translator leaves to it: those the host's processor has no counterpart
 	// of (the optional ones an arm64 host lacks, such as the LSE atomics or

@@ -1394,8 +1394,9 @@ func extendReg(v uint64, option, shift uint32) uint64 {
 // ---- blocks ------------------------------------------------------------
 
 // lookup returns the translation of the code at pc, translating it if
-// needed, or nil when the fetch would fault (kwemu raises the fault) or the
-// code cannot be translated now. The pointer is into c.blocks: it holds
+// needed, or nil when the fetch would fault (kwemu raises the fault), the
+// code cannot be translated now, or it is to run more often before it is
+// (block.cold): each call counts a run. The pointer is into c.blocks: it holds
 // until the next lookup.
 func (c *CPU) lookup(cpu, pc uint64) *block {
 	if pc>>48 != 0 || pc&3 != 0 && !c.x86 {

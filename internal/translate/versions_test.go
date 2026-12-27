@@ -163,7 +163,7 @@ func TestEpochsTakenAgain(t *testing.T) {
 	for k := range uint32(4 * maxVersions) {
 		m.put(p, 0xd2800000|(k+1)<<5, 0xd4000001) // movz x0, #k+1; svc #0
 		m.cpu.FlushAll()
-		for range maxVersions/4 + 1 { // past version.wait
+		for range maxVersions/4 + 1 { // past version.cold
 			le := binary.LittleEndian
 			le.PutUint64(m.mem[testRegs+regsPC:], va)
 			le.PutUint64(m.mem[testCPU+cpuBudget:], 100)
