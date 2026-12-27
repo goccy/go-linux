@@ -24,6 +24,9 @@ func (m *machine) consistent() error {
 		if p.now != nil && c.pages[p.now.lin] == nil {
 			return fmt.Errorf("page %#x is in use without a record of its linear page", vpn)
 		}
+		if v := p.now; v != nil && *c.pages[v.lin].code != *v.code {
+			return fmt.Errorf("page %#x is in use with other code than its linear page's", vpn)
+		}
 		for _, v := range p.versions {
 			if o := epochs[v.epoch]; o != nil {
 				return fmt.Errorf("epoch %#x is of versions of pages %#x and %#x", v.epoch, o.vpn, vpn)
@@ -160,6 +163,7 @@ func TestEpochsTakenAgain(t *testing.T) {
 	p := m.page()
 	m.mapPage(va, p, pteR|pteX)
 	m.cpu.lastEpoch = epochCount - maxVersions - 2
+	m.cpu.budget = 1 << 30 // room for the copies of as many versions
 	for k := range uint32(4 * maxVersions) {
 		m.put(p, 0xd2800000|(k+1)<<5, 0xd4000001) // movz x0, #k+1; svc #0
 		m.cpu.FlushAll()
@@ -188,6 +192,7 @@ func TestEpochsRunOut(t *testing.T) {
 	const va = 0x400000
 	m := newMachine(t)
 	m.cpu.lastEpoch = epochCount - 3
+	m.cpu.budget = 1 << 30 // room for the copies of as many versions
 	for k := range uint64(8) {
 		p := m.page()
 		m.put(p, 0xd2800000|uint32(k+1)<<5, 0xd4000001)
@@ -231,6 +236,53 @@ func TestCodeThatChangesAllTheTime(t *testing.T) {
 	ran := m.cpu.stats.Kwemu
 	if run(contents); m.cpu.stats.Kwemu != ran {
 		t.Error("code that stays is still kwemu's")
+	}
+}
+
+// Processes have pages at one address that differ in one byte, the last of
+// the page: each content has translations of its own. Those of code that goes
+// on in the next page are for its first bytes, whatever the rest.
+func TestContentsThatDifferInOneByte(t *testing.T) {
+	const va = 0x400000
+	for name, g := range versionsGuests {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t)
+			pc := uint64(va + 0x10)
+			if name == "x86-64" {
+				pc = va + 0xffe // goes on in the next page
+			}
+			var roots, first, next [4]uint64
+			for i := range roots {
+				roots[i], first[i], next[i] = m.page(), m.page(), m.page()
+				g.fill(m.mem[first[i]:][:pageSize], 1)
+				g.fill(m.mem[next[i]:][:pageSize], 2)
+				m.mapIn(roots[i], va, first[i], pteR|pteX)
+				m.mapIn(roots[i], va+pageSize, next[i], pteR|pteX)
+			}
+			m.mem[first[1]+0xf80]++ // the first page: another content
+			m.mem[next[2]+0xfff]++  // the next page, past what the first's code reads
+			run := func(i int) {
+				t.Helper()
+				m.switchTo(roots[i])
+				pages := map[uint64]uint64{va: first[i], va + pageSize: next[i]}
+				fetch := func(at uint64) (byte, bool) {
+					pa, ok := pages[at&^0xfff]
+					return m.mem[pa+at&0xfff], ok
+				}
+				if ev := g.run(m, pc, g.interpreter(m, fetch)); ev != evSyscall {
+					t.Fatalf("process %d: event %d", i, ev)
+				}
+				if err := m.consistent(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, versions := range []int{1, 2, 2, 2} {
+				run(i)
+				if n := len(m.cpu.vpages[va>>12].versions); n != versions {
+					t.Errorf("%d versions after process %d; want %d", n, i, versions)
+				}
+			}
+		})
 	}
 }
 
@@ -477,6 +529,7 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 	defer func() { m.cpu.Close() }() //nolint:errcheck // the test's result is what it ran
 	if seed%4 == 1 {
 		m.cpu.lastEpoch = epochCount - 5
+		m.cpu.budget = 1 << 30 // room for the copies of as many versions
 	}
 	if seed%3 == 2 {
 		host.coldRuns = 3

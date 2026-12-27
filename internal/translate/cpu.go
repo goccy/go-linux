@@ -9,9 +9,9 @@
 package translate
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
-	"hash/maphash"
 	mathbits "math/bits"
 	"slices"
 	"sort"
@@ -185,21 +185,18 @@ func (s *Stats) Add(o Stats) {
 }
 
 // codePage is a page that holds translated code: the versions translated
-// from it that are in use, and a hash of its content as they were
-// translated, against which the page is checked (once per flush)
-// before they run again after a flush. The hash is keyed with a seed of
-// this process the guest cannot know; a guest that still made two
-// contents collide would only run its old code, which verify proved as
-// safe as any.
+// from it that are in use, and its content as they were translated, with
+// which the page is compared (once per flush) before they run again after a
+// flush.
 type codePage struct {
 	users   []*version // those of its code, and of code that goes on in it (version.next)
-	hash    uint64
+	code    *pageCode
 	checked uint64 // the flush (CPU.flushes) it was last found the same after
 	x86     bool   // the code run from it is x86-64 code
 }
 
-// pageSeed keys the hashes of code pages.
-var pageSeed = maphash.MakeSeed()
+// pageCode is a copy of the content of a page, never written once made.
+type pageCode [pageSize]byte
 
 const fetchEntries = 1024
 
@@ -1463,14 +1460,14 @@ func (c *CPU) translate(cpu, pc uint64, v *version, id uint32) *block {
 		if at, ok := c.fetchPage(cpu, pc+pageSize); ok {
 			next = at
 			if !c.unchanged(next) {
-				c.keepPage(next)
+				c.keepPage(pc>>12+1, next)
 			}
 		}
 	}
 	if !c.inUse(v) {
 		return nil
 	}
-	if next != 0 && !v.goesOn && c.vpages[v.vpn].find(v.hash, v.x86, c.pages[next]) != v {
+	if next != 0 && !v.goesOn && c.vpages[v.vpn].find(v.code, v.x86, c.pages[next]) != v {
 		// The page after was not mapped when v was found; there is a
 		// version whose blocks go on in it.
 		c.unlinkPages(v.vpn, v.vpn)
@@ -1544,22 +1541,24 @@ func (c *CPU) place(id uint32, t translation) error {
 	return nil
 }
 
-// codeOf is the content of page lin, one of c.pages, or nil if it is no
-// longer the one its hash is of: its translations are dropped then. The
-// kernel may have written it since it was hashed, and says so only later (IC
-// IVAU); and a version must hold no translation of any other code, since it
-// runs again wherever its content comes back. With several CPUs it is a copy,
-// as another may store in the page meanwhile.
+// codeOf is the content of page lin, one of c.pages, or nil if the page no
+// longer holds it: its translations are dropped then. The kernel may have
+// written it since it was looked at, and says so only later (IC IVAU). It is
+// the copy, never the page, that is translated: a version must hold no
+// translation of any other code, since it runs again wherever its content
+// comes back, and another CPU may store in the page meanwhile.
 func (c *CPU) codeOf(lin uint64) []byte {
-	code := c.mem[lin : lin+pageSize]
-	if c.shared != nil {
-		code = slices.Clone(code)
-	}
-	if maphash.Bytes(pageSeed, code) != c.pages[lin].hash {
+	code := c.pages[lin].code
+	if !c.holds(lin, code) {
 		c.dropPage(lin)
 		return nil
 	}
-	return code
+	return code[:]
+}
+
+// holds says whether linear page lin holds code.
+func (c *CPU) holds(lin uint64, code *pageCode) bool {
+	return bytes.Equal(c.mem[lin:lin+pageSize], code[:])
 }
 
 // translation translates the code of v, which is in use, at pc: at most n
@@ -1608,13 +1607,24 @@ func (c *CPU) translation(pc uint64, v *version, next uint64, n int, metered boo
 }
 
 // keepPage makes lin one of c.pages: code is about to be translated from
-// it, or (x86-64 code) to be run from it.
-func (c *CPU) keepPage(lin uint64) {
+// it, or (x86-64 code) to be run from it, at virtual page vpn. If that has a
+// version of the content, its copy serves the page too.
+func (c *CPU) keepPage(vpn, lin uint64) {
 	if c.x86 {
 		c.enroll(lin)
 	}
 	c.protect(lin) // which may tell of stores into it, and so drop its record
-	c.pages[lin] = &codePage{hash: maphash.Bytes(pageSeed, c.mem[lin:lin+pageSize]), checked: c.flushes, x86: c.x86}
+	var code *pageCode
+	if p := c.vpages[vpn]; p != nil {
+		if k := slices.IndexFunc(p.versions, func(v *version) bool { return c.holds(lin, v.code) }); k >= 0 {
+			code = p.versions[k].code
+		}
+	}
+	if code == nil {
+		code = new(pageCode)
+		copy(code[:], c.mem[lin:])
+	}
+	c.pages[lin] = &codePage{code: code, checked: c.flushes, x86: c.x86}
 	if c.x86 && c.written != nil {
 		c.written(lin)
 	}
@@ -1833,7 +1843,7 @@ func (c *CPU) fetchPage(cpu, pc uint64) (uint64, bool) {
 }
 
 // unchanged says whether code page lin holds what its translations
-// were made from; if not, they are dropped. It hashes the page once after
+// were made from; if not, they are dropped. It compares the page once after
 // each flush: a flush (of a range, or of all) may have unmapped the page
 // from its last address, which frees it to be filled again and mapped
 // at a fault, with no flush.
@@ -1845,7 +1855,7 @@ func (c *CPU) unchanged(lin uint64) bool {
 	if p.checked == c.flushes {
 		return true
 	}
-	if p.x86 != c.x86 || maphash.Bytes(pageSeed, c.mem[lin:lin+pageSize]) != p.hash {
+	if p.x86 != c.x86 || !c.holds(lin, p.code) {
 		c.dropPage(lin)
 		return false
 	}
@@ -1972,14 +1982,16 @@ const recordBytes = int(unsafe.Sizeof(block{})) + 8 + 8 + 4
 
 // used is the bytes the translations take: the chunks' code, the block
 // records and their tables, the link slots taken and the sites, and the
-// records of the pages that hold code.
+// records and copies of the pages that hold code and of their versions (at
+// most: a page mostly shares its version's copy).
 func (c *CPU) used() int {
 	n := c.arena.ring.used() + len(c.blocks)*recordBytes + 4*len(c.freeBlocks)
 	for k := range c.chunks {
 		m := &c.chunks[k]
 		n += 16*m.nlinks + 4*len(m.sites) + 8*len(m.far)
 	}
-	return n + 128*len(c.pages) + 64*len(c.vpages) + 128*(int(c.lastEpoch)-len(c.freeEpochs)-len(c.spentEpochs))
+	versions := int(c.lastEpoch) - len(c.freeEpochs) - len(c.spentEpochs)
+	return n + (128+pageSize)*len(c.pages) + 64*len(c.vpages) + (128+pageSize)*versions
 }
 
 // makeRoom brings used under the budget: it empties the oldest chunks

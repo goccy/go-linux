@@ -660,7 +660,7 @@ func TestMissOnChangedCodeProgresses(t *testing.T) {
 }
 
 // A page mapped at two addresses: the first unmapped by a flush of all
-// (a large range, or kw_flush_tlb_all), the second run (the page hashed
+// (a large range, or kw_flush_tlb_all), the second run (the page compared
 // again), then unmapped by a flush of its range; the page is refilled
 // and mapped at the first address at a fault, without a flush. Its new
 // code runs.

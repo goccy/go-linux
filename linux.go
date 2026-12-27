@@ -85,7 +85,8 @@ type CPUConfig struct {
 	// CodeMemoryBytes bounds the memory BasicBlockJIT's translations of
 	// the guest's code take on each of its processors (Count): the
 	// native code and what it needs to find and link it (block records,
-	// link slots, tables). Each processor's is reserved as the machine's
+	// link slots, tables) and to know the code again (copies of its
+	// pages). Each processor's is reserved as the machine's
 	// address space, used as the guest runs code, and not counted in
 	// Limits.MemoryBytes. When it is full, the oldest translations (a
 	// 32 MiB part of the code) are dropped and their memory given back,
