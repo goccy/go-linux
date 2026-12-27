@@ -627,8 +627,10 @@ func (l *gxLower) cset(d, cond uint32) {
 	l.word(0x9a800400 | a64ZR<<16 | (cond^1)<<12 | a64ZR<<5 | d)
 }
 
-func (l *gxLower) readNZCV(d uint32)  { l.word(0xd53b4200 | d) }
-func (l *gxLower) writeNZCV(n uint32) { l.word(0xd51b4200 | n) }
+// readFlags puts the flags in d as a word of the host's form (host.word),
+// writeFlags sets them to one.
+func (l *gxLower) readFlags(d uint32)  { l.op(insn{op: opMRS, sys: sysFlags, rt: d}) }
+func (l *gxLower) writeFlags(n uint32) { l.op(insn{op: opMSR, sys: sysFlags, rt: n}) }
 
 // stepIf exits for kwemu to run the instruction if r is not 0 (or, with
 // zero, if it is).
@@ -829,8 +831,28 @@ func (l *gxLower) readRM(i *gxInsn, size, t uint32) uint32 {
 // flip makes C its inverse.
 func (l *gxLower) flip() { l.op(insn{op: opFlipC}) }
 
-// setFlagBit sets bit b of the NZCV value in nzcv to bit 0 of r.
-func (l *gxLower) setFlagBit(nzcv, r, b uint32) { l.insert(nzcv, r, b, 1) }
+// setZF and setOF set the flag of the word of flags in w to bit 0 of r.
+func (l *gxLower) setZF(w, r uint32) { l.insert(w, r, host.word.z, 1) }
+func (l *gxLower) setOF(w, r uint32) { l.insert(w, r, host.word.v, 1) }
+
+// setCF sets CF, C's inverse, in the word of flags in w to bit 0 of r. It
+// may use t (which may be r).
+func (l *gxLower) setCF(w, r, t uint32) {
+	if !host.word.cf {
+		l.logicConst(64, a64Eor, t, r, 1, 0)
+		r = t
+	}
+	l.insert(w, r, host.word.c, 1)
+}
+
+// csetCF sets d to what a word of flags has for CF where that is whether
+// cond holds.
+func (l *gxLower) csetCF(d, cond uint32) {
+	if !host.word.cf {
+		cond ^= 1
+	}
+	l.cset(d, cond)
+}
 
 // canonicalize puts the flags in their canonical form. It uses gxG0, gxG1
 // and gxT3.
@@ -851,10 +873,9 @@ func (l *gxLower) flagsTo(f gxFlags) {
 	case gxLogic:
 		l.move(64, gxArg, gxRes)
 	case gxInc, gxDec:
-		l.readNZCV(gxG0)
-		l.logicConst(64, a64Eor, gxG1, gxArg, 1, gxT3)
-		l.setFlagBit(gxG0, gxG1, nzcvC)
-		l.writeNZCV(gxG0)
+		l.readFlags(gxG0)
+		l.setCF(gxG0, gxArg, gxG1)
+		l.writeFlags(gxG0)
 		// The operand, whose bit 4 differs from the result's by the carry
 		// into it (AF): 1 less or more than the result.
 		l.addSubConst(64, f.kind == gxInc, false, gxArg, gxRes, 1, gxT3)
@@ -866,33 +887,33 @@ func (l *gxLower) flagsTo(f gxFlags) {
 // shiftFlags makes the flags of a shift by f.count of gxArg, whose result
 // is gxRes.
 func (l *gxLower) shiftFlags(f gxFlags) {
-	l.testResult(f.size, gxRes) // N, Z, C = 1, V = 0
-	l.readNZCV(gxG0)
+	l.testResult(f.size, gxRes) // N, Z, C = 1 (CF = 0), V = 0
+	l.readFlags(gxG0)
 	cf := f.count - 1 // the bit shifted out last
 	if f.kind == gxShl {
 		cf = f.size - f.count
 	}
 	l.extract(64, false, gxG1, gxArg, cf, 1)
-	l.logic(64, a64Eor, false, gxG0, gxG0, gxG1, nzcvC)
+	l.logic(64, a64Eor, false, gxG0, gxG0, gxG1, host.word.c)
 	if f.count == 1 { // OF, which other counts leave undefined: kwemu clears it
 		switch f.kind {
 		case gxShl: // the sign changed
 			l.logic(64, a64Eor, false, gxG1, gxArg, gxRes, 0)
 			l.extract(64, false, gxG1, gxG1, f.size-1, 1)
-			l.setFlagBit(gxG0, gxG1, nzcvV)
+			l.setOF(gxG0, gxG1)
 		case gxShrd:
 			// The sign changed: the operand's is one bit up from the
 			// result's second.
 			l.extract(64, false, gxG1, gxRes, f.size-2, 1)
 			l.extract(64, false, gxT3, gxRes, f.size-1, 1)
 			l.logic(64, a64Eor, false, gxG1, gxG1, gxT3, 0)
-			l.setFlagBit(gxG0, gxG1, nzcvV)
+			l.setOF(gxG0, gxG1)
 		case gxShr: // the operand's sign
 			l.extract(64, false, gxG1, gxArg, f.size-1, 1)
-			l.setFlagBit(gxG0, gxG1, nzcvV)
+			l.setOF(gxG0, gxG1)
 		}
 	}
-	l.writeNZCV(gxG0)
+	l.writeFlags(gxG0)
 	l.move(64, gxArg, gxRes)
 }
 
@@ -978,20 +999,18 @@ func (l *gxLower) carry(d uint32) {
 // It uses gxG0, gxG1 and gxT3 (r is none of them).
 func (l *gxLower) changeCF(r uint32) {
 	l.canonicalize()
-	l.readNZCV(gxG0)
-	l.logicConst(64, a64Eor, gxG1, r, 1, gxT3)
-	l.setFlagBit(gxG0, gxG1, nzcvC)
-	l.writeNZCV(gxG0)
+	l.readFlags(gxG0)
+	l.setCF(gxG0, r, gxG1)
+	l.writeFlags(gxG0)
 }
 
 // changeCFOF is changeCF that sets OF to bit 0 of v too.
 func (l *gxLower) changeCFOF(r, v uint32) {
 	l.canonicalize()
-	l.readNZCV(gxG0)
-	l.logicConst(64, a64Eor, gxG1, r, 1, gxT3)
-	l.setFlagBit(gxG0, gxG1, nzcvC)
-	l.setFlagBit(gxG0, v, nzcvV)
-	l.writeNZCV(gxG0)
+	l.readFlags(gxG0)
+	l.setCF(gxG0, r, gxG1)
+	l.setOF(gxG0, v)
+	l.writeFlags(gxG0)
 }
 
 // ---- instructions -----------------------------------------------------------
@@ -1606,7 +1625,7 @@ func (l *gxLower) bitScan(i *gxInsn, reverse bool) {
 		size = 32
 	}
 	l.canonicalize()
-	l.readNZCV(gxG0)
+	l.readFlags(gxG0)
 	l.addSubConst(size, true, true, a64ZR, r, 0, 0)
 	if reverse {
 		l.word(sf(size) | 0x5ac01000 | r<<5 | gxT1)                  // CLZ
@@ -1620,8 +1639,8 @@ func (l *gxLower) bitScan(i *gxInsn, reverse bool) {
 		l.write(16, gxReg{r: i.reg}, d)
 	}
 	l.cset(gxT1, condEQ)
-	l.setFlagBit(gxG0, gxT1, nzcvZ)
-	l.writeNZCV(gxG0)
+	l.setZF(gxG0, gxT1)
+	l.writeFlags(gxG0)
 }
 
 // stringInsn is MOVS, CMPS, STOS, LODS or SCAS of one element.

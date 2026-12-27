@@ -145,6 +145,11 @@ const (
 	fLowBits // TEST reg, last (reg, ver), last one less than a power of 2
 	fStub    // a floating-point stub's own (x86stubs.go)
 	fFPState // TEST of miscFPState
+	fIRQ     // TEST of the interrupt word
+	// fOnly: the flag that condition cc and its negation read is a guest
+	// computation's, the rest the runtime's: BT writes CF alone, BSR
+	// defines ZF alone.
+	fOnly
 	// fRuntime: flags of the runtime's that nothing may read, neither a
 	// branch nor a computation: those of a refund of the budget, or a CMC
 	// of the runtime's flags.
@@ -160,6 +165,7 @@ type xflags struct {
 	ver  int32
 	w    bool
 	eq   bool // fTag: known equal on this path
+	cc   xcond
 }
 
 // xregs is what the registers hold: those blocks write (scratchX86) in r;
@@ -600,7 +606,12 @@ func tlbPlace(m mem, plus int32) (int32, bool) {
 // hostFlags says whether the flags are of the runtime's own operations
 // (the budget, a TLB tag), which must not reach a guest value.
 func hostFlags(f xflags) bool {
-	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState || f.k == fRuntime
+	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState || f.k == fIRQ || f.k == fOnly || f.k == fRuntime
+}
+
+// hostFlag says whether condition cc reads a flag of the runtime's.
+func hostFlag(f xflags, cc xcond) bool {
+	return hostFlags(f) && !(f.k == fOnly && f.cc == cc&^1)
 }
 
 // halfX86 is the TLB half (tlbOffset: read, tlbOffset+16: write) of a
@@ -620,6 +631,23 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 	get := func(g xreg) xval { return r.get(g) }
 	fresh := func() xval { return xval{k: xkGuest, ver: int32(k)} }
 	clobber := func() { r.f = xflags{} }
+	// partly: the instruction leaves some flags as they were, or undefined,
+	// which may be the same: the runtime's stay so.
+	partly := func() {
+		if hostFlags(r.f) {
+			r.f = xflags{k: fRuntime}
+		} else {
+			clobber()
+		}
+	}
+	// only: as partly, but it writes the flag of condition cc.
+	only := func(cc xcond) {
+		if hostFlags(r.f) {
+			r.f = xflags{k: fOnly, cc: cc}
+		} else {
+			clobber()
+		}
+	}
 	guestIn := func(gs ...xreg) error {
 		for _, g := range gs {
 			if !isGuestVal(get(g)) {
@@ -704,7 +732,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return all(r)
 		}
 		// rm = rm op reg.
-		if (aluOp(i.sub) == aluAdc || aluOp(i.sub) == aluSbb) && hostFlags(r.f) {
+		if (aluOp(i.sub) == aluAdc || aluOp(i.sub) == aluSbb) && hostFlag(r.f, ccB) {
 			return nil, v.fail(k, "an add or subtract with a carry of the runtime's")
 		}
 		if aluOp(i.sub) == aluXor && i.rm == i.reg {
@@ -750,10 +778,6 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			return all(r)
 		}
 		x := get(i.rm)
-		if x.k == xkFlags && aluOp(i.sub) == aluAnd && !i.w && i.imm >= 0 && i.imm <= 0xffff {
-			clobber()
-			return v.wrote(k, &r, i.rm, fresh(), all) // of the guest's bits alone
-		}
 		if err := guestIn(i.rm); err != nil {
 			return nil, err
 		}
@@ -783,7 +807,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if err := guestIn(g); err != nil {
 			// The interrupt word's test.
 			if get(g).k == xkIRQ && i.op == xTest && i.reg == g {
-				clobber()
+				r.f = xflags{k: fIRQ}
 				return all(r)
 			}
 			return nil, err
@@ -810,7 +834,12 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 				return nil, err
 			}
 		}
-		clobber()
+		// A count of 0 changes no flag, a rotation CF and OF alone.
+		if i.op == xShiftCL || i.imm == 0 || shiftOp(i.sub) == shRor || shiftOp(i.sub) == shRol {
+			partly()
+		} else {
+			clobber()
+		}
 		y := fresh()
 		if i.op == xShiftImm && i.w {
 			switch {
@@ -828,9 +857,16 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if err := guestIn(i.rm); err != nil {
 			return nil, err
 		}
-		clobber()
 		switch unOp(i.sub) {
-		case unNot, unNeg:
+		case unNot: // no flag
+			return v.wrote(k, &r, i.rm, fresh(), all)
+		case unNeg:
+			clobber()
+		default:
+			partly()
+		}
+		switch unOp(i.sub) {
+		case unNeg:
 			return v.wrote(k, &r, i.rm, fresh(), all)
 		case unMul, unImul:
 			if err := guestIn(rax); err != nil {
@@ -867,11 +903,14 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if err := guestIn(i.reg, i.rm); err != nil {
 			return nil, err
 		}
-		if i.op == xCmov && hostFlags(r.f) {
+		if i.op == xCmov && hostFlag(r.f, i.cc) {
 			return nil, v.fail(k, "a CMOV on flags of the runtime's")
 		}
-		if i.op != xCmov {
-			clobber()
+		switch i.op {
+		case xImul:
+			partly()
+		case xBsr:
+			only(ccE)
 		}
 		return v.wrote(k, &r, i.reg, fresh(), all)
 	case xCqo:
@@ -890,7 +929,11 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if err := guestIn(i.reg, i.rm); err != nil {
 			return nil, err
 		}
-		clobber()
+		if i.imm == 0 {
+			partly()
+		} else {
+			clobber()
+		}
 		return v.wrote(k, &r, i.rm, fresh(), all)
 	case xLahf:
 		if hostFlags(r.f) {
@@ -914,7 +957,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		clobber()
 		return v.wrote(k, &r, rax, fresh(), all)
 	case xSetcc:
-		if hostFlags(r.f) {
+		if hostFlag(r.f, i.cc) {
 			return nil, v.fail(k, "a SETcc of flags of the runtime's")
 		}
 		x := get(i.rm)
@@ -934,10 +977,13 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 				return nil, err
 			}
 		}
-		clobber()
+		only(ccB)
 		return all(r)
 	case xCmc:
 		// It flips CF alone: the others stay whose they are.
+		if r.f.k == fOnly && r.f.cc == ccB {
+			return all(r)
+		}
 		if hostFlags(r.f) {
 			r.f = xflags{k: fRuntime}
 		} else {
@@ -1095,6 +1141,9 @@ func (v *x86verifier) instrAt(p int) (int, bool) {
 func (v *x86verifier) load(k int, r *xregs, i xinsn, all func(xregs) ([]xedge, error)) ([]xedge, error) {
 	if !i.isMem {
 		// MOVZX, MOVSX of a register.
+		if r.get(i.rm).k == xkFlags && i.size == 2 { // the guest's bits alone
+			return v.wrote(k, r, i.reg, xval{k: xkGuest, ver: int32(k)}, all)
+		}
 		if !isGuestVal(r.get(i.rm)) {
 			return nil, v.fail(k, "an extension of a value that is no guest value")
 		}
@@ -1191,8 +1240,10 @@ func (v *x86verifier) jcc(k int, r xregs) ([]xedge, error) {
 	ts := v.tg[k].t
 	fall, taken := r, r
 	switch r.f.k {
-	case fRuntime:
-		return nil, v.fail(k, "a branch on flags of the runtime's")
+	case fRuntime, fOnly:
+		if hostFlag(r.f, i.cc) {
+			return nil, v.fail(k, "a branch on flags of the runtime's")
+		}
 	case fTag:
 		// Equal on the JNE's fall-through, the JE's branch; a checked
 		// page loaded before the branch (the second way's) is checked

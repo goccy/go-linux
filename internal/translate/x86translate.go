@@ -69,9 +69,9 @@ type xbuilder struct {
 	metered bool
 	starts  []int // byte position of each instruction's code
 	// pending: the kind (flagsAdd ...) of the x86 flags that hold the
-	// guest's NZCV, which the state does not yet: the last instruction
-	// set them and none has changed them since; -1 when the state has
-	// NZCV (flush).
+	// guest's NZCV, which the state does not yet: an instruction set them
+	// and none has changed them since; -1 when the state has NZCV (flush)
+	// or nothing reads it before it is set anew (flagsDead).
 	pending int
 	// target: the instructions a branch of the block goes to from
 	// another place in it, where NZCV is in the state.
@@ -416,6 +416,8 @@ func (b *xbuilder) insn(i insn, rest []insn) bool {
 				a.load(true, rax, memOf(xS, 8*miscTPIDR))
 			case sysNZCV:
 				b.readNZCV()
+			case sysFlags:
+				b.readFlags()
 			case sysConst:
 				a.movImm(rax, i.constVal)
 			case sysFPCR:
@@ -443,6 +445,8 @@ func (b *xbuilder) insn(i insn, rest []insn) bool {
 			a.store(true, memOf(xS, 8*miscTPIDR), rax)
 		case sysNZCV:
 			b.writeNZCV()
+		case sysFlags:
+			a.store16(memOf(xS, 8*miscNZCV), rax)
 		case sysFPCR:
 			// The flags MXCSR gathered into FPSR, FPCR's bits kwemu keeps
 			// (fpcrBits) written, and MXCSR loaded again of it.
@@ -575,6 +579,7 @@ var amd64ISA = isa{
 	verify:           x86VerifyIn,
 	flags:            x86Flags,
 	nzcv:             x86NZCV,
+	word:             flagsWord{z: x86FlagZ, c: x86FlagC, v: x86FlagV, cf: true},
 	patchLink: func(t *translation, at int, x uint32) {
 		// MOV ECX, x: its imm32.
 		binary.LittleEndian.PutUint32(t.code[at:], x)

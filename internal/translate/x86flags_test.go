@@ -119,11 +119,11 @@ func TestX86VerifyRefusesFlags(t *testing.T) {
 		body func(a *xasm)
 	}{
 		{"flags stored", true, func(a *xasm) { a.testRR(true, rbx, rbx); a.lahf(); a.setcc(ccO, rax); a.store16(word, rax) }},
-		{"flags masked", true, func(a *xasm) {
+		{"the flags' 16 bits read", true, func(a *xasm) {
 			a.testRR(true, rbx, rbx)
 			a.lahf()
 			a.setcc(ccO, rax)
-			a.aluRI(false, aluAnd, rax, x86FlagBits)
+			a.movzx16(rax, rax)
 			a.store(true, gmem(5), rax)
 		}},
 		{"flags loaded", true, func(a *xasm) { a.loadZX16(rax, word); a.addAL(0x7f); a.sahf(); a.cmov(true, ccE, rbx, rbx) }},
@@ -142,17 +142,18 @@ func TestX86VerifyRefusesFlags(t *testing.T) {
 			a.store16(gmem(5), rax)
 		}},
 		{"copied", false, func(a *xasm) { a.testRR(true, rbx, rbx); a.lahf(); a.setcc(ccO, rax); a.movRR(true, rcx, rax) }},
-		{"masked to more than the flags", false, func(a *xasm) {
+		{"32 bits read", false, func(a *xasm) {
 			a.testRR(true, rbx, rbx)
 			a.lahf()
 			a.setcc(ccO, rax)
-			a.aluRI(false, aluAnd, rax, 0x1ffff)
+			a.movRR(false, rax, rax)
 		}},
-		{"a 64-bit mask", false, func(a *xasm) {
+		{"16 bits read with AL not written", false, func(a *xasm) { a.testRR(true, rbx, rbx); a.lahf(); a.movzx16(rax, rax) }},
+		{"masked", false, func(a *xasm) {
 			a.testRR(true, rbx, rbx)
 			a.lahf()
 			a.setcc(ccO, rax)
-			a.aluRI(true, aluAnd, rax, -1)
+			a.aluRI(false, aluAnd, rax, 0xffff)
 		}},
 		{"SAHF of the budget's OF", false, func(a *xasm) { a.loadZX16(rax, word); a.sahf() }},
 		{"SAHF of the host's register", false, func(a *xasm) { a.testRR(true, rbx, rbx); a.sahf() }},
@@ -161,6 +162,58 @@ func TestX86VerifyRefusesFlags(t *testing.T) {
 		b := &rb{}
 		b.prologue(1)
 		tt.body(&b.a)
+		b.end()
+		if err := x86Verify(0x401000, b.tr(1), 0, false); (err == nil) != tt.ok {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+}
+
+// TestX86VerifyFollowsEachFlag: an instruction that writes some of the
+// flags makes those the guest's, and leaves the rest the runtime's (here
+// the budget's).
+func TestX86VerifyFollowsEachFlag(t *testing.T) {
+	bt := func(a *xasm) { a.btRI(rbx, 3) }
+	bsr := func(a *xasm) { a.bsr(true, rbx, rbx) }
+	irq := func(a *xasm) {
+		a.load(true, rax, memOf(xS, 8*miscIRQ))
+		a.load(false, rax, memOf(rax, 0))
+		a.testRR(false, rax, rax)
+	}
+	set := func(cc xcond) func(a *xasm) {
+		return func(a *xasm) { a.movImmKeepFlags(rcx, 0); a.setcc(cc, rcx) }
+	}
+	branch := func(cc xcond) func(a *xasm) {
+		return func(a *xasm) { p := a.jcc(cc); a.patch32(p, a.pos()) }
+	}
+	for _, tt := range []struct {
+		name        string
+		write, read func(a *xasm)
+		ok          bool
+	}{
+		{name: "NOT, LAHF", write: func(a *xasm) { a.unary(true, unNot, rbx) }, read: (*xasm).lahf},
+		{name: "SHL by 0, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 0) }, read: (*xasm).lahf},
+		{name: "SHL by CL, LAHF", write: func(a *xasm) { a.movImmKeepFlags(rcx, 0); a.shiftRCL(true, shShl, rbx) }, read: (*xasm).lahf},
+		{name: "SHL by 1, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 1) }, read: (*xasm).lahf, ok: true},
+		{name: "ROR, LAHF", write: func(a *xasm) { a.shiftRI(true, shRor, rbx, 1) }, read: (*xasm).lahf},
+		{name: "IMUL, SETE", write: func(a *xasm) { a.imulRR(true, rbx, rbx) }, read: set(ccE)},
+		{name: "BT, LAHF", write: bt, read: (*xasm).lahf},
+		{name: "BT, SETE", write: bt, read: set(ccE)},
+		{name: "BT, SETB", write: bt, read: set(ccB), ok: true},
+		{name: "BT, JAE", write: bt, read: branch(ccAE), ok: true},
+		{name: "BT, JBE", write: bt, read: branch(ccBE)},
+		{name: "BT, ADC", write: bt, read: func(a *xasm) { a.aluRR(true, aluAdc, rbx, rbx) }, ok: true},
+		{name: "BT, CMC, ADC", write: bt, read: func(a *xasm) { a.cmc(); a.aluRR(true, aluAdc, rbx, rbx) }, ok: true},
+		{name: "BSR, CMOVE", write: bsr, read: func(a *xasm) { a.cmov(true, ccE, rbx, rbx) }, ok: true},
+		{name: "BSR, CMOVB", write: bsr, read: func(a *xasm) { a.cmov(true, ccB, rbx, rbx) }},
+		{name: "the interrupt word's TEST, JNE", write: irq, read: branch(ccNE), ok: true},
+		{name: "the interrupt word's TEST, SETE", write: irq, read: set(ccE)},
+		{name: "the interrupt word's TEST, LAHF", write: irq, read: (*xasm).lahf},
+	} {
+		b := &rb{}
+		b.prologue(1)
+		tt.write(&b.a)
+		tt.read(&b.a)
 		b.end()
 		if err := x86Verify(0x401000, b.tr(1), 0, false); (err == nil) != tt.ok {
 			t.Errorf("%s: %v", tt.name, err)

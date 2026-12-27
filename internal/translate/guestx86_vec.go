@@ -921,13 +921,13 @@ func orderedCompare(double, signal bool) gxVec {
 	return gxVec{fp: true, sets: true, lower: func(l *gxLower, i *gxInsn) {
 		b, _ := l.src(i, 2+bit(double))
 		l.word(0x1e202000 | dbl(double) | bit(signal)<<4 | b<<16 | i.reg<<5)
-		l.cset(gxT0, condGE)                                      // CF's inverse
+		l.csetCF(gxT0, condLT)                                    // as the word of flags has it
 		l.cset(gxRes, condVC)                                     // PF's
 		l.cset(gxT2, condEQ)                                      // ZF: equal, or
 		l.word(0x9a800400 | 31<<16 | condVC<<12 | gxT2<<5 | gxT2) // unordered
-		l.lsl(64, gxT0, gxT0, nzcvC)
-		l.logic(64, a64Orr, false, gxT0, gxT0, gxT2, nzcvZ)
-		l.writeNZCV(gxT0)
+		l.lsl(64, gxT0, gxT0, host.word.c)
+		l.logic(64, a64Orr, false, gxT0, gxT0, gxT2, host.word.z)
+		l.writeFlags(gxT0)
 		l.move(64, gxArg, gxRes)
 		l.flags = gxFlags{}
 	}}
@@ -1281,14 +1281,14 @@ var test = gxVec{sets: true, lower: func(l *gxLower, i *gxInsn) {
 		l.v2(0x9e660000, r, v)
 	}
 	l.addSubConst(64, true, true, a64ZR, gxT1, 0, 0)
-	l.cset(gxT1, condNE) // CF's inverse
+	l.csetCF(gxT1, condEQ)
 	l.addSubConst(64, true, true, a64ZR, gxT0, 0, 0)
 	l.cset(gxT0, condEQ)
-	l.lsl(64, gxT0, gxT0, nzcvZ)
-	l.logic(64, a64Orr, false, gxT0, gxT0, gxT1, nzcvC)
+	l.lsl(64, gxT0, gxT0, host.word.z)
+	l.logic(64, a64Orr, false, gxT0, gxT0, gxT1, host.word.c)
 	l.constant(gxRes, 1)
 	l.move(64, gxArg, gxRes)
-	l.writeNZCV(gxT0)
+	l.writeFlags(gxT0)
 	l.flags = gxFlags{}
 }}
 

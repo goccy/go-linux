@@ -245,9 +245,10 @@ func (l *gxLower) zeroHigh(i *gxInsn) {
 	l.logic(size, a64And, true, gxT2, r, gxT2, 0)
 	if l.live != 0 {
 		l.addSubConst(size, true, true, a64ZR, gxT2, 0, 0)
-		l.readNZCV(gxG0)
-		l.setFlagBit(gxG0, gxT1, nzcvC)
-		l.writeNZCV(gxG0)
+		l.readFlags(gxG0)
+		l.isZero(gxT0, gxT1)
+		l.setCF(gxG0, gxT0, gxT0)
+		l.writeFlags(gxG0)
 	}
 	l.flags = gxFlags{}
 	l.move(size, i.reg, gxT2)
@@ -269,13 +270,12 @@ func (l *gxLower) bitField(i *gxInsn) {
 	l.logic(64, a64And, false, gxG1, gxG1, gxT2, 0)
 	l.logic(size, a64And, true, gxT2, gxG0, gxG1, 0)
 	if l.live != 0 {
-		l.readNZCV(gxG0)
+		l.readFlags(gxG0)
 		l.isZero(gxT1, gxT2)
-		l.setFlagBit(gxG0, gxT1, nzcvZ)
-		l.setFlagBit(gxG0, a64ZR, nzcvV)
-		l.constant(gxT1, 1)
-		l.setFlagBit(gxG0, gxT1, nzcvC)
-		l.writeNZCV(gxG0)
+		l.setZF(gxG0, gxT1)
+		l.setOF(gxG0, a64ZR)
+		l.setCF(gxG0, a64ZR, gxT1)
+		l.writeFlags(gxG0)
 	}
 	l.move(size, i.reg, gxT2)
 }
@@ -328,23 +328,24 @@ func (l *gxLower) swapBytes(i *gxInsn) {
 func (l *gxLower) addExtended(i *gxInsn, size uint32) {
 	r := l.readRM(i, size, gxT0)
 	l.canonicalize()
-	l.readNZCV(gxG0)
-	bit := uint32(nzcvC)
+	l.readFlags(gxG0)
+	bit := host.word.c
 	if i.rep {
-		bit = nzcvV
+		bit = host.word.v
 	}
 	l.extract(64, false, gxT1, gxG0, bit, 1)
-	if !i.rep {
+	if !i.rep && !host.word.cf {
 		l.logicConst(64, a64Eor, gxT1, gxT1, 1, 0)
 	}
 	l.addSubConst(64, true, true, a64ZR, gxT1, 1, 0) // C: the carry
 	l.word(sf(size) | 0x3a000000 | r<<16 | i.reg<<5 | i.reg)
 	l.cset(gxT1, condHS)
-	if !i.rep {
-		l.logicConst(64, a64Eor, gxT1, gxT1, 1, 0)
+	if i.rep {
+		l.setOF(gxG0, gxT1)
+	} else {
+		l.setCF(gxG0, gxT1, gxT1)
 	}
-	l.setFlagBit(gxG0, gxT1, bit)
-	l.writeNZCV(gxG0)
+	l.writeFlags(gxG0)
 }
 
 // countOnes is POPCNT.
@@ -388,14 +389,13 @@ func (l *gxLower) countZeros(i *gxInsn) {
 	l.v2(sf(w)|0x5ac01000, gxT1, r) // CLZ
 	if l.live&(flagCF|flagSZ) != 0 {
 		l.canonicalize()
-		l.readNZCV(gxG0)
+		l.readFlags(gxG0)
 		l.extract(64, false, gxT2, gxT1, uint32(mathbits.TrailingZeros32(size)), 1) // CF: of 0 the count is size
-		l.logicConst(64, a64Eor, gxT2, gxT2, 1, 0)
-		l.setFlagBit(gxG0, gxT2, nzcvC)
+		l.setCF(gxG0, gxT2, gxT2)
 		l.addSubConst(64, true, false, gxT2, gxT1, 1, 0) // ZF: the count is 0
 		l.extract(64, false, gxT2, gxT2, 63, 1)
-		l.setFlagBit(gxG0, gxT2, nzcvZ)
-		l.writeNZCV(gxG0)
+		l.setZF(gxG0, gxT2)
+		l.writeFlags(gxG0)
 	}
 	l.write(size, gxReg{r: i.reg}, gxT1)
 }
@@ -708,17 +708,16 @@ func (l *gxLower) narrowCarryALU(i *gxInsn) {
 	l.logic(64, a64Eor, false, gxArg, gxT0, gxT1, 0)
 	l.move(64, gxRes, gxT2)
 	l.testResult(size, gxT2)
-	l.readNZCV(gxG0)
+	l.readFlags(gxG0)
 	l.extract(64, false, gxG1, gxT2, size, 1)
-	l.logicConst(64, a64Eor, gxG1, gxG1, 1, 0)
-	l.setFlagBit(gxG0, gxG1, nzcvC)
+	l.setCF(gxG0, gxG1, gxG1)
 	// OF: the result's sign differs from the first operand's, and the second
 	// operand's is the same as that (of a sum) or not (of a difference).
 	l.logic(64, a64Eor, false, gxG1, gxT0, gxT2, 0)
 	l.logic(64, a64And, !sub, gxG1, gxG1, gxArg, 0)
 	l.extract(64, false, gxG1, gxG1, size-1, 1)
-	l.setFlagBit(gxG0, gxG1, nzcvV)
-	l.writeNZCV(gxG0)
+	l.setOF(gxG0, gxG1)
+	l.writeFlags(gxG0)
 }
 
 // rotateCarry is RCL or RCR by 1.
@@ -872,7 +871,7 @@ func (l *gxLower) carryOut(d, r, size uint32, left bool) {
 // rotate by a count, unless that is 0: gxT1 is the result, gxT2 CF and gxT3
 // OF, if the count is 1.
 func (l *gxLower) countedFlags(i *gxInsn, size uint32, logic bool) {
-	l.readNZCV(gxG0)
+	l.readFlags(gxG0)
 	// gxG1: the new flags.
 	if logic {
 		r := uint32(gxT1)
@@ -881,23 +880,22 @@ func (l *gxLower) countedFlags(i *gxInsn, size uint32, logic bool) {
 			r = gxT0
 		}
 		l.addSubConst(size, true, true, a64ZR, r, 0, 0)
-		l.readNZCV(gxG1)
+		l.readFlags(gxG1)
 	} else {
 		l.move(64, gxG1, gxG0)
 	}
-	l.logicConst(64, a64Eor, gxT2, gxT2, 1, 0)
-	l.setFlagBit(gxG1, gxT2, nzcvC)
+	l.setCF(gxG1, gxT2, gxT2)
 	l.shiftCount(gxT0, i, size)
 	l.addSubConst(64, true, true, a64ZR, gxT0, 1, 0)
 	l.csel(64, gxT3, gxT3, a64ZR, condEQ)
-	l.setFlagBit(gxG1, gxT3, nzcvV)
+	l.setOF(gxG1, gxT3)
 	l.addSubConst(64, true, true, a64ZR, gxT0, 0, 0)
 	l.csel(64, gxG0, gxG0, gxG1, condEQ)
 	if logic {
 		l.csel(64, gxRes, gxRes, gxT1, condEQ)
 		l.csel(64, gxArg, gxArg, gxT1, condEQ)
 	}
-	l.writeNZCV(gxG0)
+	l.writeFlags(gxG0)
 }
 
 // doubleShiftByCL is SHLD or SHRD by CL, of 32 or 64 bits.

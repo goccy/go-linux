@@ -2,7 +2,7 @@ package translate
 
 // The runtime stubs of the amd64 translator, at the start of its arena
 // (x86translate.go has the registers; state.go the layout). What Go reads
-// of the guest's registers and NZCV is in the state whenever a block runs,
+// of the guest's registers and flags is in the state wherever a block exits,
 // so that the exits move nothing but their reason and pc.
 //
 // The two entries (from enter: rax = the block, r15 = S, r14 = budget), of

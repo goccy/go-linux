@@ -123,6 +123,9 @@ const (
 	// sysCounter is CNTVCT_EL0, read only: kwemu's, the instructions this
 	// CPU retired before the MRS (miscCounter).
 	sysCounter
+	// sysFlags is NZCV in the form the host's code has it (isa.word): of an
+	// x86 guest's code only.
+	sysFlags
 )
 
 // Values kwemu gives EL0 (src/a64/branch.zig).

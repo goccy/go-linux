@@ -109,11 +109,29 @@ func (b *xbuilder) condFlags(c, nzcv uint32, compare func()) {
 	b.setFlags(flagsSub)
 }
 
+// readFlags leaves the guest's flags in rax as the state has them, the
+// word alone, and those pending as they are.
+func (b *xbuilder) readFlags() {
+	a := &b.a
+	if b.pending < 0 {
+		a.loadZX16(rax, memOf(xS, 8*miscNZCV))
+		return
+	}
+	if b.pending != flagsSub {
+		a.cmc()
+		b.pending = flagsSub
+	}
+	a.lahf()
+	a.setcc(ccO, rax)
+	a.movzx16(rax, rax)
+}
+
 // readNZCV leaves the guest's NZCV as MRS reads it in rax. Uses rcx.
 func (b *xbuilder) readNZCV() {
 	a := &b.a
 	if b.pending >= 0 {
-		b.flush() // which leaves the word in ax
+		b.flush()
+		a.movzx16(rax, rax) // the word, which flush leaves in ax
 	} else {
 		a.loadZX16(rax, memOf(xS, 8*miscNZCV))
 	}
@@ -233,8 +251,12 @@ func flagsUseOf(i insn) flagsUse {
 	case opBCond, opFlipC:
 		return flagsRead
 	case opMRS:
-		if i.sys == sysNZCV && i.rt != 31 {
+		if (i.sys == sysNZCV || i.sys == sysFlags) && i.rt != 31 {
 			return flagsRead
+		}
+	case opMSR:
+		if i.sys == sysNZCV || i.sys == sysFlags {
+			return flagsSet
 		}
 	case opCopy:
 		s, ok := decodeSem(i.word)
@@ -242,8 +264,13 @@ func flagsUseOf(i insn) flagsUse {
 			if v, vec := decodeVec(i.word); vec && v.op == vecFCsel {
 				return flagsRead
 			}
-			if f, fp := decodeFPSem(i.word); fp && f.op == fpCCmp {
-				return flagsRead
+			if f, fp := decodeFPSem(i.word); fp {
+				switch f.op {
+				case fpCCmp:
+					return flagsRead
+				case fpCmp:
+					return flagsSet
+				}
 			}
 			return flagsOther
 		}
