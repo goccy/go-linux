@@ -286,6 +286,67 @@ func TestContentsThatDifferInOneByte(t *testing.T) {
 	}
 }
 
+// Pages that are copied only to be compared, as the next page of code already
+// translated, count against the budget too.
+func TestCopiesOfNextPagesAreBounded(t *testing.T) {
+	const va, pages = 0x400000, 1000
+	g := versionsGuests["x86-64"]
+	m := newMachineOf(t, 8<<20+pages*pageSize)
+	first := m.page()
+	g.fill(m.mem[first:][:pageSize], 1)
+	m.mapPage(va, first, pteR|pteX)
+	c := m.cpu
+	c.budget = c.used() + pages/4*pageSize
+	for i := range pages {
+		next := m.page()
+		g.fill(m.mem[next:][:pageSize], 2)
+		m.mapPage(va+pageSize, next, pteR|pteX)
+		c.FlushRange(va+pageSize, va+2*pageSize)
+		at := map[uint64]uint64{va: first, va + pageSize: next}
+		kwemu := g.interpreter(m, func(a uint64) (byte, bool) {
+			pa, ok := at[a&^0xfff]
+			return m.mem[pa+a&0xfff], ok
+		})
+		if ev := g.run(m, va+0xffe, kwemu); ev != evSyscall || m.x0() != 0x201 {
+			t.Fatalf("page %d: event %d, result %#x", i, ev, m.x0())
+		}
+		if u, most := c.used(), c.budget+4*pageSize; u > most {
+			t.Fatalf("after %d pages the translations take %d bytes; want at most %d", i+1, u, most)
+		}
+	}
+	if err := m.consistent(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The records of pages no process has mapped any more go as a chunk is
+// emptied.
+func TestUnusedPagesGoWithAChunk(t *testing.T) {
+	const va = 0x400000
+	g := versionsGuests["arm64"]
+	m := newMachine(t)
+	c := m.cpu
+	for k := range byte(20) {
+		p := m.page()
+		g.fill(m.mem[p:][:pageSize], k+1)
+		m.mapPage(va, p, pteR|pteX)
+		c.FlushAll()
+		if ev := g.run(m, va+0x10, m.kwemuStoresAndNops); ev != evSyscall || m.x0() != uint64(k)+1 {
+			t.Fatalf("content %d: event %d, result %#x", k, ev, m.x0())
+		}
+		if k == 9 {
+			c.nextChunk()
+		}
+	}
+	c.evictOldest()
+	if len(c.pages) != 1 {
+		t.Errorf("%d page records are left; want that of the page in use", len(c.pages))
+	}
+	if err := m.consistent(); err != nil {
+		t.Error(err)
+	}
+}
+
 // An instruction goes on in the next page, whose own translations go to make
 // room for its block.
 func TestNextPageGoesToMakeRoom(t *testing.T) {

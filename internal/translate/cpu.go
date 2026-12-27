@@ -247,8 +247,8 @@ type chunkMeta struct {
 }
 
 // New returns a CPU whose translations may use codeMemory bytes (code,
-// block records, link slots and tables; DefaultCodeMemory if 0, rounded
-// to chunks, between minChunks and maxChunks of them), or an error where
+// block records, link slots, tables and copies of the code's pages;
+// DefaultCodeMemory if 0, rounded to chunks, between minChunks and maxChunks of them), or an error where
 // translated code cannot run.
 func New(codeMemory int64) (*CPU, error) {
 	chunks := chunksFor(codeMemory)
@@ -403,7 +403,7 @@ func (c *CPU) FlushRange(start, end uint64) {
 		}
 	}
 	// The blocks of those pages are checked again before they run, their
-	// code pages hashed again (version.gen 0): a page unmapped here may
+	// code pages compared again (version.gen 0): a page unmapped here may
 	// be freed, filled again by the kernel and mapped again without a
 	// flush. The links to them from other pages are undone: a link goes
 	// only to a known version, so none goes to a page without one.
@@ -1412,7 +1412,8 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		}
 	}
 	v := c.known(pc >> 12)
-	if v == nil {
+	grows := v == nil
+	if grows {
 		lin, ok := c.fetchPage(cpu, pc)
 		if !ok {
 			return nil
@@ -1422,8 +1423,10 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 		}
 	}
 	id, ok := c.byPC.get(c.blocks, pc^v.epoch)
-	if (!ok || c.blocks[id].cold == 1) && c.used() > c.budget {
-		// A record or a translation is to be made.
+	grows = grows || !ok || c.blocks[id].cold == 1
+	if grows && c.used() > c.budget {
+		// Pages may have been copied to look at the version, or a record or
+		// a translation is to be made.
 		if c.makeRoom(); !c.inUse(v) {
 			return c.lookup(cpu, pc) // anew: there is room now
 		}
@@ -2039,7 +2042,8 @@ func (c *CPU) nextChunk() {
 //     entries into it are emptied, with their addresses: a mispredicted
 //     check leads into no code the chunk will hold next.
 //   - Its blocks' records, their metered translations' and its link slots
-//     are given back.
+//     are given back, and the records of the pages no version in use has,
+//     with their copies: those of processes that ended pile up otherwise.
 func (c *CPU) evict(k int) {
 	c.drainLinked()
 	m := &c.chunks[k]
@@ -2057,11 +2061,11 @@ func (c *CPU) evict(k int) {
 		c.dropVersion(v)
 		if used {
 			vpns[v.vpn] = true
-			for _, lin := range []uint64{v.lin, v.next} {
-				if p := c.pages[lin]; p != nil && len(p.users) == 0 {
-					delete(c.pages, lin)
-				}
-			}
+		}
+	}
+	for lin, p := range c.pages {
+		if len(p.users) == 0 {
+			delete(c.pages, lin)
 		}
 	}
 	c.unlinkVPages(vpns)

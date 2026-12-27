@@ -14,7 +14,8 @@ const (
 	maxChunks = 32
 	minChunks = 2
 	// DefaultCodeMemory is the memory a CPU's translations may use when
-	// none is given: code, block records, link slots and tables.
+	// none is given: code, block records, link slots, tables and copies of
+	// the code's pages.
 	DefaultCodeMemory = 256 << 20
 	// slotsPerChunk: a link takes at least linkCodeBytes of its chunk
 	// (state.go), so that a chunk's slots are never full first.

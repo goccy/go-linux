@@ -312,8 +312,8 @@ func (c *CPU) keepCodeX86(cpu, pc uint64, n int) {
 	}
 }
 
-// keepX86 makes lin, mapped at vpn, one of c.pages, of x86-64 code: a record of arm64 code
-// it had is of a program that has gone, or runs beside.
+// keepX86 makes lin, mapped at vpn, one of c.pages, of x86-64 code: a record
+// of arm64 code it had is of a program that has gone, or runs beside.
 func (c *CPU) keepX86(vpn, lin uint64) {
 	p := c.pages[lin]
 	if p != nil && !p.x86 {
