@@ -31,11 +31,6 @@ func TestARM64CodeInFormerX86Page(t *testing.T) {
 	}
 	arm, x86 := cpus[0], cpus[1]
 	m.cpu = arm
-	hot := func(c *CPU, pcs ...uint64) {
-		for _, pc := range pcs {
-			c.entries[pcHash(pc)>>(64-entryBits)] = threshold - 1
-		}
-	}
 	text, page := m.page(), m.page()
 	m.mapPage(code, text, pteR|pteX)
 	m.mapPage(data, page, pteR|pteW)
@@ -48,7 +43,6 @@ func TestARM64CodeInFormerX86Page(t *testing.T) {
 	le.PutUint64(m.mem[x86Regs+x64RFLAGS:], 0x202)
 	le.PutUint64(m.mem[x86Regs+x64RIP:], x86Entry)
 	le.PutUint64(m.mem[x86CPU+cpuBudget:], 1<<30)
-	hot(x86, x86Entry, x86AfterFirst)
 	if ev := x86.RunX86(m.mem, x86CPU, x86Regs, func() uint32 { return evSyscall }, func() {}); ev != evSyscall {
 		t.Fatalf("the x86-64 program: event %d", ev)
 	}
@@ -59,7 +53,6 @@ func TestARM64CodeInFormerX86Page(t *testing.T) {
 	le.PutUint64(m.mem[testRegs+8:], svc<<32|nop)
 	le.PutUint64(m.mem[testRegs+8*3:], alias)
 	le.PutUint64(m.mem[testRegs+8*19:], data)
-	hot(arm, code, code+4, alias)
 	if ev := m.run(code); ev != evSyscall {
 		t.Fatalf("the arm64 program: event %d", ev)
 	}

@@ -103,7 +103,6 @@ func TestSHA256Instructions(t *testing.T) {
 			}
 			m.put(p, append(words, 0xd4000001)...) // svc #0
 			m.mapPage(va, p, pteR|pteX)
-			m.hot(va)
 			if ev := m.run(va); ev != evSyscall {
 				t.Fatalf("SHA extensions %v, round %d: event %d", sha, round, ev)
 			}

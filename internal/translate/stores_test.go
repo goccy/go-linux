@@ -42,9 +42,6 @@ func TestStoresTellsOfEveryPage(t *testing.T) {
 		clear(told)
 		le.PutUint64(m.mem[testRegs+8:], 10*round)
 		le.PutUint64(m.mem[testRegs+8*5:], 10*round+5)
-		for i := range uint64(7) { // a miss goes on from its instruction
-			m.hot(code + 4*i)
-		}
 		le.PutUint64(m.mem[testRegs+regsPC:], code)
 		le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40)
 		// kwemu runs the svc, which follows an instruction Go runs.
@@ -83,9 +80,6 @@ func TestStoresTellsOfAPageTranslatedSince(t *testing.T) {
 	le.PutUint64(m.mem[testRegs+8*19:], data)
 	told := map[uint64]uint64{}
 	m.cpu.OnStores(func(page uint64) { told[page] = le.Uint64(m.mem[page:]) })
-	for _, pc := range []uint64{code, code + 4, alias + 8} {
-		m.hot(pc)
-	}
 	if ev := m.run(code); ev != evSyscall {
 		t.Fatalf("event %d", ev)
 	}

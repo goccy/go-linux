@@ -43,11 +43,9 @@ func TestFeaturesLearnedFromKwemu(t *testing.T) {
 	le.PutUint64(m.mem[testRegs+8:], 5)     // x1
 	le.PutUint64(m.mem[testRegs+24:], data) // x3
 	// Translated code in the page too (its record kept with the page's).
-	m.hot(va + 0x100)
 	if ev := m.run(va + 0x100); ev != evSyscall {
 		t.Fatalf("event %d; want a system call", ev)
 	}
-	m.hot(va)
 	// The block is not translated with the LDADD: kwemu, asked, retires
 	// it (stand-in: the pc moves on, x2 is set) and ends the run.
 	asked := 0
@@ -65,7 +63,6 @@ func TestFeaturesLearnedFromKwemu(t *testing.T) {
 		t.Fatalf("kwemu asked %d times, event %d, features %#x; want once and LSE", asked, ev, m.cpu.features)
 	}
 	// Now the whole block is translated, the LDADD too.
-	m.hot(va)
 	if ev := m.run(va); ev != evSyscall || m.reg(2) != 0 || le.Uint64(m.mem[dp:]) != 5 {
 		t.Fatalf("event %d, x2 %#x, memory %#x; want a system call, 0, 5", ev, m.reg(2), le.Uint64(m.mem[dp:]))
 	}
