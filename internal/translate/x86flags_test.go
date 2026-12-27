@@ -193,6 +193,11 @@ func TestX86VerifyFollowsEachFlag(t *testing.T) {
 	}{
 		{name: "NOT, LAHF", write: func(a *xasm) { a.unary(true, unNot, rbx) }, read: (*xasm).lahf},
 		{name: "SHL by 0, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 0) }, read: (*xasm).lahf},
+		{name: "SHL by 64, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 64) }, read: (*xasm).lahf},
+		{name: "SHL of 32 bits by 32, LAHF", write: func(a *xasm) { a.shiftRI(false, shShl, rbx, 32) }, read: (*xasm).lahf},
+		{name: "SHL of 64 bits by 32, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 32) }, read: (*xasm).lahf, ok: true},
+		{name: "SHRD of 32 bits by 32, LAHF", write: func(a *xasm) { a.shrdRI(false, rbx, rbx, 32) }, read: (*xasm).lahf},
+		{name: "SHRD by 3, LAHF", write: func(a *xasm) { a.shrdRI(true, rbx, rbx, 3) }, read: (*xasm).lahf, ok: true},
 		{name: "SHL by CL, LAHF", write: func(a *xasm) { a.movImmKeepFlags(rcx, 0); a.shiftRCL(true, shShl, rbx) }, read: (*xasm).lahf},
 		{name: "SHL by 1, LAHF", write: func(a *xasm) { a.shiftRI(true, shShl, rbx, 1) }, read: (*xasm).lahf, ok: true},
 		{name: "ROR, LAHF", write: func(a *xasm) { a.shiftRI(true, shRor, rbx, 1) }, read: (*xasm).lahf},

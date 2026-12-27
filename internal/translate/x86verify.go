@@ -609,6 +609,15 @@ func hostFlags(f xflags) bool {
 	return f.k == fBudget || f.k == fTag || f.k == fStub || f.k == fFPState || f.k == fIRQ || f.k == fOnly || f.k == fRuntime
 }
 
+// shiftsNone says whether a shift by a constant is one by 0, of which the
+// processor takes the low 5 bits (6 of a 64-bit operand's).
+func (i xinsn) shiftsNone() bool {
+	if i.w {
+		return i.imm&63 == 0
+	}
+	return i.imm&31 == 0
+}
+
 // hostFlag says whether condition cc reads a flag of the runtime's.
 func hostFlag(f xflags, cc xcond) bool {
 	return hostFlags(f) && !(f.k == fOnly && f.cc == cc&^1)
@@ -835,7 +844,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 			}
 		}
 		// A count of 0 changes no flag, a rotation CF and OF alone.
-		if i.op == xShiftCL || i.imm == 0 || shiftOp(i.sub) == shRor || shiftOp(i.sub) == shRol {
+		if i.op == xShiftCL || i.shiftsNone() || shiftOp(i.sub) == shRor || shiftOp(i.sub) == shRol {
 			partly()
 		} else {
 			clobber()
@@ -929,7 +938,7 @@ func (v *x86verifier) step(k int, r xregs) ([]xedge, error) {
 		if err := guestIn(i.reg, i.rm); err != nil {
 			return nil, err
 		}
-		if i.imm == 0 {
+		if i.shiftsNone() {
 			partly()
 		} else {
 			clobber()
