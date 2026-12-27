@@ -37,6 +37,7 @@ type Mount struct {
 	// (only standard types, so the file system imports nothing of this
 	// module):
 	//
+	//	OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error)
 	//	WriteFile(name string, data []byte, perm fs.FileMode) error
 	//	Mkdir(name string, perm fs.FileMode) error
 	//	Remove(name string) error
@@ -49,10 +50,16 @@ type Mount struct {
 	// A change without its method fails in the guest with a read-only
 	// file system error, except that a change of mode or times is
 	// accepted without effect. Chtimes is called as os.Chtimes is: a
-	// zero time.Time leaves that time as it is. WriteFile replaces a whole file, so a
-	// file the guest has open for writing is held in the host's memory
-	// (256 MiB for all open files of a mount) and written out whole at
-	// each write: HostDir has neither cost.
+	// zero time.Time leaves that time as it is.
+	//
+	// OpenFile opens or creates a file for writing directly (its flag
+	// uses os.O_WRONLY, os.O_RDWR, os.O_CREATE, os.O_EXCL and os.O_TRUNC;
+	// the returned fs.File must implement io.WriterAt, and may also
+	// implement io.ReaderAt or io.Seeker, Truncate(int64) error, and
+	// Sync() error). Without OpenFile, WriteFile replaces a whole file,
+	// so a file the guest has open for writing is held in the host's
+	// memory (256 MiB for all open files of a mount) and written out
+	// whole at each write: OpenFile and HostDir have neither cost.
 	FS fs.FS
 	// ReadOnly refuses every change, whatever FS can do.
 	ReadOnly bool
