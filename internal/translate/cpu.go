@@ -118,20 +118,25 @@ type CPU struct {
 	// metered: the metered translation of a block (meteredOf), by the
 	// block's record; it goes when the block does (forget).
 	metered map[uint32]uint32
-	byPC    pcTable // the block of each pc
+	byPC    pcTable // the block of each pc of each version (block.tag)
 	// pages: the pages that hold translated code, by linear address.
 	pages map[uint64]*codePage
-	// vpages: the blocks of each virtual page number (those in byPC).
-	vpages map[uint64][]uint32
-	// kept: the translations of code a virtual page held before (retire).
-	kept map[uint64][]keptCode
+	// vpages: what the CPU has of each virtual page of code, by its number
+	// (versions.go).
+	vpages map[uint64]*vpage
+	// epochsSet: the entries of state.epochs that may not be 0. lastEpoch:
+	// the epochs taken so far are those up to it; freeEpochs may be taken
+	// again, and spentEpochs once the jump cache has none of them.
+	epochsSet               []uint32
+	lastEpoch               uint64
+	freeEpochs, spentEpochs []uint64
 	// fetch remembers exec walks that found their page, between flushes
 	// (flushes counts them).
 	fetch   [fetchEntries]fetchWalk
 	flushes uint64
-	// gen counts flushes: a block of an older generation is checked
+	// gen counts flushes: a version of an older generation is looked at
 	// again (its page's content) before it runs. It starts at 1:
-	// FlushRange marks the blocks it touches with 0.
+	// FlushRange marks the versions it touches with 0.
 	gen uint64
 
 	pc, nzcv uint64
@@ -148,8 +153,8 @@ type Stats struct {
 	Native      int // instructions retired by translated code
 	Kwemu       int // instructions kwemu ran
 	Misses      int // TLB misses
-	Revalidated int // blocks checked again after a flush
-	Revived     int // blocks kept from the same code before (retire)
+	Revalidated int // virtual pages of code found the same after a flush
+	Revived     int // blocks in use again, of code a virtual page held before
 	Dropped     int // pages whose translations a store dropped
 	Resets      int // arena resets
 	Evictions   int // chunks emptied to make room
@@ -179,15 +184,15 @@ func (s *Stats) Add(o Stats) {
 	s.JumpMisses += o.JumpMisses
 }
 
-// codePage is a page that holds translated code: the pcs of the blocks
-// translated from it, and a hash of its content as they were translated,
-// against which the page is checked (once per flush generation) before
-// its blocks run again after a flush. The hash is keyed with a seed of
+// codePage is a page that holds translated code: the versions translated
+// from it that are in use, and a hash of its content as they were
+// translated, against which the page is checked (once per flush generation)
+// before they run again after a flush. The hash is keyed with a seed of
 // this process the guest cannot know; a guest that still made two
 // contents collide would only run its old code, which verify proved as
 // safe as any.
 type codePage struct {
-	ids     []uint32 // the blocks of its code, and of code that goes on in it (block.next)
+	users   []*version // those of its code, and of code that goes on in it (version.next)
 	hash    uint64
 	checked uint64 // the flush (CPU.flushes) it was last found the same after
 	x86     bool   // the code run from it is x86-64 code
@@ -202,19 +207,14 @@ type fetchWalk struct {
 	vpn, lin, flushes uint64
 }
 
-// block is the record of the translation of the code at pc. Records
+// block is the record of the translation of the code at a pc. Records
 // hold no pointer and live in one slice (CPU.blocks), so that many of
 // them cost little memory and nothing to the garbage collector.
 type block struct {
-	pc   uint64
-	gen  uint64 // the flush generation it was checked in; dead: dropped
-	addr uint32 // byte offset of its code in the arena
-	page uint32 // linear page number of the code it translates
-	// next is the linear page number of the code that follows, if the
-	// block's last instruction (x86-64's) goes on there; else 0. The block
-	// is of the ids of both pages, and holds only while the virtual page
-	// after its own maps that one.
-	next   uint32
+	// tag is the tag of its entry in the jump cache: its pc, below 2^48,
+	// XOR the epoch of its version.
+	tag    uint64
+	addr   uint32 // byte offset of its code in the arena
 	sites  uint32 // its accesses: CPU.sites[sites : sites+nsites]
 	n      uint8  // guest instructions; 0: kwemu runs the first
 	nsites uint8
@@ -224,13 +224,15 @@ type block struct {
 	metered bool
 }
 
+// pc is the guest pc of the block's code.
+func (b *block) pc() uint64 { return b.tag & (1<<48 - 1) }
+
 // chunkMeta is what a chunk of the arena holds.
 type chunkMeta struct {
 	// blocks: offset << 32 | record of each block placed in the chunk
 	// since it was last emptied, in the order of their offsets (a block
-	// dropped since stays here, with its record: a link a kernel's missed
-	// flush left may still reach its code). Their records are given back
-	// when the chunk is emptied (evict).
+	// dropped since stays here). Their records are given back when the
+	// chunk is emptied (evict).
 	blocks []uint64
 	// sites: the blocks' accesses: position (isa.unit) << 8 |
 	// instruction index (block.sites indexes them); after an x86-64 block's
@@ -259,7 +261,7 @@ func New(codeMemory int64) (*CPU, error) {
 		a.release() //nolint:errcheck // the error above is the one to report
 		return nil, err
 	}
-	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64][]uint32{}, kept: map[uint64][]keptCode{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
+	c := &CPU{st: st, arena: a, pages: map[uint64]*codePage{}, vpages: map[uint64]*vpage{}, metered: map[uint32]uint32{}, flushes: 1, gen: 1}
 	c.chunks = make([]chunkMeta, chunks)
 	c.budget = chunks * arenaChunk
 	c.st.clearTLB()
@@ -343,7 +345,7 @@ func (c *CPU) Stores() {
 func (c *CPU) Stats() Stats { return c.stats }
 
 // maxFilled is how many filled sets FlushAll clears one by one.
-const maxFilled = tlbSets / 8
+const maxFilled = tlbSets / 4
 
 // FlushAll follows kw_set_pgd and kw_flush_tlb_all.
 func (c *CPU) FlushAll() {
@@ -367,7 +369,7 @@ func (c *CPU) flushAll() {
 	c.writable = c.writable[:0]
 	c.st.clearPageCaches()
 	c.unlinkFar()
-	c.st.newEpoch()
+	c.clearEpochs()
 	c.gen++
 	c.flushes++
 	c.st.misc[miscResvAddr] = closedMonitor // kw_set_pgd closes it
@@ -401,26 +403,21 @@ func (c *CPU) FlushRange(start, end uint64) {
 		}
 	}
 	// The blocks of those pages are checked again before they run, their
-	// code pages hashed again (lookup: gen 0): a page unmapped here may
+	// code pages hashed again (version.gen 0): a page unmapped here may
 	// be freed, filled again by the kernel and mapped again without a
 	// flush. The links to them from other pages are undone: a link goes
-	// only to a block of vpages (a block leaves vpages through forget,
-	// after its page's links are undone), so none goes to a page without
-	// one.
+	// only to a known version, so none goes to a page without one.
 	//
-	// So do the blocks of the page before, if one goes on in the first.
-	for _, id := range c.vpages[first-1] {
-		if c.blocks[id].next != 0 {
-			first--
-			break
-		}
+	// So are those of the page before, if one goes on in the first.
+	if v := c.known(first - 1); v != nil && v.goesOn {
+		first--
 	}
 	code := false
 	for vpn := first; ; vpn++ {
-		code = code || len(c.vpages[vpn]) != 0
-		for _, id := range c.vpages[vpn] {
-			c.blocks[id].gen = 0
-			c.uncache(c.blocks[id].pc)
+		if v := c.known(vpn); v != nil {
+			code = true
+			v.gen = 0
+			c.unsetEpoch(v)
 		}
 		if vpn == last {
 			break
@@ -570,11 +567,11 @@ func (c *CPU) loop(cpu, regs, left uint64, kwemu func() uint32, yield func()) ui
 			}
 			switch {
 			case reason == exitLoopIRQ:
-				pc = hb.pc
+				pc = hb.pc()
 			case c.x86:
 				pc = c.atInsnX86(hb, k)
 			default:
-				pc = hb.pc + 4*uint64(k)
+				pc = hb.pc() + 4*uint64(k)
 			}
 		}
 		ran := lim - uint64(rest)
@@ -1108,10 +1105,16 @@ func (c *CPU) learnFeatures(cpu, pc uint64, words []uint32, n uint64) {
 	// The blocks found untranslatable so far may be of an instruction of
 	// it: forgotten, they are counted and translated afresh (they have no
 	// code, so no link goes to them).
-	for id := range c.blocks {
-		if b := &c.blocks[id]; b.n == 0 && b.gen != dead {
-			c.byPC.remove(c.blocks, b.pc)
-			c.forget(uint32(id))
+	for _, p := range c.vpages {
+		for _, v := range p.versions {
+			v.ids = slices.DeleteFunc(v.ids, func(id uint32) bool {
+				if c.blocks[id].n > 0 {
+					return false
+				}
+				c.byPC.remove(c.blocks, c.blocks[id].tag)
+				c.freeBlocks = append(c.freeBlocks, id)
+				return true
+			})
 		}
 	}
 }
@@ -1388,68 +1391,76 @@ func extendReg(v uint64, option, shift uint32) uint64 {
 // ---- blocks ------------------------------------------------------------
 
 // lookup returns the translation of the code at pc, translating it if
-// needed, or nil when the fetch would fault (kwemu raises the fault).
-// The pointer is into c.blocks: it holds until the next lookup.
+// needed, or nil when the fetch would fault (kwemu raises the fault) or the
+// code cannot be translated now. The pointer is into c.blocks: it holds
+// until the next lookup.
 func (c *CPU) lookup(cpu, pc uint64) *block {
-	id, known := c.byPC.get(c.blocks, pc)
-	if known && c.blocks[id].gen == c.gen {
-		b := &c.blocks[id]
-		if b.n > 0 {
-			c.stats.JumpMisses++
+	if pc>>48 != 0 || pc&3 != 0 && !c.x86 {
+		return nil // no translation: dispatch looks no pc of 2^48 or more up
+	}
+	v := c.known(pc >> 12)
+	found := v != nil
+	if !found {
+		lin, ok := c.fetchPage(cpu, pc)
+		if !ok {
+			return nil
 		}
-		c.cache(b)
-		return b
+		if v = c.versionAt(cpu, pc>>12, lin); v == nil {
+			return nil
+		}
 	}
-	if pc&3 != 0 && !c.x86 {
-		return nil
-	}
-	lin, ok := c.fetchPage(cpu, pc)
+	id, ok := c.byPC.get(c.blocks, pc^v.epoch)
 	if !ok {
-		return nil
+		return c.translate(cpu, pc, v)
 	}
-	if known && uint64(c.blocks[id].page)<<12 == lin && c.unchanged(lin) && c.nextUnchanged(cpu, pc, lin) {
-		// The page is as it was translated: all its blocks mapped at
-		// this virtual page may run again. Only the one asked for goes
-		// into the jump cache: a page holds dozens, and all of them there
-		// after every switch of address space evicted the blocks in use.
-		for _, o := range c.vpages[pc>>12] {
-			if b := &c.blocks[o]; b.gen != c.gen && uint64(b.page)<<12 == lin {
-				c.stats.Revalidated++
-				b.gen = c.gen
+	if found && c.blocks[id].n > 0 {
+		c.stats.JumpMisses++
+	}
+	return c.ready(v, id)
+}
+
+// ready lets translated code find block id of v, a known version.
+func (c *CPU) ready(v *version, id uint32) *block {
+	c.setEpoch(v)
+	b := &c.blocks[id]
+	c.cache(b)
+	return b
+}
+
+// translate is lookup of code of v, a known version, that has no block at
+// pc.
+func (c *CPU) translate(cpu, pc uint64, v *version) *block {
+	if c.used() > c.budget {
+		if c.makeRoom(); !c.inUse(v) {
+			return c.lookup(cpu, pc) // anew: there is room now
+		}
+	}
+	next, atEnd := uint64(0), c.x86 && pc&0xfff > pageSize-maxBlock*gxMaxLen
+	if atEnd {
+		if at, ok := c.fetchPage(cpu, pc+pageSize); ok {
+			next = at
+			if !c.unchanged(next) {
+				c.keepPage(next)
 			}
 		}
-		b := &c.blocks[id]
-		c.cache(b)
-		return b
 	}
-	revived := c.revive(cpu, pc, lin)
-	// unchanged and nextUnchanged may have dropped the record.
-	id, known = c.byPC.get(c.blocks, pc)
-	if revived && known {
-		b := &c.blocks[id]
-		c.cache(b)
-		return b
+	if !c.inUse(v) {
+		return nil
 	}
-	if c.used() > c.budget {
-		c.makeRoom()
-		id, known = c.byPC.get(c.blocks, pc)
+	t, crosses := c.translation(pc, v, next, maxBlock, false)
+	if !c.inUse(v) {
+		return nil
 	}
-	next := uint64(0)
-	if c.x86 && pc&0xfff > pageSize-maxBlock*gxMaxLen {
-		next, _ = c.fetchPage(cpu, pc+pageSize)
-	}
-	if c.x86 { // before code is read
-		c.keepX86(lin)
-		if next != 0 {
-			c.keepX86(next)
-		}
-	}
-	t, crosses := c.translation(pc, lin, next, maxBlock, false)
 	if t.n > 0 && !c.arena.ring.fits(t.size()) {
 		// The current chunk is full: the next one, emptied first, before
 		// the block takes link slots in it.
-		c.nextChunk()
-		id, known = c.byPC.get(c.blocks, pc)
+		if c.nextChunk(); !c.inUse(v) {
+			return c.lookup(cpu, pc) // anew, into the empty chunk
+		}
+	}
+	if t.n == 0 && atEnd && next == 0 {
+		// The instruction may go on in a page that is not mapped yet.
+		return nil
 	}
 	if t.n > 0 && !c.linkSlots(&t) {
 		// The slots' memory could not be had: kwemu runs the code.
@@ -1468,90 +1479,76 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 			c.noteFarLinks(pc, t, k, mark)
 		}
 	}
-	nb := block{pc: pc, page: uint32(lin >> 12), n: uint8(t.n), gen: c.gen}
-	if t.n > 0 {
-		addr, err := c.arena.place(t)
-		if err != nil {
+	b := block{tag: pc ^ v.epoch, n: uint8(t.n)}
+	var id uint32
+	if t.n == 0 {
+		id = c.newBlock(b)
+	} else {
+		var err error
+		if id, err = c.place(b, t); err != nil {
 			panic(fmt.Sprintf("translate: writing a block's code: %v", err))
 		}
-		nb.addr = uint32(addr - c.arena.base)
-		if crosses {
-			nb.next = uint32(next >> 12)
-			if c.pages[next] == nil || !c.unchanged(next) {
-				c.keepPage(next)
-			}
-			_, known = c.byPC.get(c.blocks, pc) // unchanged may have dropped it
-		}
-		m := &c.chunks[c.arena.ring.cur]
-		nb.sites = uint32(len(m.sites))
-		nb.nsites = uint8(len(t.sites))
-		m.sites = append(append(m.sites, t.sites...), t.marks...)
-		p := c.pages[lin]
-		// The block joins the page's record only if the page still holds
-		// what the record's hash is of.
-		if p != nil && !c.unchanged(lin) {
-			p = nil // unchanged dropped the translations of code that is gone
-			_, known = c.byPC.get(c.blocks, pc)
-		}
-		if p == nil {
-			c.keepPage(lin)
+		if crosses && !v.goesOn {
+			c.setNext(v, next)
 		}
 		c.stats.Translated++
 		c.stats.GuestInsns += t.n
-		c.stats.CodeBytes += t.size()
 	}
-	if known {
-		// The record is of another linear page this virtual page mapped.
-		c.dropVPage(pc>>12, uint64(c.blocks[id].page)<<12)
-	}
-	id = c.newBlock(nb)
-	if nb.n > 0 {
-		m := &c.chunks[nb.addr/arenaChunk]
-		m.blocks = append(m.blocks, uint64(nb.addr)<<32|uint64(id))
-		p := c.pages[lin]
-		p.ids = append(p.ids, id)
-		if nb.next != 0 {
-			if c.pages[next] == nil { // dropped with lin
-				c.keepPage(next)
-			}
-			p := c.pages[next]
-			p.ids = append(p.ids, id)
-		}
-	}
-	c.vpages[pc>>12] = append(c.vpages[pc>>12], id)
+	v.ids = append(v.ids, id)
 	c.byPC.set(c.blocks, id)
-	b := &c.blocks[id]
-	c.cache(b)
-	return b
+	return c.ready(v, id)
 }
 
-// nextUnchanged is unchanged of the code the blocks of virtual page pc's,
-// of linear page lin, go on to in the next page, which must also be the one
-// mapped there; if not, they are dropped, all of them (dropVPage).
-func (c *CPU) nextUnchanged(cpu, pc, lin uint64) bool {
-	for _, id := range c.vpages[pc>>12] {
-		b := &c.blocks[id]
-		if b.next == 0 || b.gen == c.gen || uint64(b.page)<<12 != lin {
-			continue
-		}
-		next := uint64(b.next) << 12
-		if now, ok := c.fetchPage(cpu, pc+pageSize); !ok || now != next || !c.unchanged(next) {
-			c.dropVPage(pc>>12, lin)
-			return false
-		}
+// place writes t, the translation b is the record of, into the current
+// chunk, and stores the record.
+func (c *CPU) place(b block, t translation) (uint32, error) {
+	addr, err := c.arena.place(t)
+	if err != nil {
+		return 0, err
 	}
-	return true
+	m := &c.chunks[c.arena.ring.cur]
+	b.addr = uint32(addr - c.arena.base)
+	b.sites = uint32(len(m.sites))
+	b.nsites = uint8(len(t.sites))
+	m.sites = append(append(m.sites, t.sites...), t.marks...)
+	c.stats.CodeBytes += t.size()
+	id := c.newBlock(b)
+	m.blocks = append(m.blocks, uint64(b.addr)<<32|uint64(id))
+	return id, nil
 }
 
-// translation translates the code at pc, in linear page lin: at most n
+// codeOf is the content of page lin, one of c.pages, or nil if it is no
+// longer the one its hash is of: its translations are dropped then. The
+// kernel may have written it since it was hashed, and says so only later (IC
+// IVAU); and a version must hold no translation of any other code, since it
+// runs again wherever its content comes back. With several CPUs it is a copy,
+// as another may store in the page meanwhile.
+func (c *CPU) codeOf(lin uint64) []byte {
+	code := c.mem[lin : lin+pageSize]
+	if c.shared != nil {
+		code = slices.Clone(code)
+	}
+	if maphash.Bytes(pageSeed, code) != c.pages[lin].hash {
+		c.dropPage(lin)
+		return nil
+	}
+	return code
+}
+
+// translation translates the code of v, which is in use, at pc: at most n
 // instructions, up to one a block starts at already, or (metered) charged
 // an instruction at a time. An x86-64 block's last instruction may go on in
-// linear page next (crosses), if that is not 0.
-func (c *CPU) translation(pc, lin, next uint64, n int, metered bool) (t translation, crosses bool) {
-	code := c.mem[lin+pc&0xfff : lin+pageSize]
+// linear page next (crosses), one of c.pages, if that is not 0. If the code
+// changed, there is none, and v is no longer in use.
+func (c *CPU) translation(pc uint64, v *version, next uint64, n int, metered bool) (t translation, crosses bool) {
+	code := c.codeOf(v.lin)
+	if code == nil {
+		return t, false
+	}
+	code = code[pc&0xfff:]
 	start := func(p uint64) bool {
-		id, ok := c.byPC.get(c.blocks, p)
-		return ok && c.blocks[id].n > 0 && c.blocks[id].gen == c.gen
+		id, ok := c.byPC.get(c.blocks, p^v.epoch)
+		return ok && c.blocks[id].n > 0
 	}
 	if metered {
 		start = nil
@@ -1559,7 +1556,16 @@ func (c *CPU) translation(pc, lin, next uint64, n int, metered bool) (t translat
 	if c.x86 {
 		here := len(code)
 		if next != 0 {
-			code = append(append(make([]byte, 0, here+gxMaxLen), code...), c.mem[next:next+gxMaxLen]...)
+			more := c.codeOf(next)
+			if more == nil {
+				// v goes too, though no code of it may go on there yet: it
+				// is looked at again.
+				if c.inUse(v) {
+					c.dropPage(v.lin)
+				}
+				return t, false
+			}
+			code = append(append(make([]byte, 0, here+gxMaxLen), code...), more[:gxMaxLen]...)
 		}
 		g := lowerGX(pc, code, here, n, metered, start)
 		return host.build(pc, g, metered), g.n() > 0 && g.pcs[g.n()] > pc+uint64(here)
@@ -1597,7 +1603,7 @@ const noMetered = ^uint32(0)
 // the first time it is asked for; nil if it cannot be made, where Run
 // falls back to kwemu for the budget's end.
 func (c *CPU) meteredOf(b *block) *block {
-	id, ok := c.byPC.get(c.blocks, b.pc)
+	id, ok := c.byPC.get(c.blocks, b.tag)
 	if !ok || &c.blocks[id] != b {
 		return nil
 	}
@@ -1607,8 +1613,20 @@ func (c *CPU) meteredOf(b *block) *block {
 		}
 		return &c.blocks[m]
 	}
+	pc := b.pc()
+	v := c.known(pc >> 12)
+	if v == nil {
+		return nil
+	}
+	next := uint64(0)
+	if v.goesOn {
+		next = v.next
+	}
+	t, _ := c.translation(pc, v, next, int(b.n), true)
+	if !c.inUse(v) {
+		return nil
+	}
 	c.metered[id] = noMetered // until it is made
-	t, _ := c.translation(b.pc, uint64(b.page)<<12, uint64(b.next)<<12, int(b.n), true)
 	if t.n != int(b.n) {
 		return nil
 	}
@@ -1624,26 +1642,18 @@ func (c *CPU) meteredOf(b *block) *block {
 	k := c.arena.ring.cur
 	cm := &c.chunks[k]
 	mark := cm.nlinks - len(t.links)
-	if err := host.verify(b.pc, t, k*slotsPerChunk, k*slotsPerChunk+cm.nlinks, true); err != nil {
+	if err := host.verify(pc, t, k*slotsPerChunk, k*slotsPerChunk+cm.nlinks, true); err != nil {
 		c.stats.Refused++
 		cm.nlinks = mark
 		return nil
 	}
-	addr, err := c.arena.place(t)
+	// b may move as blocks grows: id names it.
+	m, err := c.place(block{tag: b.tag, n: b.n, metered: true}, t)
 	if err != nil {
 		cm.nlinks = mark
 		return nil
 	}
-	c.noteFarLinks(b.pc, t, k, mark)
-	mb := block{pc: b.pc, page: b.page, next: b.next, n: b.n, gen: c.gen, metered: true}
-	mb.addr = uint32(addr - c.arena.base)
-	mb.sites = uint32(len(cm.sites))
-	mb.nsites = uint8(len(t.sites))
-	cm.sites = append(append(cm.sites, t.sites...), t.marks...)
-	c.stats.CodeBytes += t.size()
-	// b may move as blocks grows: id names it.
-	m := c.newBlock(mb)
-	cm.blocks = append(cm.blocks, uint64(mb.addr)<<32|uint64(m))
+	c.noteFarLinks(pc, t, k, mark)
 	c.metered[id] = m
 	return &c.blocks[m]
 }
@@ -1761,10 +1771,9 @@ func (c *CPU) linkSlots(t *translation) bool {
 }
 
 // newBlock stores a block record. A record with code lives as long as
-// its code, until its chunk is emptied: an exit from the code of a block
-// dropped since (reached through a link a kernel's missed flush left)
-// still finds its record (blockAt). A dropped record without code leaves
-// its slot to the next one.
+// its code, until its chunk is emptied (evict finds the chunk's blocks by
+// their records). A dropped record without code leaves its slot to the next
+// one.
 func (c *CPU) newBlock(b block) uint32 {
 	if n := len(c.freeBlocks); n > 0 {
 		id := c.freeBlocks[n-1]
@@ -1821,15 +1830,14 @@ func (c *CPU) cache(b *block) {
 	if b.n == 0 {
 		return
 	}
-	i := jumpIndex(b.pc)
+	i := jumpIndex(b.pc())
 	first, second := &c.st.jump[i], &c.st.jump[i^jumpWay]
-	tag := c.st.jumpTag(b.pc)
-	addr := uint64(c.code(b))
+	tag, addr := b.tag, uint64(c.code(b))
 	switch {
 	case first[0] == tag || second[0] == tag:
-	case !c.st.current(first[0]):
+	case first[0] == invalidTag:
 		first[0], first[1] = tag, addr
-	case !c.st.current(second[0]):
+	case second[0] == invalidTag:
 		second[0], second[1] = tag, addr
 	default:
 		*second = *first
@@ -1859,49 +1867,24 @@ func (c *CPU) dropWritable(hosts map[uint64]bool) {
 	}
 }
 
-// dropPage has the translations of code in page lin run no more (retire):
-// those of every virtual page that maps lin, with their jump cache entries
-// and the links to them from other pages. The rest of the jump cache stays:
-// an entry leads only to a block of byPC, cached under that block's pc.
+// dropPage has the translations of code in page lin run no more: the
+// versions that use it are no longer known to be what their virtual pages
+// hold, and the links to them from other pages are undone.
 func (c *CPU) dropPage(lin uint64) {
-	vpns := map[uint64]bool{}
-	c.dropPageOf(lin, vpns)
-	c.unlinkVPages(vpns)
-}
-
-// dropPageOf is dropPage, the links to the dropped blocks' virtual pages
-// from other pages left for the caller to undo (unlinkVPages): it adds
-// those pages to vpns.
-func (c *CPU) dropPageOf(lin uint64, vpns map[uint64]bool) {
-	if c.pages[lin] == nil {
+	p := c.pages[lin]
+	if p == nil {
 		return
 	}
-	// A block that goes on in the page from another: that one's blocks go
-	// too, as links within it join them.
-	lins := []uint64{lin}
-	for k := 0; k < len(lins); k++ {
-		c.stats.Dropped++
-		for _, id := range c.pages[lins[k]].ids {
-			if from := uint64(c.blocks[id].page) << 12; !slices.Contains(lins, from) {
-				lins = append(lins, from)
-			}
+	c.stats.Dropped++
+	vpns := map[uint64]bool{}
+	for _, v := range slices.Clone(p.users) {
+		if v.gen == c.gen { // else none was linked since the flush
+			vpns[v.vpn] = true
 		}
+		c.deactivate(v)
 	}
-	for _, lin := range lins {
-		of := map[uint64]bool{}
-		for _, id := range c.pages[lin].ids {
-			if b := &c.blocks[id]; uint64(b.page)<<12 == lin {
-				of[b.pc>>12] = true
-			}
-		}
-		for vpn := range of {
-			vpns[vpn] = true
-			c.retire(vpn, lin)
-		}
-	}
-	for _, lin := range lins {
-		delete(c.pages, lin)
-	}
+	delete(c.pages, lin)
+	c.unlinkVPages(vpns)
 }
 
 // unlinkVPages is unlinkPages of every virtual page of vpns, in one pass
@@ -1924,235 +1907,12 @@ func (c *CPU) unlinkVPages(vpns map[uint64]bool) {
 	c.farLinked = c.farLinked[:k]
 }
 
-// dropVPage is dropPage of the blocks of virtual page vpn alone.
-func (c *CPU) dropVPage(vpn, lin uint64) {
-	c.unlinkPages(vpn, vpn)
-	c.retire(vpn, lin)
-}
-
-// keptCode is the translations of the code of a virtual page that is no
-// longer mapped there, or was changed: they run again (revive) when the
-// virtual page holds the same code again, in whatever page of memory. A
-// program that is started again, or that maps its own copy of a library,
-// has the code of the one before at the same addresses.
-type keptCode struct {
-	hash uint64 // codePage.hash of the page
-	// next is that of the page after it, if blocks go on there (goesOn).
-	next   uint64
-	goesOn bool
-	x86    bool
-	ids    []uint32
-}
-
-// retire takes the blocks of virtual page vpn translated from linear page
-// lin out of use, and keeps those with code (kept). Links within a page
-// (translate.go, linkRef) join blocks of one virtual page and one linear
-// page and are never undone, so those blocks go, and come back, together.
-// The caller undoes the links to them from other pages, before or after.
-func (c *CPU) retire(vpn, lin uint64) {
-	var g keptCode
-	next, same := uint32(0), true
-	left := c.vpages[vpn][:0]
-	for _, id := range c.vpages[vpn] {
-		b := &c.blocks[id]
-		if uint64(b.page)<<12 != lin {
-			left = append(left, id)
-			continue
-		}
-		c.byPC.remove(c.blocks, b.pc)
-		c.uncache(b.pc)
-		if b.n == 0 {
-			b.gen = dead
-			c.freeBlocks = append(c.freeBlocks, id)
-			continue
-		}
-		b.gen = retired
-		g.ids = append(g.ids, id)
-		if b.next != 0 {
-			same = same && (next == 0 || next == b.next)
-			next = b.next
-			if p := c.pages[uint64(next)<<12]; p != nil {
-				g.next = p.hash
-				p.ids = slices.DeleteFunc(p.ids, func(o uint32) bool { return o == id })
-			}
-		}
-	}
-	if len(left) == 0 {
-		delete(c.vpages, vpn)
-	} else {
-		c.vpages[vpn] = left
-	}
-	if len(g.ids) == 0 {
-		return
-	}
-	p := c.pages[lin]
-	p.ids = slices.DeleteFunc(p.ids, func(id uint32) bool { return c.blocks[id].gen == retired })
-	g.hash, g.goesOn, g.x86 = p.hash, next != 0, p.x86
-	if !same {
-		// The page after was mapped anew between two of the blocks, which
-		// no content brings back together.
-		c.bury(g.ids)
-		return
-	}
-	for k := range c.kept[vpn] {
-		if o := &c.kept[vpn][k]; o.hash == g.hash && o.next == g.next && o.goesOn == g.goesOn && o.x86 == g.x86 {
-			c.bury(o.ids)
-			*o = g
-			return
-		}
-	}
-	c.kept[vpn] = append(c.kept[vpn], g)
-}
-
-// bury marks retired blocks dropped for good. Their records stay (newBlock).
-func (c *CPU) bury(ids []uint32) {
-	for _, id := range ids {
-		c.dropMetered(id)
-		c.blocks[id].gen = dead
-	}
-}
-
-// revive puts the blocks kept of the code that virtual page pc's holds in
-// linear page lin, where none of the page's is in use, back into use. false:
-// none were kept.
-func (c *CPU) revive(cpu, pc, lin uint64) bool {
-	vpn := pc >> 12
-	// The blocks of pages the virtual page mapped before may be of the same
-	// code: kept first.
-	for k := 0; k < len(c.vpages[vpn]); {
-		b := &c.blocks[c.vpages[vpn][k]]
-		if from := uint64(b.page) << 12; from != lin {
-			c.dropVPage(vpn, from)
-			k = 0
-			continue
-		}
-		if b.n > 0 {
-			return false
-		}
-		k++
-	}
-	if len(c.kept[vpn]) == 0 {
-		return false
-	}
-	if !c.unchanged(lin) {
-		c.keepPage(lin)
-	}
-	is := func(g keptCode) bool { return g.hash == c.pages[lin].hash && g.x86 == c.x86 }
-	next := uint64(0)
-	if slices.ContainsFunc(c.kept[vpn], func(g keptCode) bool { return is(g) && g.goesOn }) {
-		if at, ok := c.fetchPage(cpu, pc+pageSize); ok {
-			if !c.unchanged(at) {
-				c.keepPage(at)
-			}
-			if c.pages[lin] == nil { // it went as the page after it was looked at
-				return false
-			}
-			next = at
-		}
-	}
-	k := slices.IndexFunc(c.kept[vpn], func(g keptCode) bool {
-		return is(g) && (!g.goesOn || next != 0 && c.pages[next].hash == g.next)
-	})
-	if k < 0 {
-		return false
-	}
-	g := c.kept[vpn][k]
-	c.kept[vpn] = slices.Delete(c.kept[vpn], k, k+1)
-	c.retire(vpn, lin) // records without code
-	p := c.pages[lin]
-	for _, id := range g.ids {
-		b := &c.blocks[id]
-		b.page, b.gen = uint32(lin>>12), c.gen
-		p.ids = append(p.ids, id)
-		if b.next != 0 {
-			b.next = uint32(next >> 12)
-			np := c.pages[next]
-			np.ids = append(np.ids, id)
-		}
-		c.byPC.set(c.blocks, id)
-	}
-	c.vpages[vpn] = g.ids
-	c.stats.Revived += len(g.ids)
-	return true
-}
-
-// uncache empties the jump cache's entry of pc, if it has one of the
-// epoch.
-func (c *CPU) uncache(pc uint64) {
-	i := jumpIndex(pc)
-	for _, e := range []*[2]uint64{&c.st.jump[i], &c.st.jump[i^jumpWay]} {
-		if e[0] == c.st.jumpTag(pc) {
-			e[0] = invalidTag
-		}
-	}
-}
-
-// The generations of blocks out of use, never current ones: a dropped
-// block's, and that of one kept for its code to come back (CPU.kept).
-const (
-	dead    = ^uint64(0)
-	retired = dead - 1
-)
-
-// dropMetered drops block id's metered translation.
-func (c *CPU) dropMetered(id uint32) {
-	if m, ok := c.metered[id]; ok {
-		if m != noMetered {
-			c.blocks[m].gen = dead
-		}
-		delete(c.metered, id)
-	}
-}
-
-// forget marks block id dropped, which has left byPC, and takes it out
-// of vpages. Its record stays if it has code (newBlock). The links to its
-// page from other pages must be undone first (unlinkPages): a link goes
-// only to a block of vpages (FlushRange).
-func (c *CPU) forget(id uint32) {
-	c.dropMetered(id)
-	b := &c.blocks[id]
-	vpn := b.pc >> 12
-	l := c.vpages[vpn]
-	for i, o := range l {
-		if o == id {
-			l[i] = l[len(l)-1]
-			l = l[:len(l)-1]
-			break
-		}
-	}
-	if len(l) == 0 {
-		delete(c.vpages, vpn)
-	} else {
-		c.vpages[vpn] = l
-	}
-	for _, page := range []uint32{b.page, b.next} {
-		p := c.pages[uint64(page)<<12]
-		if p == nil || b.n == 0 || page == 0 {
-			continue
-		}
-		for i, o := range p.ids {
-			if o == id {
-				p.ids[i] = p.ids[len(p.ids)-1]
-				p.ids = p.ids[:len(p.ids)-1]
-				break
-			}
-		}
-	}
-	b.gen = dead
-	if b.n == 0 {
-		c.freeBlocks = append(c.freeBlocks, id)
-	}
-}
-
 func (c *CPU) resetArena() {
 	c.arena.ring.reset()
 	// The jump cache's addresses point into code the arena now reuses:
 	// none may lead a mispredicted tag check into the middle of a block
 	// (an access whose x17 and x24 are no TLB page and offset there).
-	// Entries of the old epoch never match; their addresses go to 0.
-	for i := range c.st.jump {
-		c.st.jump[i][1] = 0
-	}
+	c.st.clearJump()
 	c.stats.Resets++
 	c.blocks = c.blocks[:0]
 	c.freeBlocks = c.freeBlocks[:0]
@@ -2165,8 +1925,8 @@ func (c *CPU) resetArena() {
 	c.byPC.clear()
 	clear(c.pages)
 	clear(c.vpages)
-	clear(c.kept)
-	c.st.newEpoch()
+	c.clearEpochs()
+	c.lastEpoch, c.freeEpochs, c.spentEpochs = 0, c.freeEpochs[:0], c.spentEpochs[:0]
 }
 
 // empty forgets what the chunk held.
@@ -2190,25 +1950,31 @@ func (c *CPU) used() int {
 		m := &c.chunks[k]
 		n += 16*m.nlinks + 4*len(m.sites) + 8*len(m.far)
 	}
-	return n + 128*len(c.pages) + 64*len(c.vpages) + 128*len(c.kept)
+	return n + 128*len(c.pages) + 64*len(c.vpages) + 128*(int(c.lastEpoch)-len(c.freeEpochs)-len(c.spentEpochs))
 }
 
 // makeRoom brings used under the budget: it empties the oldest chunks
 // (those after the current one, in the ring's order), and if that is
 // not enough, as when records without code are many, resets the arena.
 func (c *CPU) makeRoom() {
-	r := &c.arena.ring
 	for c.used() > c.budget {
-		k := r.next()
-		for k != r.cur && r.empty(k) {
-			k = (k + 1) % r.n
-		}
-		if k == r.cur {
-			c.resetArena()
-			return
-		}
-		c.evict(k)
+		c.evictOldest()
 	}
+}
+
+// evictOldest empties the oldest chunk but the current one, or, if there
+// is none, resets the arena.
+func (c *CPU) evictOldest() {
+	r := &c.arena.ring
+	k := r.next()
+	for k != r.cur && r.empty(k) {
+		k = (k + 1) % r.n
+	}
+	if k == r.cur {
+		c.resetArena()
+		return
+	}
+	c.evict(k)
 }
 
 // nextChunk makes the next chunk current, emptied first if it holds
@@ -2224,12 +1990,12 @@ func (c *CPU) nextChunk() {
 // evict empties chunk k, which is not the current one: the translations
 // in it go, and nothing leads into it any more.
 //
-//   - The pages its blocks translate go, with every block of theirs in
-//     any chunk (dropPage): links within a page join blocks that are
-//     dropped together, and the links to them from other pages are undone.
+//   - The versions with a block in it go, with all of their blocks, in any
+//     chunk: links within a page join the blocks of a version, and the links
+//     to them from other pages are undone.
 //   - Every link slot whose link goes into the chunk, a dropped block's
-//     or a live one's, goes back to the unlinked stub; the jump cache
-//     starts a new epoch, with no address into the chunk: a mispredicted
+//     or a live one's, goes back to the unlinked stub, and the jump cache's
+//     entries into it are emptied, with their addresses: a mispredicted
 //     check leads into no code the chunk will hold next.
 //   - Its blocks' records, their metered translations' and its link slots
 //     are given back.
@@ -2238,32 +2004,23 @@ func (c *CPU) evict(k int) {
 	m := &c.chunks[k]
 	vpns := map[uint64]bool{}
 	for _, e := range m.blocks {
-		if b := &c.blocks[uint32(e)]; b.gen < retired && !b.metered && c.pages[uint64(b.page)<<12] != nil {
-			c.dropPageOf(uint64(b.page)<<12, vpns)
+		b := &c.blocks[uint32(e)]
+		if b.metered {
+			continue
 		}
-	}
-	for vpn, l := range c.kept {
-		l = slices.DeleteFunc(l, func(g keptCode) bool {
-			in := slices.ContainsFunc(g.ids, func(id uint32) bool { return int(c.blocks[id].addr/arenaChunk) == k })
-			if in {
-				c.bury(g.ids)
+		v := c.versionOf(b)
+		if v == nil {
+			continue // dropped before
+		}
+		used := c.inUse(v)
+		c.dropVersion(v)
+		if used {
+			vpns[v.vpn] = true
+			for _, lin := range []uint64{v.lin, v.next} {
+				if p := c.pages[lin]; p != nil && len(p.users) == 0 {
+					delete(c.pages, lin)
+				}
 			}
-			return in
-		})
-		if len(l) == 0 {
-			delete(c.kept, vpn)
-		} else {
-			c.kept[vpn] = l
-		}
-	}
-	for _, e := range m.blocks {
-		id := uint32(e)
-		b := &c.blocks[id]
-		if got, ok := c.byPC.get(c.blocks, b.pc); ok && got == id {
-			vpns[b.pc>>12] = true
-			c.byPC.remove(c.blocks, b.pc)
-			c.uncache(b.pc)
-			c.forget(id)
 		}
 	}
 	c.unlinkVPages(vpns)
@@ -2288,15 +2045,14 @@ func (c *CPU) evict(k int) {
 		}
 	}
 	c.farLinked = far
-	c.st.newEpoch()
 	for i := range c.st.jump {
 		if a := c.st.jump[i][1]; a >= lo && a < hi {
-			c.st.jump[i][1] = 0
+			c.st.jump[i] = [2]uint64{invalidTag, 0}
 		}
 	}
 	for _, e := range m.blocks {
 		id := uint32(e)
-		c.blocks[id] = block{gen: dead}
+		c.blocks[id] = block{}
 		c.freeBlocks = append(c.freeBlocks, id)
 	}
 	m.empty()
@@ -2327,7 +2083,7 @@ func (c *CPU) siteAt(b *block, off uintptr) int {
 			return int(s & 0xff)
 		}
 	}
-	panic(fmt.Sprintf("translate: no access at %#x of the block at %#x", off, b.pc))
+	panic(fmt.Sprintf("translate: no access at %#x of the block at %#x", off, b.pc()))
 }
 
 // invalidateStoreTarget drops the translations a store kwemu is about to

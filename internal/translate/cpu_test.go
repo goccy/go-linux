@@ -95,8 +95,13 @@ func (m *machine) reg(g int) uint64 { return binary.LittleEndian.Uint64(m.mem[te
 func (m *machine) untranslatable(pc uint64) {
 	c := m.cpu
 	c.enter(m.mem, false)
-	id := c.newBlock(block{pc: pc, gen: c.gen})
-	c.vpages[pc>>12] = append(c.vpages[pc>>12], id)
+	v := c.known(pc >> 12)
+	if v == nil {
+		lin, _ := c.fetchPage(testCPU, pc)
+		v = c.versionAt(testCPU, pc>>12, lin)
+	}
+	id := c.newBlock(block{tag: pc ^ v.epoch})
+	v.ids = append(v.ids, id)
 	c.byPC.set(c.blocks, id)
 }
 
@@ -144,14 +149,14 @@ func TestPCTable(t *testing.T) {
 		pc := (rng >> 33 % 3000) * 4
 		if id, ok := want[pc]; ok && step%3 == 0 {
 			tab.remove(blocks, pc)
-			blocks[id].pc = ^uint64(0) // the slot is free
+			blocks[id].tag = ^uint64(0) // the slot is free
 			delete(want, pc)
 			continue
 		}
 		if _, ok := want[pc]; ok {
 			continue
 		}
-		blocks = append(blocks, block{pc: pc})
+		blocks = append(blocks, block{tag: pc})
 		id := uint32(len(blocks) - 1)
 		tab.set(blocks, id)
 		want[pc] = id
@@ -483,7 +488,7 @@ func TestICIVAUDropsTranslations(t *testing.T) {
 }
 
 // A branch to a pc of 2^48 or more never runs a translation: its bits
-// 48-63 would otherwise meet an older epoch's in a jump cache tag, and
+// 48-63 would otherwise meet another epoch's in a jump cache tag, and
 // reach a dropped block's code.
 func TestDispatchOfAPCPast48Bits(t *testing.T) {
 	m := newMachine(t)
@@ -496,13 +501,15 @@ func TestDispatchOfAPCPast48Bits(t *testing.T) {
 	if ev := m.run(va); ev != evSyscall || m.reg(0) != 1 {
 		t.Fatalf("event %d, x0 %d; want a system call with x0 1", ev, m.reg(0))
 	}
-	old := m.cpu.st.misc[miscEpoch]
-	m.cpu.FlushAll()
-	now := m.cpu.st.misc[miscEpoch]
+	old := m.cpu.st.epochs[epochIndex(va>>12)]
 	m.unmapPage(va)
 	m.cpu.FlushRange(va, va+pageSize)
+	now := m.cpu.st.epochs[epochIndex(va>>12)]
+	if m.jumpEntry(va^old) == nil || old == now {
+		t.Fatal("the dropped block's entry is gone: the test does not test what it says")
+	}
 	le := binary.LittleEndian
-	le.PutUint64(m.mem[testRegs+8:], va^old^now) // the old entry's tag in this epoch
+	le.PutUint64(m.mem[testRegs+8:], va^old^now) // the entry's tag in this epoch
 	le.PutUint64(m.mem[testRegs:], 0)
 	le.PutUint64(m.mem[testRegs+regsPC:], vb)
 	le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40)
@@ -571,43 +578,42 @@ func TestCodeMappedAfterAFault(t *testing.T) {
 	if ev := m.run(vt); ev != evSyscall || m.reg(0) != 2 {
 		t.Errorf("after the store: event %d, x0 %d; want a system call with x0 2", ev, m.reg(0))
 	}
-	if _, ok := m.cpu.byPC.get(m.cpu.blocks, vs); !ok {
+	if _, ok := m.cpu.byPC.get(m.cpu.blocks, vs^m.cpu.st.epochs[epochIndex(vs>>12)]); !ok {
 		t.Error("the code mapped after the fault is never translated")
 	}
 }
 
-// At the last epoch, a branch to 0x0000ffffffffffff runs no emptied jump
-// cache entry's stale code: the epoch in which its tag would be invalidTag
-// is left out.
-func TestDispatchAtTheLastEpoch(t *testing.T) {
-	m := newMachine(t)
-	const target = uint64(0xffffffffffff)
-	const va, vb = 0x40000000, 0x500000
-	a, b := m.page(), m.page()
-	m.put(a, 0xd2800020, 0xd4000001) // movz x0, #1; svc #0
-	m.put(b, 0xd61f0020)             // br x1
-	m.mapPage(va, a, pteR|pteX)
-	m.mapPage(vb, b, pteR|pteX)
-	if ev := m.run(va); ev != evSyscall || m.reg(0) != 1 {
-		t.Fatalf("event %d, x0 %d; want a system call with x0 1", ev, m.reg(0))
+// jumpEntry is the jump cache's entry with a tag, or nil.
+func (m *machine) jumpEntry(tag uint64) *[2]uint64 {
+	i := jumpIndex(tag & (1<<48 - 1))
+	for _, e := range []*[2]uint64{&m.cpu.st.jump[i], &m.cpu.st.jump[i^jumpWay]} {
+		if e[0] == tag {
+			return e
+		}
 	}
-	m.unmapPage(va)
-	m.cpu.FlushRange(va, va+pageSize) // the entry emptied, its address kept
-	for m.cpu.st.misc[miscEpoch] != 0xfffe<<48 {
-		m.cpu.FlushAll()
-	}
-	le := binary.LittleEndian
-	le.PutUint64(m.mem[testRegs+8:], target)
-	le.PutUint64(m.mem[testRegs:], 0)
-	le.PutUint64(m.mem[testRegs+regsPC:], vb)
-	le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40)
-	asked := false
-	m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 { asked = true; return evFault }, func() {})
-	if !asked {
-		t.Errorf("a branch to %#x ran translated code (x0 %d); want kwemu's fault", target, m.reg(0))
-	}
-	if m.cpu.st.newEpoch(); m.cpu.st.misc[miscEpoch] != 0 {
-		t.Errorf("epoch %#x after the last", m.cpu.st.misc[miscEpoch])
+	return nil
+}
+
+// At no epoch that a virtual page may have does a branch to
+// 0x0000ffffffffffff take an emptied jump cache entry: its tag is never
+// invalidTag.
+func TestDispatchFindsNoEmptiedEntry(t *testing.T) {
+	const target, vb = uint64(0xffffffffffff), 0x500000
+	for _, epoch := range []uint64{0, 1 << 48, epochCount << 48, noEpoch} {
+		m := newMachine(t)
+		b := m.page()
+		m.put(b, 0xd61f0020) // br x1
+		m.mapPage(vb, b, pteR|pteX)
+		m.cpu.st.epochs[epochIndex(target>>12)] = epoch
+		le := binary.LittleEndian
+		le.PutUint64(m.mem[testRegs+8:], target)
+		le.PutUint64(m.mem[testRegs+regsPC:], vb)
+		le.PutUint64(m.mem[testCPU+cpuBudget:], 1<<40)
+		asked := false
+		m.cpu.Run(m.mem, testCPU, testRegs, func() uint32 { asked = true; return evFault }, func() {})
+		if !asked {
+			t.Errorf("epoch %#x: a branch to %#x ran translated code; want kwemu's fault", epoch, target)
+		}
 	}
 }
 
@@ -692,9 +698,8 @@ func TestCodePageRefilledAfterAnotherMappingsFlush(t *testing.T) {
 }
 
 // A kernel that remaps a mapped page without a flush (a fault of the
-// kernel's) leaves a link from a block of the new page to a block of the
-// old one; once that block is dropped, the exits of its code still find
-// its record: no panic of the host.
+// kernel's): the page's old code runs on, all of it, as from a TLB that
+// still has the page, until the page is flushed; the new code runs then.
 func TestRemapWithoutAFlush(t *testing.T) {
 	m := newMachine(t)
 	const va, data = 0x400000, 0x600000
@@ -718,17 +723,13 @@ func TestRemapWithoutAFlush(t *testing.T) {
 	}
 	m.mapPage(va, b, pteR|pteX)          // no flush: the kernel's fault
 	m.cpu.FlushRange(0x900000, 0x901000) // an unrelated flush
-	m.run(va + 0x100)
-	m.cpu.FlushAll()
-	m.run(va + 8)
-	// The dropped block's code misses the TLB; at its pc the page now
-	// holds a NOP, which kwemu runs.
-	le := binary.LittleEndian
-	le.PutUint64(m.mem[testRegs+8:], 0)
-	le.PutUint64(m.mem[testRegs+regsPC:], va+0x100)
-	le.PutUint64(m.mem[testCPU+cpuBudget:], 1000)
-	if ev := m.cpu.Run(m.mem, testCPU, testRegs, m.kwemuStoresAndNops, func() {}); ev != evSyscall || m.reg(0) != 9 {
-		t.Errorf("event %d, x0 %d; want a system call with x0 9", ev, m.reg(0))
+	binary.LittleEndian.PutUint64(m.mem[testRegs+8:], 0)
+	if ev := m.run(va + 8); ev != evSyscall || m.reg(1) != 0x1234 {
+		t.Errorf("before the flush: event %d, x1 %#x; want a system call with x1 0x1234", ev, m.reg(1))
+	}
+	m.cpu.FlushRange(va, va+pageSize)
+	if ev := m.run(va + 0x100); ev != evSyscall || m.reg(0) != 9 {
+		t.Errorf("after the flush: event %d, x0 %d; want a system call with x0 9", ev, m.reg(0))
 	}
 }
 
@@ -815,8 +816,9 @@ func TestFreeRecordsAcrossAnArenaReset(t *testing.T) {
 	if ev := runAt(va); ev != evSyscall || m.reg(0) != 2 {
 		t.Fatalf("event %d, x0 %d; want a system call with x0 2", ev, m.reg(0))
 	}
-	if len(m.cpu.freeBlocks) == 0 {
-		t.Fatal("no free record: the test does not test what it says")
+	m.cpu.dropVersion(m.cpu.vpages[va>>12].versions[0]) // that of the first page
+	if len(m.cpu.freeBlocks) != 2 {
+		t.Fatal("no two free records: the test does not test what it says")
 	}
 	m.cpu.resetArena()
 	m.mapPage(vb, c, pteR|pteX)

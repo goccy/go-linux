@@ -1,58 +1,58 @@
 package translate
 
-// pcTable maps a guest pc to the block of that pc in CPU.blocks: an
-// open-addressing hash table of block indexes plus one (0 is an empty
-// slot), whose keys are the blocks' own pcs. It costs 4 bytes a slot,
-// where a Go map of the same costs several times that.
+// pcTable maps the tag of a guest pc in a version of its page (block.tag)
+// to its block in CPU.blocks: an open-addressing hash table of block indexes
+// plus one (0 is an empty slot), whose keys are the blocks' own tags. It
+// costs 4 bytes a slot, where a Go map of the same costs several times that.
 type pcTable struct {
 	slots []uint32
 	n     int // entries
 }
 
-func pcHash(pc uint64) uint64 { return (pc >> 2) * 0x9e3779b97f4a7c15 }
+func tagHash(tag uint64) uint64 { return (tag ^ tag>>36) * 0x9e3779b97f4a7c15 }
 
-// find returns the slot of pc, which holds its block or is empty.
-func (t *pcTable) find(blocks []block, pc uint64) int {
+// find returns the slot of tag, which holds its block or is empty.
+func (t *pcTable) find(blocks []block, tag uint64) int {
 	mask := uint64(len(t.slots) - 1)
-	i := pcHash(pc) >> 32 & mask
+	i := tagHash(tag) >> 32 & mask
 	for {
 		s := t.slots[i]
-		if s == 0 || blocks[s-1].pc == pc {
+		if s == 0 || blocks[s-1].tag == tag {
 			return int(i)
 		}
 		i = (i + 1) & mask
 	}
 }
 
-// get returns the block of pc.
-func (t *pcTable) get(blocks []block, pc uint64) (uint32, bool) {
+// get returns the block of tag.
+func (t *pcTable) get(blocks []block, tag uint64) (uint32, bool) {
 	if t.n == 0 {
 		return 0, false
 	}
-	s := t.slots[t.find(blocks, pc)]
+	s := t.slots[t.find(blocks, tag)]
 	return s - 1, s != 0
 }
 
-// set makes id the block of its pc (blocks[id].pc).
+// set makes id the block of its tag (blocks[id].tag).
 func (t *pcTable) set(blocks []block, id uint32) {
 	if 4*(t.n+1) > 3*len(t.slots) {
 		t.grow(blocks)
 	}
-	i := t.find(blocks, blocks[id].pc)
+	i := t.find(blocks, blocks[id].tag)
 	if t.slots[i] == 0 {
 		t.n++
 	}
 	t.slots[i] = id + 1
 }
 
-// remove forgets the block of pc, keeping every other entry reachable
+// remove forgets the block of tag, keeping every other entry reachable
 // from its home slot (backward-shift deletion).
-func (t *pcTable) remove(blocks []block, pc uint64) {
+func (t *pcTable) remove(blocks []block, tag uint64) {
 	if t.n == 0 {
 		return
 	}
 	mask := uint64(len(t.slots) - 1)
-	i := uint64(t.find(blocks, pc))
+	i := uint64(t.find(blocks, tag))
 	if t.slots[i] == 0 {
 		return
 	}
@@ -65,7 +65,7 @@ func (t *pcTable) remove(blocks []block, pc uint64) {
 		if s == 0 {
 			return
 		}
-		home := pcHash(blocks[s-1].pc) >> 32 & mask
+		home := tagHash(blocks[s-1].tag) >> 32 & mask
 		// Move s into the hole at i unless its home lies cyclically in
 		// (i, j].
 		if (j > i && (home <= i || home > j)) || (j < i && home <= i && home > j) {

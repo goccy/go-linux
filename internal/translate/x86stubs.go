@@ -15,7 +15,8 @@ package translate
 //
 // dispatch (rcx = guest pc): exit with exitIRQ if the interrupt word is
 // set; branch to pc's translation if pc is below 2^48 and the jump cache
-// has it in the current epoch, else exit with exitLookup.
+// has it with the epoch of its page's version (state.epochs), else exit
+// with exitLookup.
 //
 // unlinked (rcx = a link slot's index, linkIndex): dispatch to the
 // slot's pc, and on a hit link the slot to the translation and note it
@@ -104,7 +105,10 @@ func x86StubCode() (code []byte, entries [2]int, offs [numStubs]int) {
 		a.shiftRI(true, shShr, rax, 48)
 		high := a.jcc(ccNE)
 		// rdx = the tag pc has; rsi = its entry's offset in a way.
-		a.load(true, rdx, memOf(xS, 8*miscEpoch))
+		a.movRR(true, rdx, rcx)
+		a.shiftRI(true, shShr, rdx, 12)
+		a.aluRI(false, aluAnd, rdx, epochEntries-1)
+		a.load(true, rdx, mem{base: xS, index: rdx, scale: 8, disp: epochsOffset})
 		a.aluRR(true, aluXor, rdx, rcx)
 		a.movRR(true, rsi, rcx)
 		a.shiftRI(true, shShr, rsi, jumpFold)

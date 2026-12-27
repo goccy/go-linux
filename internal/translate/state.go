@@ -33,11 +33,13 @@ package translate
 //	jumpOffset    the jump cache: jumpEntries entries of {tag, host address
 //	              of a translation}, indexed by jumpIndex of the guest
 //	              pc, two ways a set (index and index ^ jumpWay); the tag
-//	              is pc XOR the epoch (miscEpoch), so that a new epoch
-//	              empties the cache at once
+//	              is pc XOR the epoch of its page's version (versions.go)
 //	linkedOffset  the addresses of the slots the unlinked stub linked
 //	              since Go took its notes (miscLinked), linkedRing of them
 //	upperOffset   an x86-64 guest's vector registers (gxVecs)
+//	epochsOffset  epochEntries epochs, indexed by epochIndex of the virtual
+//	              page number of a pc: that of the version the page holds,
+//	              in bits 48-63; 0 when not known
 //	linksOffset   the link slots: maxLinks of {the address a link goes to,
 //	              its pc}, a link's slot read as [x25, x17, LSL #3] with
 //	              x17 = linkIndex(slot)
@@ -84,7 +86,6 @@ const (
 	miscNZCV            // the guest NZCV when it returned
 	miscHostLR          // the return address into enter
 	miscZero            // a zero word: the interrupt word when there is none
-	miscEpoch           // the jump cache's epoch, in bits 48-63
 	miscVRegs           // host address of struct kw_regs's V registers
 	miscLinkSlot        // the unlinked stub's slot
 	miscLinked          // the slots the unlinked stub linked since Go took its notes (state.linked; CPU.drainLinked), linkedRing if more
@@ -120,7 +121,10 @@ const (
 	linkedBits   = 12
 	linkedRing   = 1 << linkedBits
 	upperOffset  = linkedOffset + linkedRing*8 // the high halves of an x86 guest's YMM0-YMM15 (gxVecs)
-	linksOffset  = upperOffset + gxVecsBytes   // the link slots
+	epochsOffset = upperOffset + gxVecsBytes   // the epochs of virtual pages' versions
+	epochBits    = 16
+	epochEntries = 1 << epochBits
+	linksOffset  = epochsOffset + epochEntries*8 // the link slots
 	// maxLinks: the slots of every chunk (chunks.go): chunk k has
 	// slotsPerChunk from k*slotsPerChunk on.
 	maxLinks = maxChunks * slotsPerChunk
@@ -158,6 +162,7 @@ type state struct {
 	// since Go took its notes, the first linkedRing of them (miscLinked).
 	linked [linkedRing]uint64
 	vecs   gxVecs
+	epochs [epochEntries]uint64
 	links  [maxLinks][2]uint64
 }
 
@@ -246,32 +251,14 @@ func (s *state) clearSet(i uint16) {
 	}
 }
 
-// newEpoch empties the jump cache: entries of an older epoch never
-// match. After 2^16-1 epochs, all but the one whose tags could be
-// invalidTag, they come round: it is cleared then.
-func (s *state) newEpoch() {
-	s.misc[miscEpoch] += 1 << 48
-	if s.misc[miscEpoch]>>48 == 0xffff {
-		s.misc[miscEpoch] = 0
-		s.clearJump()
-	}
-}
-
+// clearJump empties the jump cache, whose addresses go to 0: they may
+// point into code the arena reuses, where a mispredicted tag check must not
+// lead.
 func (s *state) clearJump() {
 	for i := range s.jump {
-		s.jump[i][0] = invalidTag
+		s.jump[i] = [2]uint64{invalidTag, 0}
 	}
 }
-
-// current says whether a jump cache tag is of the current epoch (its
-// bits 48-63: a pc in the jump cache is below 2^48, and dispatch looks no
-// other up there).
-func (s *state) current(tag uint64) bool {
-	return tag != invalidTag && tag>>48 == s.misc[miscEpoch]>>48
-}
-
-// jumpTag is the tag of pc's entry in the current epoch.
-func (s *state) jumpTag(pc uint64) uint64 { return pc ^ s.misc[miscEpoch] }
 
 // jumpIndex is the first way of pc's set: the instruction number
 // (pc >> 2) folded with the bits above the index, so that code at the

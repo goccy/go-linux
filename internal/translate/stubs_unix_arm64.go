@@ -14,8 +14,9 @@ package translate
 // return to enter.
 //
 // dispatch (x17 = guest pc): exit with exitIRQ if the interrupt word
-// is set; branch to pc's translation if pc is below 2^48 and the jump cache has it in the current epoch, else exit with
-// exitLookup. The pc it exits with, or looks up again, is the address
+// is set; branch to pc's translation if pc is below 2^48 and the jump
+// cache has it with the epoch of its page's version (state.epochs), else
+// exit with exitLookup. The pc it exits with, or looks up again, is the address
 // the branch reaches (untag: a top byte under a clear bit 55 reads as
 // zero, as kwemu's BR, BLR and RET read it).
 //
@@ -128,9 +129,9 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 		a.ldrImm(2, t0, t0, 0)
 		irq := a.pos()
 		a.cbnz(false, t0, 0)
-		// A pc of 2^48 or more has no translation, and its tag (state.go,
-		// jumpTag) could be another's: bits 48-63 mix with the epoch's (an
-		// old epoch's entry would match). Such a pc is looked up again
+		// A pc of 2^48 or more has no translation, and its tag could be
+		// another's: bits 48-63 mix with the epoch's (an entry of another
+		// version would match). Such a pc is looked up again
 		// untagged, and if untagging changes nothing Go looks it up (and
 		// kwemu faults).
 		lookup := a.pos()
@@ -167,8 +168,12 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 			}
 			a.br(t0)
 		}
-		a.ldrImm(3, t2, regS, 8*miscEpoch)
-		a.eorLSR(t2, t2, t1, 0) // t2 = the tag pc has
+		// t2 = the tag pc has, with the epoch of its page's version.
+		a.ubfx(t2, t1, 12, epochBits)
+		a.addReg(t2, regS, t2, 3)
+		a.addImm(t2, t2, epochsOffset&^0xfff)
+		a.ldrImm(3, t2, t2, epochsOffset&0xfff)
+		a.eorLSR(t2, t2, t1, 0)
 		slotOf(false)
 		a.ldrImm(3, t3, t0, jumpOffset&0xfff)
 		a.eorLSR(t3, t3, t2, 0)

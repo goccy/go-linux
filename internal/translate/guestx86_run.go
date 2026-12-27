@@ -241,7 +241,7 @@ func (c *CPU) atInsnX86(b *block, k int) uint64 {
 		c.nzcv, r[gxRes], r[gxArg] = canonicalFlags(arithFlags(f, c.nzcv, r[gxRes], r[gxArg]))
 		c.st.misc[miscNZCV] = c.nzcv
 	}
-	return b.pc&^0xfff | gxMarkOffset(m)
+	return b.pc()&^0xfff | gxMarkOffset(m)
 }
 
 // decodeAt decodes the instruction at pc, which may go on in the next

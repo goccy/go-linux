@@ -75,7 +75,7 @@ func TestBlocksInTheLastChunk(t *testing.T) {
 		if b.n > 0 {
 			n++
 			if int(b.addr) < last+r.start {
-				t.Errorf("the block at %#x is at offset %#x, not after the last chunk's stubs", b.pc, b.addr)
+				t.Errorf("the block at %#x is at offset %#x, not after the last chunk's stubs", b.pc(), b.addr)
 			}
 		}
 	}
@@ -223,8 +223,13 @@ func TestPageListsHoldLiveBlocks(t *testing.T) {
 		}
 	}
 	for _, lin := range []uint64{a, b} {
-		if p := c.pages[lin]; p != nil && len(p.ids) > 1 {
-			t.Errorf("page %#x lists %d blocks; want its one", lin, len(p.ids))
+		if p := c.pages[lin]; p != nil && len(p.users) > 1 {
+			t.Errorf("page %#x lists %d users; want one at most", lin, len(p.users))
+		}
+	}
+	for _, v := range c.vpages[va>>12].versions {
+		if len(v.ids) != 1 {
+			t.Errorf("a version of the page lists %d blocks; want its one", len(v.ids))
 		}
 	}
 	if c.stats.Evictions == 0 {
