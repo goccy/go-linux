@@ -141,16 +141,17 @@ const (
 	// refused.
 	RegionJIT
 	// BasicBlockJIT translates the guest's code to native code a block at
-	// a time as it is first run (a block goes on past its conditional
-	// branches, up to an unconditional branch or 64 instructions), and
-	// runs the guest's code from those translations; the processor
-	// interprets the instructions the translator leaves to it: those the
-	// host's processor has no counterpart of (the optional ones an arm64 host
-	// lacks, such as the LSE atomics or the cryptographic ones; on amd64,
-	// those that need FMA, AES-NI or PCLMULQDQ where it lacks them), the
-	// system instructions without a fixed value, and other rare ones. On
-	// an arm64 host most instructions are copied, on an amd64 host each
-	// is translated to x86-64 code, floating-point, vector and atomic
+	// a time as it is first run, on an amd64 host the fourth time (a block
+	// goes on past its conditional branches, up to an unconditional branch
+	// or 64 instructions), and runs the guest's code from those
+	// translations; the processor interprets the instructions the
+	// translator leaves to it: those the host's processor has no counterpart
+	// of (the optional ones an arm64 host lacks, such as the LSE atomics or
+	// the cryptographic ones; on amd64, those that need FMA, AES-NI or
+	// PCLMULQDQ where it lacks them), the system instructions without a
+	// fixed value, and other rare ones. On an arm64 host most instructions
+	// are copied, on an amd64 host each is translated to x86-64 code,
+	// floating-point, vector and atomic
 	// ones too. The x86-64 code of linux/amd64 images is translated on
 	// both hosts, all but 32-bit programs, x87 instructions and a few
 	// rare ones, which the processor interprets. Memory accesses are

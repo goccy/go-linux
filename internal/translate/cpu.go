@@ -222,6 +222,9 @@ type block struct {
 	// CPU.metered names it for, which runs only right after that block
 	// was looked up and goes with it.
 	metered bool
+	// cold counts down to 1, the run at which the code is translated: kwemu
+	// runs it till then, and n is 0. 0: it was, as far as it can be.
+	cold uint8
 }
 
 // pc is the guest pc of the block's code.
@@ -1108,7 +1111,7 @@ func (c *CPU) learnFeatures(cpu, pc uint64, words []uint32, n uint64) {
 	for _, p := range c.vpages {
 		for _, v := range p.versions {
 			v.ids = slices.DeleteFunc(v.ids, func(id uint32) bool {
-				if c.blocks[id].n > 0 {
+				if c.blocks[id].n > 0 || c.blocks[id].cold > 0 {
 					return false
 				}
 				c.byPC.remove(c.blocks, c.blocks[id].tag)
@@ -1402,11 +1405,13 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 	// other's has its epoch, nor any the epoch of a page without one.
 	if id, ok := c.byPC.get(c.blocks, pc^c.st.epochs[epochIndex(pc>>12)]); ok {
 		b := &c.blocks[id]
-		if b.n > 0 {
-			c.stats.JumpMisses++
+		if b.cold == 0 {
+			if b.n > 0 {
+				c.stats.JumpMisses++
+			}
+			c.cache(b)
+			return b
 		}
-		c.cache(b)
-		return b
 	}
 	v := c.known(pc >> 12)
 	if v == nil {
@@ -1418,10 +1423,27 @@ func (c *CPU) lookup(cpu, pc uint64) *block {
 			return nil
 		}
 	}
-	if id, ok := c.byPC.get(c.blocks, pc^v.epoch); ok {
-		return c.ready(v, id)
+	id, ok := c.byPC.get(c.blocks, pc^v.epoch)
+	if (!ok || c.blocks[id].cold == 1) && c.used() > c.budget {
+		// A record or a translation is to be made.
+		if c.makeRoom(); !c.inUse(v) {
+			return c.lookup(cpu, pc) // anew: there is room now
+		}
 	}
-	return c.translate(cpu, pc, v)
+	if !ok {
+		id = c.newBlock(block{tag: pc ^ v.epoch, cold: v.cold})
+		v.ids = append(v.ids, id)
+		c.byPC.set(c.blocks, id)
+	}
+	switch b := &c.blocks[id]; b.cold {
+	case 0:
+		return c.ready(v, id)
+	case 1:
+		return c.translate(cpu, pc, v, id)
+	default:
+		b.cold--
+		return nil
+	}
 }
 
 // ready lets translated code find block id of v, a known version.
@@ -1432,18 +1454,9 @@ func (c *CPU) ready(v *version, id uint32) *block {
 	return b
 }
 
-// translate is lookup of code of v, a known version, that has no block at
-// pc.
-func (c *CPU) translate(cpu, pc uint64, v *version) *block {
-	if v.wait > 0 {
-		v.wait--
-		return nil // kwemu runs it
-	}
-	if c.used() > c.budget {
-		if c.makeRoom(); !c.inUse(v) {
-			return c.lookup(cpu, pc) // anew: there is room now
-		}
-	}
+// translate is lookup of code at pc of v, a known version, whose block id is
+// to be translated now.
+func (c *CPU) translate(cpu, pc uint64, v *version, id uint32) *block {
 	next, atEnd := uint64(0), c.x86 && pc&0xfff > pageSize-maxBlock*gxMaxLen
 	if atEnd {
 		if at, ok := c.fetchPage(cpu, pc+pageSize); ok {
@@ -1497,13 +1510,10 @@ func (c *CPU) translate(cpu, pc uint64, v *version) *block {
 			c.noteFarLinks(pc, t, k, mark)
 		}
 	}
-	b := block{tag: pc ^ v.epoch, n: uint8(t.n)}
-	var id uint32
-	if t.n == 0 {
-		id = c.newBlock(b)
-	} else {
-		var err error
-		if id, err = c.place(b, t); err != nil {
+	b := &c.blocks[id]
+	b.n, b.cold = uint8(t.n), 0
+	if t.n > 0 {
+		if err := c.place(id, t); err != nil {
 			panic(fmt.Sprintf("translate: writing a block's code: %v", err))
 		}
 		if crosses && !v.goesOn {
@@ -1512,27 +1522,25 @@ func (c *CPU) translate(cpu, pc uint64, v *version) *block {
 		c.stats.Translated++
 		c.stats.GuestInsns += t.n
 	}
-	v.ids = append(v.ids, id)
-	c.byPC.set(c.blocks, id)
 	return c.ready(v, id)
 }
 
-// place writes t, the translation b is the record of, into the current
-// chunk, and stores the record.
-func (c *CPU) place(b block, t translation) (uint32, error) {
+// place writes t, the translation block id is the record of, into the
+// current chunk.
+func (c *CPU) place(id uint32, t translation) error {
 	addr, err := c.arena.place(t)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	m := &c.chunks[c.arena.ring.cur]
+	b := &c.blocks[id]
 	b.addr = uint32(addr - c.arena.base)
 	b.sites = uint32(len(m.sites))
 	b.nsites = uint8(len(t.sites))
 	m.sites = append(append(m.sites, t.sites...), t.marks...)
 	c.stats.CodeBytes += t.size()
-	id := c.newBlock(b)
 	m.blocks = append(m.blocks, uint64(b.addr)<<32|uint64(id))
-	return id, nil
+	return nil
 }
 
 // codeOf is the content of page lin, one of c.pages, or nil if it is no
@@ -1666,8 +1674,9 @@ func (c *CPU) meteredOf(b *block) *block {
 		return nil
 	}
 	// b may move as blocks grows: id names it.
-	m, err := c.place(block{tag: b.tag, n: b.n, metered: true}, t)
-	if err != nil {
+	m := c.newBlock(block{tag: b.tag, n: b.n, metered: true})
+	if err := c.place(m, t); err != nil {
+		c.freeBlocks = append(c.freeBlocks, m)
 		cm.nlinks = mark
 		return nil
 	}

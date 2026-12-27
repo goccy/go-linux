@@ -26,6 +26,9 @@ const (
 	testPages = 0x20000
 )
 
+// The tests' code is translated at its first run, unless they say otherwise.
+func init() { host.coldRuns = 1 }
+
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	return newMachineOf(t, 8<<20)
@@ -768,12 +771,25 @@ func TestRecordsWithoutCodeDoNotPileUp(t *testing.T) {
 // they count against the budget all the same, and past it, with no chunk
 // to empty, the arena is reset.
 func TestRecordsAreBounded(t *testing.T) {
+	recordsAreBounded(t, 0xd50b7520) // ic ivau, x0
+}
+
+// So do the records of code that never runs often enough to be translated.
+func TestColdRecordsAreBounded(t *testing.T) {
+	host.coldRuns = 4
+	defer func() { host.coldRuns = 1 }()
+	recordsAreBounded(t, 0xd503201f) // nop
+}
+
+// recordsAreBounded runs the instruction and a system call once at each of
+// many addresses.
+func recordsAreBounded(t *testing.T, insn uint32) {
 	const records = 40000
 	// Page tables for that many pages: a leaf table maps 512.
 	m := newMachineOf(t, 8<<20+records/512*pageSize)
 	m.cpu.budget = m.cpu.used() + records/2*recordBytes
 	p := m.page()
-	m.put(p, 0xd50b7520, 0xd4000001) // ic ivau, x0; svc #0
+	m.put(p, insn, 0xd4000001) // svc #0
 	le := binary.LittleEndian
 	const base = 0x10000000
 	for i := range records {

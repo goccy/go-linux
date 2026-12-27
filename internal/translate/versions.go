@@ -31,11 +31,7 @@ type version struct {
 	nextHash uint64
 	goesOn   bool
 	ids      []uint32 // its blocks
-	// wait is how many times kwemu is still to run code of it before it is
-	// translated. A page whose content changes all the time (code beside
-	// data it writes) has every content translated for nothing: the more
-	// contents it had, the longer a new one waits.
-	wait int
+	cold     uint8    // the run at which a block of it is translated (block.cold)
 
 	// While it is the one its virtual page holds (vpage.now): the linear
 	// pages of its code and (goesOn) of the page after, and the flush
@@ -151,7 +147,10 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 		if len(p.versions) == maxVersions {
 			c.dropVersion(p.versions[0])
 		}
-		v = &version{vpn: vpn, epoch: epoch, hash: hash, x86: c.x86, wait: len(p.versions) / 4}
+		// The blocks of a page whose content changes all the time (code
+		// beside data it writes) would be translated for nothing at each:
+		// the more contents it had, the later those of a new one are.
+		v = &version{vpn: vpn, epoch: epoch, hash: hash, x86: c.x86, cold: uint8(host.coldRuns + len(p.versions)/4)}
 	}
 	p.versions = append(p.versions, v)
 	p.now = v

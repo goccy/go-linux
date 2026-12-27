@@ -478,6 +478,10 @@ func versionsAgainstAModel(t *testing.T, g versionsGuest, x86 bool, seed uint64)
 	if seed%4 == 1 {
 		m.cpu.lastEpoch = epochCount - 5
 	}
+	if seed%3 == 2 {
+		host.coldRuns = 3
+		defer func() { host.coldRuns = 1 }()
+	}
 	if seed%4 == 2 {
 		// The fewest chunks, so that one that fills up empties one in use.
 		c, err := New(1)

@@ -131,7 +131,11 @@ func (t *translation) copyCode() {
 // isa is a host instruction set's translator: arm64ISA or amd64ISA
 // (host, by the build).
 type isa struct {
-	unit             int // bytes of a position in a translation
+	unit int // bytes of a position in a translation
+	// coldRuns is the run at which a block is translated (block.cold). Much
+	// code runs once or twice, so the more a translation costs, the later:
+	// measured on programs that start and end.
+	coldRuns         int
 	translateUpTo    func(pc uint64, insns []uint32, features uint64, cpus bool, start func(pc uint64) bool) translation
 	translateMetered func(pc uint64, insns []uint32, features uint64, cpus bool) translation
 	// takes says whether the translator takes instruction i on this host.
@@ -147,6 +151,7 @@ type isa struct {
 
 var arm64ISA = isa{
 	unit:             4,
+	coldRuns:         1,
 	translateUpTo:    translateUpTo,
 	translateMetered: translateMetered,
 	takes:            arm64Takes,
