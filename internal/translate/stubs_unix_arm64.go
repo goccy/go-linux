@@ -297,3 +297,8 @@ func stubCode() (words []uint32, entry int, offs [numStubs]int) {
 	}
 	return a.w, entry, offs
 }
+
+// ldrIndex emits LDR Xt, [Xn, Xm, LSL #3].
+func (a *asm) ldrIndex(t, n, m reg) {
+	a.emit(0xf8607800 | uint32(m)<<16 | uint32(n)<<5 | uint32(t))
+}
