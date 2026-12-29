@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	linux "github.com/goccy/go-linux"
+	"github.com/goccy/go-linux/internal/hostfs"
 )
 
 // sh runs a shell script in the guest and returns its standard output,
@@ -267,5 +268,80 @@ func TestMountPolicyIsValidatedBeforeBoot(t *testing.T) {
 			closeNow(t, vm)
 			t.Errorf("%s: New succeeded", name)
 		}
+	}
+}
+
+func TestSingleHostFileMountAndRestore(t *testing.T) {
+	root := t.TempDir()
+	rwPath := filepath.Join(root, "rw.txt")
+	roPath := filepath.Join(root, "ro.txt")
+	otherPath := filepath.Join(root, "other.txt")
+	for p, body := range map[string]string{
+		rwPath:    "initial\n",
+		roPath:    "frozen\n",
+		otherPath: "restored\n",
+	} {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rwFile, err := hostfs.OpenFile(rwPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, rwFile)
+	roFile, err := hostfs.OpenFile(roPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, roFile)
+	otherFile, err := hostfs.OpenFile(otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, otherFile)
+
+	vm := boot(t, linux.Config{Mounts: []linux.Mount{
+		{Path: "/nested/rw.txt", FS: rwFile},
+		{Path: "/ro.txt", FS: roFile, ReadOnly: true},
+	}})
+
+	if got := sh(t, vm, "cat /nested/rw.txt /ro.txt"); got != "initial\nfrozen\n" {
+		t.Errorf("guest read %q", got)
+	}
+	sh(t, vm, "echo updated > /nested/rw.txt")
+	if got, err := os.ReadFile(rwPath); err != nil || string(got) != "updated\n" {
+		t.Errorf("host rw file %q, %v", got, err)
+	}
+	res, err := vm.Exec(context.Background(), "sh", "-c", "echo nope > /ro.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode == 0 {
+		t.Error("write to read-only file mount succeeded")
+	}
+	if got, err := os.ReadFile(roPath); err != nil || string(got) != "frozen\n" {
+		t.Errorf("host ro file changed: %q, %v", got, err)
+	}
+
+	// Snapshot and restore detaches the old file mounts and mounts the new one.
+	snap, err := vm.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := linux.Restore(snap, linux.Config{Mounts: []linux.Mount{
+		{Path: "/ro.txt", FS: otherFile, ReadOnly: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, restored)
+	if got := sh(t, restored, "cat /ro.txt"); got != "restored\n" {
+		t.Errorf("restored guest read %q, want %q", got, "restored\n")
+	}
+	// Mounting a file onto an existing directory fails cleanly.
+	if bad, err := linux.New(linux.Config{Mounts: []linux.Mount{{Path: "/etc", FS: roFile, ReadOnly: true}}}); err == nil {
+		closeNow(t, bad)
+		t.Error("mounting a file onto /etc succeeded")
 	}
 }

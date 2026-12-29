@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	stdnet "net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/internal/bindspec"
+	"github.com/goccy/go-linux/internal/hostfs"
 	"github.com/goccy/go-linux/oci"
 )
 
@@ -158,9 +160,9 @@ type container struct {
 	removed chan struct{}
 	// ports are the addresses the container's ports are published at.
 	ports []publishedPort
-	// dirs are the host's directories its machine mounts: they are
-	// closed after the machine, and nothing else holds them.
-	dirs []*linux.HostDir
+	// mounts are the host directories and files its machine mounts:
+	// they are closed after the machine, and nothing else holds them.
+	mounts []io.Closer
 	// restarting says that a restart stops the program: the container
 	// is kept though it is removed when it ends, as docker's.
 	restarting bool
@@ -177,12 +179,12 @@ func (c *container) running() bool {
 }
 
 // release ends the container's machine and lets go of its image and
-// directories.
+// mounted host files and directories.
 func (c *container) release() error {
 	c.mu.Lock()
-	vm, dirs := c.vm, c.dirs
+	vm, mounts := c.vm, c.mounts
 	program, running, ended := c.program, c.state == "running", c.ended
-	c.vm, c.dirs = nil, nil
+	c.vm, c.mounts = nil, nil
 	// The removal is known before anything is let go: a start or a copy
 	// that comes for the container now finds it removed.
 	select {
@@ -205,8 +207,8 @@ func (c *container) release() error {
 	if vm != nil {
 		err = vm.Close()
 	}
-	for _, dir := range dirs {
-		err = errors.Join(err, dir.Close())
+	for _, m := range mounts {
+		err = errors.Join(err, m.Close())
 	}
 	return errors.Join(err, c.image.Close())
 }
@@ -313,8 +315,9 @@ func (request *createRequest) valid() error {
 			return badRequest("%v", err)
 		}
 	}
-	// As docker's: a bind mount's source is a directory that is there;
-	// volumes and tmpfs, which this engine has none of, are refused.
+	// As docker's: a bind mount's source is a directory or regular file
+	// that is there; volumes and tmpfs, which this engine has none of,
+	// are refused.
 	for _, m := range request.HostConfig.Mounts {
 		if m.Type != "bind" {
 			return badRequest("mounts of type %q are not served; bind mounts are", m.Type)
@@ -322,8 +325,15 @@ func (request *createRequest) valid() error {
 		if !filepath.IsAbs(m.Source) || !path.IsAbs(m.Target) {
 			return badRequest("the bind mount of %q at %q: both are absolute paths", m.Source, m.Target)
 		}
-		if info, err := os.Stat(m.Source); err != nil || !info.IsDir() {
-			return badRequest("invalid mount config for type \"bind\": bind source path is no directory: %s", m.Source)
+		info, err := os.Stat(m.Source)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return badRequest("invalid mount config for type \"bind\": bind source path does not exist: %s", m.Source)
+			}
+			return badRequest("invalid mount config for type \"bind\": %v", err)
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return badRequest("invalid mount config for type \"bind\": bind source path is neither a directory nor a regular file: %s", m.Source)
 		}
 	}
 	return nil
@@ -401,45 +411,76 @@ func (c *container) boot() error {
 		config.Network.Join, config.Network.Name, config.Network.Aliases = &on.network, c.name, c.aliasesOn(on)
 		config.Network.Disconnected = true
 	}
-	var dirs []*linux.HostDir
-	closeDirs := func() error {
+	var mounts []io.Closer
+	closeMounts := func() error {
 		var err error
-		for _, dir := range dirs {
-			err = errors.Join(err, dir.Close())
+		for _, m := range mounts {
+			err = errors.Join(err, m.Close())
 		}
 		return err
 	}
 	for _, text := range request.HostConfig.Binds {
 		b, err := parseBind(text)
 		if err != nil {
-			return errors.Join(err, closeDirs())
+			return errors.Join(err, closeMounts())
 		}
-		// As docker's: a host directory that is not there is made. A
-		// bind of a file is not served: a machine mounts directories.
-		if err := os.MkdirAll(b.host, 0o755); err != nil {
-			return errors.Join(badRequest("the bind %q: binds are of directories: %v", text, err), closeDirs())
-		}
-		dir, err := linux.OpenHostDir(b.host)
+		fsys, closer, err := openBind(b.host, true)
 		if err != nil {
-			return errors.Join(badRequest("the bind %q: %v", text, err), closeDirs())
+			return errors.Join(badRequest("the bind %q: %v", text, err), closeMounts())
 		}
-		dirs = append(dirs, dir)
-		config.Mounts = append(config.Mounts, linux.Mount{Path: b.guest, FS: dir, ReadOnly: b.readOnly})
+		mounts = append(mounts, closer)
+		config.Mounts = append(config.Mounts, linux.Mount{Path: b.guest, FS: fsys, ReadOnly: b.readOnly})
 	}
 	for _, m := range request.HostConfig.Mounts {
-		dir, err := linux.OpenHostDir(m.Source)
+		fsys, closer, err := openBind(m.Source, false)
 		if err != nil {
-			return errors.Join(badRequest("the bind mount of %q: %v", m.Source, err), closeDirs())
+			return errors.Join(badRequest("the bind mount of %q: %v", m.Source, err), closeMounts())
 		}
-		dirs = append(dirs, dir)
-		config.Mounts = append(config.Mounts, linux.Mount{Path: m.Target, FS: dir, ReadOnly: m.ReadOnly})
+		mounts = append(mounts, closer)
+		config.Mounts = append(config.Mounts, linux.Mount{Path: m.Target, FS: fsys, ReadOnly: m.ReadOnly})
 	}
 	vm, err := linux.New(config)
 	if err != nil {
-		return errors.Join(err, closeDirs())
+		return errors.Join(err, closeMounts())
 	}
-	c.vm, c.dirs, c.network = vm, dirs, on
+	c.vm, c.mounts, c.network = vm, mounts, on
 	return nil
+}
+
+// openBind opens a host bind source: a directory as a HostDir, or a
+// regular file as a hostfs.File. When createMissing is true (as for
+// HostConfig.Binds), a missing path is created as a directory.
+func openBind(source string, createMissing bool) (fs.FS, io.Closer, error) {
+	info, err := os.Stat(source)
+	if err != nil {
+		if !createMissing || !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		if err := os.MkdirAll(source, 0o755); err != nil {
+			return nil, nil, err
+		}
+		dir, err := linux.OpenHostDir(source)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dir, dir, nil
+	}
+	switch {
+	case info.IsDir():
+		dir, err := linux.OpenHostDir(source)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dir, dir, nil
+	case info.Mode().IsRegular():
+		file, err := hostfs.OpenFile(source)
+		if err != nil {
+			return nil, nil, err
+		}
+		return file, file, nil
+	default:
+		return nil, nil, fmt.Errorf("bind source %q is neither a directory nor a regular file", source)
+	}
 }
 
 // publish publishes the container's ports on its machine for a run, as
@@ -506,13 +547,14 @@ func laterThan(t, earlier time.Time) time.Time {
 	return t
 }
 
-// bind is a directory of the host bound to a path of the container.
+// bind is a directory or regular file of the host bound to a path of
+// the container.
 type bind struct {
 	host, guest string
 	readOnly    bool
 }
 
-// parseBind reads a bind as the API writes one: HOSTDIR:PATH[:OPTIONS].
+// parseBind reads a bind as the API writes one: HOSTPATH:PATH[:OPTIONS].
 func parseBind(text string) (bind, error) {
 	host, parts, ok := bindspec.Split(text)
 	if !ok || len(parts) > 2 {
