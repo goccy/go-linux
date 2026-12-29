@@ -304,7 +304,7 @@ func (c *CPU) coldX86(cpu, regs uint64, left *uint64, kwemu func() uint32) (uint
 func (c *CPU) keepCodeX86(cpu, pc uint64, n int) {
 	for _, at := range []uint64{pc, pc + uint64(n) - 1} {
 		if lin, ok := c.fetchPage(cpu, at); ok {
-			c.keepX86(lin)
+			c.keepX86(at>>12, lin)
 		}
 		if pc>>12 == (pc+uint64(n)-1)>>12 {
 			return
@@ -312,16 +312,16 @@ func (c *CPU) keepCodeX86(cpu, pc uint64, n int) {
 	}
 }
 
-// keepX86 makes lin one of c.pages, of x86-64 code: a record of arm64 code
-// it had is of a program that has gone, or runs beside.
-func (c *CPU) keepX86(lin uint64) {
+// keepX86 makes lin, mapped at vpn, one of c.pages, of x86-64 code: a record
+// of arm64 code it had is of a program that has gone, or runs beside.
+func (c *CPU) keepX86(vpn, lin uint64) {
 	p := c.pages[lin]
 	if p != nil && !p.x86 {
 		c.dropPage(lin)
 		p = nil
 	}
 	if p == nil {
-		c.keepPage(lin)
+		c.keepPage(vpn, lin)
 	}
 }
 

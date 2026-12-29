@@ -7,7 +7,10 @@ import "slices"
 // are filled anew; but the code at an address is mostly one the address had
 // before: a library that every process maps, a program that is started
 // again. A version is the translations of one content of a virtual page,
-// whichever page of memory holds it.
+// whichever page of memory holds it. It has a copy of that content, which a
+// page is compared with, byte for byte: the translations one process of the
+// guest caused run in another, so a hash that a program could make collide
+// would not do.
 //
 // Each version has an epoch, a number that the tags of its blocks' entries
 // in the jump cache hold, and state.epochs has the epochs of the versions
@@ -25,13 +28,14 @@ import "slices"
 type version struct {
 	vpn   uint64
 	epoch uint64 // in bits 48-63; the epoch of no other version
-	hash  uint64 // codePage.hash of the page
-	x86   bool   // x86-64 code
-	// nextHash is that of the page after it, if blocks go on there (goesOn).
-	nextHash uint64
-	goesOn   bool
-	ids      []uint32 // its blocks
-	cold     uint8    // the run at which a block of it is translated (block.cold)
+	code  *pageCode
+	x86   bool // x86-64 code
+	// goesOn says that a block's last instruction goes on in the page after,
+	// whose first bytes were nextStart.
+	goesOn    bool
+	nextStart [gxMaxLen]byte
+	ids       []uint32 // its blocks
+	cold      uint8    // the run at which a block of it is translated (block.cold)
 
 	// While it is the one its virtual page holds (vpage.now): the linear
 	// pages of its code and (goesOn) of the page after, and the flush
@@ -117,7 +121,7 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 	}
 	epoch := c.takeEpoch() // which may drop versions, and pages with them
 	if !c.unchanged(lin) {
-		c.keepPage(lin)
+		c.keepPage(vpn, lin)
 	}
 	p := c.vpages[vpn]
 	if p == nil {
@@ -125,11 +129,11 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 		c.vpages[vpn] = p
 	}
 	next := uint64(0)
-	hash := c.pages[lin].hash
-	if slices.ContainsFunc(p.versions, func(v *version) bool { return v.goesOn && v.hash == hash && v.x86 == c.x86 }) {
+	code := c.pages[lin].code
+	if slices.ContainsFunc(p.versions, func(v *version) bool { return v.goesOn && v.x86 == c.x86 && *v.code == *code }) {
 		if at, ok := c.fetchPage(cpu, (vpn+1)<<12); ok {
 			if !c.unchanged(at) {
-				c.keepPage(at)
+				c.keepPage(vpn+1, at)
 			}
 			if c.pages[lin] == nil { // it went as the page after it was looked at
 				c.freeEpochs = append(c.freeEpochs, epoch)
@@ -138,7 +142,7 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 			next = at
 		}
 	}
-	v := p.find(hash, c.x86, c.pages[next])
+	v := p.find(code, c.x86, c.pages[next])
 	if v != nil {
 		c.freeEpochs = append(c.freeEpochs, epoch)
 		p.versions = slices.DeleteFunc(p.versions, func(o *version) bool { return o == v })
@@ -150,7 +154,7 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 		// The blocks of a page whose content changes all the time (code
 		// beside data it writes) would be translated for nothing at each:
 		// the more contents it had, the later those of a new one are.
-		v = &version{vpn: vpn, epoch: epoch, hash: hash, x86: c.x86, cold: uint8(host.coldRuns + len(p.versions)/4)}
+		v = &version{vpn: vpn, epoch: epoch, code: code, x86: c.x86, cold: uint8(host.coldRuns + len(p.versions)/4)}
 	}
 	p.versions = append(p.versions, v)
 	p.now = v
@@ -162,18 +166,18 @@ func (c *CPU) versionAt(cpu, vpn, lin uint64) *version {
 	return v
 }
 
-// find returns the version of a content of the page, by its hash, that may
-// run before the page next (nil: none, or not known), or nil: one with
+// find returns the version of a content of the page, code, that may run
+// before the page next (nil: none, or not known), or nil: one with
 // blocks that go on there rather than one without.
-func (p *vpage) find(hash uint64, x86 bool, next *codePage) *version {
+func (p *vpage) find(code *pageCode, x86 bool, next *codePage) *version {
 	var found *version
 	for _, v := range p.versions {
-		if v.hash != hash || v.x86 != x86 {
+		if v.x86 != x86 || *v.code != *code {
 			continue
 		}
 		if !v.goesOn {
 			found = v
-		} else if next != nil && v.nextHash == next.hash {
+		} else if next != nil && v.nextStart == [gxMaxLen]byte(next.code[:]) {
 			return v
 		}
 	}
@@ -193,7 +197,7 @@ func (c *CPU) nextHolds(cpu uint64, v *version) bool {
 // setNext says that code of v goes on in linear page next, one of c.pages.
 func (c *CPU) setNext(v *version, next uint64) {
 	p := c.pages[next]
-	v.goesOn, v.next, v.nextHash = true, next, p.hash
+	v.goesOn, v.next, v.nextStart = true, next, [gxMaxLen]byte(p.code[:])
 	p.users = append(p.users, v)
 }
 
