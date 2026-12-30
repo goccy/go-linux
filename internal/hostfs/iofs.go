@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,9 @@ import (
 // optional and found by its signature, which uses only standard types,
 // so a file system needs no import of this module to offer them.
 type (
+	openFileFS interface {
+		OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error)
+	}
 	writeFileFS interface {
 		WriteFile(name string, data []byte, perm fs.FileMode) error
 	}
@@ -43,9 +48,10 @@ type (
 )
 
 // MaxBufferedBytes bounds the content of the files the guest has open
-// for writing in one FromIOFS file system, together: each is held in
-// the host's memory while it is open. A write beyond it fails with
-// EFBIG.
+// for writing through WriteFile in one FromIOFS file system, together:
+// each is held in the host's memory while it is open. A write beyond it
+// fails with EFBIG. File systems that implement OpenFile do not buffer
+// in memory and are not subject to this bound.
 const MaxBufferedBytes = 256 << 20
 
 // FromIOFS makes a file system for the guest out of an io/fs.FS.
@@ -57,7 +63,8 @@ const MaxBufferedBytes = 256 << 20
 //
 // The guest can change what the file system has a method for:
 //
-//	WriteFile(name string, data []byte, perm fs.FileMode) error  // create and write files
+//	OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) // create and write files in place
+//	WriteFile(name string, data []byte, perm fs.FileMode) error        // create and write whole files
 //	Mkdir(name string, perm fs.FileMode) error
 //	Remove(name string) error
 //	Rename(oldname, newname string) error
@@ -71,6 +78,10 @@ const MaxBufferedBytes = 256 << 20
 // times is accepted and has no effect, as on file systems that store
 // neither.
 //
+// When OpenFile is present, files open for writing stream through the
+// returned fs.File (which must implement io.WriterAt, and is used
+// through io.ReaderAt or io.Seeker, Truncate(int64) error, and
+// Sync() error when present) without buffering in memory. Otherwise,
 // WriteFile replaces a whole file, so a file open for writing is held
 // in memory and written out whole at each of the guest's writes: every
 // write reaches the file system before the guest's write returns, at
@@ -123,6 +134,9 @@ func (s *ioFS) Open(path string, flags p9.OpenFlags) (p9.File, error) {
 			return nil, err
 		}
 		return &readFile{fsys: s.fsys, name: name, f: f}, nil
+	}
+	if o, ok := s.fsys.(openFileFS); ok {
+		return s.openStream(o, name, flags)
 	}
 	w, ok := s.fsys.(writeFileFS)
 	if !ok {
@@ -195,11 +209,14 @@ func (s *ioFS) detach(name string) {
 }
 
 func (s *ioFS) Create(path string, perm uint32) (p9.File, error) {
+	name := rel(path)
+	if o, ok := s.fsys.(openFileFS); ok {
+		return openStreamFile(o, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, fs.FileMode(perm).Perm(), true)
+	}
 	w, ok := s.fsys.(writeFileFS)
 	if !ok {
 		return nil, p9.EROFS
 	}
-	name := rel(path)
 	if _, err := fs.Lstat(s.fsys, name); err == nil {
 		return nil, p9.EEXIST
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -306,6 +323,17 @@ func (s *ioFS) SetAttr(path string, attr p9.SetAttr) error {
 		}
 		return nil
 	}
+	chmod, hasChmod := s.fsys.(chmodFS)
+	// Apply a mode that grants owner write before truncating so making a
+	// read-only file writable and resizing it in one request succeeds.
+	// A mode that removes write permission is applied after truncating
+	// so the open for writing still succeeds.
+	chmodBefore := hasChmod && attr.Mode != nil && *attr.Mode&0o200 != 0 && (attr.Size == nil || !fi.IsDir())
+	if chmodBefore {
+		if err := s.chmod(chmod, name, fs.FileMode(*attr.Mode).Perm()); err != nil {
+			return err
+		}
+	}
 	if attr.Size != nil {
 		f, err := s.Open(path, p9.OpenFlags{Write: true})
 		if err != nil {
@@ -315,8 +343,8 @@ func (s *ioFS) SetAttr(path string, attr p9.SetAttr) error {
 			return err
 		}
 	}
-	if c, ok := s.fsys.(chmodFS); ok && attr.Mode != nil {
-		if err := c.Chmod(name, fs.FileMode(*attr.Mode).Perm()); err != nil {
+	if hasChmod && attr.Mode != nil && !chmodBefore {
+		if err := s.chmod(chmod, name, fs.FileMode(*attr.Mode).Perm()); err != nil {
 			return err
 		}
 	}
@@ -327,7 +355,151 @@ func (s *ioFS) SetAttr(path string, attr p9.SetAttr) error {
 	return nil
 }
 
+func (s *ioFS) chmod(c chmodFS, name string, mode fs.FileMode) error {
+	if err := c.Chmod(name, mode); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if b := s.buffers[name]; b != nil {
+		b.perm = mode
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *ioFS) StatFS() (p9.StatFS, error) { return p9.StatFS{}, nil }
+
+// openStream opens a regular file for writing through OpenFile. Append
+// is the guest's business: its kernel places each write at the end.
+func (s *ioFS) openStream(o openFileFS, name string, flags p9.OpenFlags) (p9.File, error) {
+	// Refuse a symbolic link or non-regular file before OpenFile runs,
+	// so a truncating open cannot follow a link and truncate its target.
+	if fi, err := fs.Lstat(s.fsys, name); err == nil {
+		switch {
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return nil, p9.ELOOP
+		case fi.IsDir():
+			return nil, p9.EISDIR
+		case !fi.Mode().IsRegular():
+			return nil, p9.EPERM
+		}
+	}
+	flag := os.O_WRONLY
+	if flags.Read {
+		flag = os.O_RDWR
+	}
+	if flags.Truncate {
+		flag |= os.O_TRUNC
+	}
+	return openStreamFile(o, name, flag, 0, flags.Read)
+}
+
+func openStreamFile(o openFileFS, name string, flag int, perm fs.FileMode, readable bool) (p9.File, error) {
+	f, err := o.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = p9.EPERM
+		if fi.IsDir() {
+			err = p9.EISDIR
+		}
+	}
+	w, ok := f.(io.WriterAt)
+	if err == nil && !ok {
+		err = p9.EROFS
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return &openFile{f: f, w: w, readable: readable}, nil
+}
+
+// openFile is a file opened for writing through OpenFile: positional
+// writes stream directly to the backing fs.File without buffering in
+// memory.
+type openFile struct {
+	f        fs.File
+	w        io.WriterAt
+	readable bool
+
+	// mu serializes Seek+Read for files that implement io.Seeker
+	// without io.ReaderAt.
+	mu sync.Mutex
+}
+
+func (f *openFile) ReadAt(p []byte, off int64) (int, error) {
+	if !f.readable {
+		return 0, p9.EBADF
+	}
+	if off < 0 {
+		return 0, p9.EINVAL
+	}
+	if at, ok := f.f.(io.ReaderAt); ok {
+		n, err := at.ReadAt(p, off)
+		return n, accessErr(err)
+	}
+	if seeker, ok := f.f.(io.Seeker); ok {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if _, err := seeker.Seek(off, io.SeekStart); err != nil {
+			if info, statErr := f.f.Stat(); statErr == nil && off >= info.Size() {
+				return 0, io.EOF
+			}
+			return 0, accessErr(err)
+		}
+		n, err := readFull(f.f, p)
+		return n, accessErr(err)
+	}
+	return 0, p9.EBADF
+}
+
+func (f *openFile) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, p9.EINVAL
+	}
+	n, err := f.w.WriteAt(p, off)
+	return n, accessErr(err)
+}
+
+func (f *openFile) Truncate(size uint64) error {
+	if size > math.MaxInt64 {
+		return p9.EFBIG
+	}
+	t, ok := f.f.(interface{ Truncate(int64) error })
+	if !ok {
+		return p9.EOPNOTSUPP
+	}
+	return accessErr(t.Truncate(int64(size)))
+}
+
+func (f *openFile) Stat() (p9.Attr, error) {
+	fi, err := f.f.Stat()
+	if err != nil {
+		return p9.Attr{}, err
+	}
+	return attrOf(fi), nil
+}
+
+// Sync flushes the backing file when it implements Sync() error,
+// succeeding when the host refuses to flush a handle not opened for it.
+func (f *openFile) Sync() error {
+	syncer, ok := f.f.(interface{ Sync() error })
+	if !ok {
+		return nil
+	}
+	if err := syncer.Sync(); !notOpenedFor(err) {
+		return err
+	}
+	return nil
+}
+
+func (f *openFile) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.f.Close()
+}
 
 // bufferedFile is one open of a file open for writing.
 type bufferedFile struct {

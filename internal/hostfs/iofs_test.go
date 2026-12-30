@@ -1,12 +1,19 @@
 package hostfs
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"math"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -732,5 +739,784 @@ func TestIOFSForwardOnlyFileOutlivesAFailedClose(t *testing.T) {
 	}
 	if err := f.Close(); err != nil {
 		t.Errorf("the close of the handle in use: %v", err)
+	}
+}
+
+// rootStreamFS wraps an os.Root as an io/fs.FS offering OpenFile and
+// the other standard change methods without importing this module.
+type rootStreamFS struct {
+	root *os.Root
+}
+
+func openRootStreamFS(t *testing.T) (*rootStreamFS, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, root)
+	return &rootStreamFS{root: root}, dir
+}
+
+func (r *rootStreamFS) Open(name string) (fs.File, error)      { return r.root.FS().Open(name) }
+func (r *rootStreamFS) Stat(name string) (fs.FileInfo, error)  { return fs.Stat(r.root.FS(), name) }
+func (r *rootStreamFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(r.root.FS(), name) }
+func (r *rootStreamFS) ReadLink(name string) (string, error)   { return fs.ReadLink(r.root.FS(), name) }
+func (r *rootStreamFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(r.root.FS(), name)
+}
+func (r *rootStreamFS) OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) {
+	return r.root.OpenFile(name, flag, perm)
+}
+
+func (r *rootStreamFS) Mkdir(name string, perm fs.FileMode) error {
+	return r.root.Mkdir(name, perm)
+}
+
+func (r *rootStreamFS) Remove(name string) error {
+	return r.root.Remove(name)
+}
+
+func (r *rootStreamFS) Rename(oldname, newname string) error {
+	return r.root.Rename(oldname, newname)
+}
+
+func (r *rootStreamFS) Symlink(oldname, newname string) error {
+	return r.root.Symlink(oldname, newname)
+}
+
+func (r *rootStreamFS) Link(oldname, newname string) error {
+	return r.root.Link(oldname, newname)
+}
+
+func (r *rootStreamFS) Chmod(name string, mode fs.FileMode) error {
+	return r.root.Chmod(name, mode)
+}
+
+func (r *rootStreamFS) Chtimes(name string, atime, mtime time.Time) error {
+	return r.root.Chtimes(name, atime, mtime)
+}
+
+// TestIOFSOpenFileReadWriteTruncateSync pins streaming file opens
+// through OpenFile: exclusive creation, positional reads and writes,
+// truncation, sync, write-only enforcement, and append flag handling.
+func TestIOFSOpenFileReadWriteTruncateSync(t *testing.T) {
+	backing, root := openRootStreamFS(t)
+	fsys := FromIOFS(backing)
+
+	f, err := fsys.Create("/f", 0o600|0o4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fsys.Create("/f", 0o600); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("create of an existing file: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(root, "f")); err != nil || fi.Mode().Perm() != hostPerm(0o600) {
+		t.Errorf("created mode %v, %v; want %v", fi.Mode(), err, hostPerm(0o600))
+	}
+
+	if _, err := f.WriteAt([]byte("hello"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("world"), 7); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 12)
+	if n, err := f.ReadAt(buf, 0); n != 12 || (err != nil && !errors.Is(err, io.EOF)) || string(buf) != "hello\x00\x00world" {
+		t.Errorf("read back: %q, %v", buf[:n], err)
+	}
+	if a, err := f.Stat(); err != nil || a.Type != p9.TypeFile || a.Size != 12 {
+		t.Errorf("stat: %+v, %v", a, err)
+	}
+	_, err = f.WriteAt([]byte("x"), -1)
+	wantErrno(t, "write before start", err, p9.EINVAL)
+	_, err = f.ReadAt(buf, -1)
+	wantErrno(t, "read before start", err, p9.EINVAL)
+
+	if err := f.Truncate(5); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(8); err != nil {
+		t.Fatal(err)
+	}
+	wantErrno(t, "truncate above MaxInt64", f.Truncate(math.MaxInt64+1), p9.EFBIG)
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostContent(t, root, "f"); got != "hello\x00\x00\x00" {
+		t.Errorf("after truncate: %q", got)
+	}
+	closeNow(t, f)
+	if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("stat of a closed file: %v", err)
+	}
+
+	// Write-only open refuses reads with EBADF and does not pass
+	// O_APPEND to the host handle (WriteAt still works when Append is set).
+	w, err := fsys.Open("/f", p9.OpenFlags{Write: true, Append: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.ReadAt(buf, 0)
+	wantErrno(t, "read on write-only open", err, p9.EBADF)
+	_, err = w.ReadAt(buf, -1)
+	wantErrno(t, "negative-offset read on write-only open", err, p9.EBADF)
+	if _, err := w.WriteAt([]byte("J"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	closeNow(t, w)
+	if got := hostContent(t, root, "f"); got != "Jello\x00\x00\x00" {
+		t.Errorf("after write-only open: %q", got)
+	}
+
+	// Truncating read-write open clears the file before writing.
+	rw, err := fsys.Open("/f", p9.OpenFlags{Read: true, Write: true, Truncate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := rw.Stat(); err != nil || a.Size != 0 {
+		t.Errorf("after truncating open: %+v, %v", a, err)
+	}
+	if _, err := rw.WriteAt([]byte("fresh"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := rw.ReadAt(buf[:5], 0); n != 5 || (err != nil && !errors.Is(err, io.EOF)) || string(buf[:n]) != "fresh" {
+		t.Errorf("read back after truncate: %q, %v", buf[:n], err)
+	}
+	closeNow(t, rw)
+
+	// Read-only open stays on readFile and refuses writes.
+	r, err := fsys.Open("/f", p9.OpenFlags{Read: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.ReadAt(buf[:5], 0); n != 5 || (err != nil && !errors.Is(err, io.EOF)) || string(buf[:n]) != "fresh" {
+		t.Errorf("read-only open: %q, %v", buf[:n], err)
+	}
+	_, err = r.WriteAt([]byte("x"), 0)
+	wantErrno(t, "write on read-only open", err, p9.EBADF)
+	closeNow(t, r)
+
+	if _, err := fsys.Open("/missing", p9.OpenFlags{Write: true}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("open of a missing file: %v", err)
+	}
+}
+
+// TestIOFSOpenFileRefusesSymlinkAndDirectory pins that OpenFile-backed
+// opens refuse symbolic links before O_TRUNC can reach their targets,
+// refuse directories with EISDIR, and fail exclusive create over a
+// dangling symbolic link.
+func TestIOFSOpenFileRefusesSymlinkAndDirectory(t *testing.T) {
+	backing, root := openRootStreamFS(t)
+	writeHostFile(t, root, "f", "keep", 0o644)
+	if err := os.Mkdir(filepath.Join(root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("f", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	fsys := FromIOFS(backing)
+
+	_, err := fsys.Open("/link", p9.OpenFlags{Write: true})
+	wantErrno(t, "write open of a symlink", err, p9.ELOOP)
+	_, err = fsys.Open("/link", p9.OpenFlags{Write: true, Truncate: true})
+	wantErrno(t, "truncating open of a symlink", err, p9.ELOOP)
+	if got := hostContent(t, root, "f"); got != "keep" {
+		t.Errorf("symlink target after refused truncating open: %q", got)
+	}
+
+	_, err = fsys.Open("/dangling", p9.OpenFlags{Write: true, Truncate: true})
+	wantErrno(t, "truncating open of a dangling symlink", err, p9.ELOOP)
+	if _, err := fsys.Create("/dangling", 0o644); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("create over a dangling symlink: %v", err)
+	}
+
+	_, err = fsys.Open("/d", p9.OpenFlags{Write: true})
+	wantErrno(t, "write open of a directory", err, p9.EISDIR)
+	zero := uint64(0)
+	wantErrno(t, "size change of a directory", fsys.SetAttr("/d", p9.SetAttr{Size: &zero}), p9.EISDIR)
+}
+
+// TestIOFSOpenFileSetAttr pins attribute changes through OpenFile,
+// including combined mode and size requests that grant or revoke write
+// permission on a host-backed file.
+func TestIOFSOpenFileSetAttr(t *testing.T) {
+	backing, root := openRootStreamFS(t)
+	fsys := FromIOFS(backing)
+	zero := uint64(0)
+
+	writeHostFile(t, root, "ro", "hello", 0o444)
+	writable := uint32(0o644)
+	if err := fsys.SetAttr("/ro", p9.SetAttr{Mode: &writable, Size: &zero}); err != nil {
+		t.Fatalf("SetAttr(0644, 0) on 0444 file: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(root, "ro")); err != nil || fi.Size() != 0 || fi.Mode().Perm() != hostPerm(0o644) {
+		t.Errorf("ro after SetAttr: %v, %v", fi, err)
+	}
+
+	writeHostFile(t, root, "rw", "hello", 0o644)
+	readOnly := uint32(0o444)
+	if err := fsys.SetAttr("/rw", p9.SetAttr{Mode: &readOnly, Size: &zero}); err != nil {
+		t.Fatalf("SetAttr(0444, 0) on 0644 file: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(root, "rw")); err != nil || fi.Size() != 0 || fi.Mode().Perm() != hostPerm(0o444) {
+		t.Errorf("rw after SetAttr: %v, %v", fi, err)
+	}
+	// Restore write permission so TempDir cleanup succeeds on Windows.
+	if err := os.Chmod(filepath.Join(root, "rw"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Changing a buffered file's mode while it is open keeps the new
+	// mode across subsequent buffered writes.
+	mem := newMemFS(fstest.MapFS{"b": {Data: []byte("abcdef"), Mode: 0o644}})
+	mfs := FromIOFS(mem)
+	open, err := mfs.Open("/b", p9.OpenFlags{Read: true, Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, open)
+	mode600 := uint32(0o600)
+	size3 := uint64(3)
+	if err := mfs.SetAttr("/b", p9.SetAttr{Mode: &mode600, Size: &size3}); err != nil {
+		t.Fatal(err)
+	}
+	if f := mem.MapFS["b"]; string(f.Data) != "abc" || f.Mode != 0o600 {
+		t.Errorf("buffered file after combined SetAttr: %q, mode %v", f.Data, f.Mode)
+	}
+	mem.refused = "b"
+	mode400 := uint32(0o400)
+	if err := mfs.SetAttr("/b", p9.SetAttr{Mode: &mode400}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("refused chmod without owner write: %v", err)
+	}
+}
+
+// seekWriteFile implements fs.File, io.WriterAt, and io.Seeker without
+// io.ReaderAt.
+type seekWriteFile struct {
+	mu      sync.Mutex
+	data    []byte
+	pos     int64
+	seekErr error
+}
+
+type stubInfo struct {
+	name string
+	size int64
+	mode fs.FileMode
+}
+
+func (i stubInfo) Name() string       { return i.name }
+func (i stubInfo) Size() int64        { return i.size }
+func (i stubInfo) Mode() fs.FileMode  { return i.mode }
+func (i stubInfo) ModTime() time.Time { return time.Time{} }
+func (i stubInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i stubInfo) Sys() any           { return nil }
+
+func (f *seekWriteFile) Stat() (fs.FileInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return stubInfo{name: "f", size: int64(len(f.data)), mode: 0o644}, nil
+}
+
+func (f *seekWriteFile) Read(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pos >= int64(len(f.data)) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.data[f.pos:])
+	f.pos += int64(n)
+	return n, nil
+}
+
+func (f *seekWriteFile) Seek(off int64, whence int) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.seekErr != nil {
+		return 0, f.seekErr
+	}
+	if whence != io.SeekStart || off < 0 || off > int64(len(f.data)) {
+		return 0, fs.ErrInvalid
+	}
+	f.pos = off
+	return off, nil
+}
+
+func (f *seekWriteFile) WriteAt(p []byte, off int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if end := int(off) + len(p); end > len(f.data) {
+		grown := make([]byte, end)
+		copy(grown, f.data)
+		f.data = grown
+	}
+	copy(f.data[off:], p)
+	return len(p), nil
+}
+
+func (f *seekWriteFile) Close() error { return nil }
+
+// writeOnlyHandle implements fs.File and io.WriterAt only (no ReaderAt,
+// Seeker, Truncate, or Sync).
+type writeOnlyHandle struct {
+	data   []byte
+	closed bool
+}
+
+func (f *writeOnlyHandle) Stat() (fs.FileInfo, error) {
+	return stubInfo{name: "w", size: int64(len(f.data)), mode: 0o644}, nil
+}
+func (f *writeOnlyHandle) Read([]byte) (int, error) { return 0, io.EOF }
+func (f *writeOnlyHandle) WriteAt(p []byte, off int64) (int, error) {
+	if end := int(off) + len(p); end > len(f.data) {
+		grown := make([]byte, end)
+		copy(grown, f.data)
+		f.data = grown
+	}
+	copy(f.data[off:], p)
+	return len(p), nil
+}
+func (f *writeOnlyHandle) Close() error { f.closed = true; return nil }
+
+// stubFile is a minimal fs.File without io.WriterAt, used to test
+// OpenFile rejection paths and cleanup.
+type stubFile struct {
+	info    fs.FileInfo
+	statErr error
+	closed  bool
+}
+
+func (f *stubFile) Stat() (fs.FileInfo, error) { return f.info, f.statErr }
+func (f *stubFile) Read([]byte) (int, error)   { return 0, io.EOF }
+func (f *stubFile) Close() error               { f.closed = true; return nil }
+
+type customOpenFS struct {
+	lstat    func(name string) (fs.FileInfo, error)
+	openFile func(name string, flag int, perm fs.FileMode) (fs.File, error)
+}
+
+func (c customOpenFS) Open(string) (fs.File, error)           { return nil, fs.ErrNotExist }
+func (c customOpenFS) ReadLink(string) (string, error)        { return "", fs.ErrInvalid }
+func (c customOpenFS) Lstat(name string) (fs.FileInfo, error) { return c.lstat(name) }
+func (c customOpenFS) OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) {
+	return c.openFile(name, flag, perm)
+}
+
+// sparseStreamFS stores sparse writes by offset without allocating a
+// full contiguous buffer, and also implements WriteFile to verify
+// OpenFile takes precedence.
+type sparseStreamFS struct {
+	mu              sync.Mutex
+	files           map[string]*sparseFile
+	writeFileCalled bool
+}
+
+type sparseChunk struct {
+	off  int64
+	data []byte
+}
+
+type sparseFile struct {
+	mu     sync.Mutex
+	name   string
+	mode   fs.FileMode
+	size   int64
+	chunks []sparseChunk
+}
+
+func (s *sparseStreamFS) Open(name string) (fs.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.files[name]; f != nil {
+		return f, nil
+	}
+	return nil, fs.ErrNotExist
+}
+
+func (s *sparseStreamFS) WriteFile(string, []byte, fs.FileMode) error {
+	s.mu.Lock()
+	s.writeFileCalled = true
+	s.mu.Unlock()
+	return errors.New("WriteFile must not be called when OpenFile is present")
+}
+
+func (s *sparseStreamFS) OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if flag&os.O_CREATE != 0 {
+		if _, exists := s.files[name]; exists && flag&os.O_EXCL != 0 {
+			return nil, fs.ErrExist
+		}
+		f := &sparseFile{name: name, mode: perm.Perm()}
+		s.files[name] = f
+		return f, nil
+	}
+	f := s.files[name]
+	if f == nil {
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
+}
+
+func (f *sparseFile) Stat() (fs.FileInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return stubInfo{name: f.name, size: f.size, mode: f.mode}, nil
+}
+
+func (f *sparseFile) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (f *sparseFile) ReadAt(p []byte, off int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if off >= f.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), f.size-off))
+	clear(p[:n])
+	for _, c := range f.chunks {
+		start := max(off, c.off)
+		end := min(off+int64(n), c.off+int64(len(c.data)))
+		if start < end {
+			copy(p[start-off:end-off], c.data[start-c.off:end-c.off])
+		}
+	}
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (f *sparseFile) WriteAt(p []byte, off int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.chunks = append(f.chunks, sparseChunk{off: off, data: slices.Clone(p)})
+	if end := off + int64(len(p)); end > f.size {
+		f.size = end
+	}
+	return len(p), nil
+}
+
+func (f *sparseFile) Truncate(size int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.size = size
+	return nil
+}
+
+func (f *sparseFile) Close() error { return nil }
+
+// TestIOFSOpenFileCapabilities pins optional handle capabilities,
+// refusal of non-regular or non-writable handles, precedence over
+// WriteFile, and writes beyond MaxBufferedBytes.
+func TestIOFSOpenFileCapabilities(t *testing.T) {
+	// Seeker-backed ReadAt (without ReaderAt), including past-EOF seek
+	// refusal, seek errors, and concurrent reads under -race.
+	sf := &seekWriteFile{data: []byte("0123456789")}
+	sfs := FromIOFS(customOpenFS{
+		lstat: func(string) (fs.FileInfo, error) { return sf.Stat() },
+		openFile: func(string, int, fs.FileMode) (fs.File, error) {
+			return sf, nil
+		},
+	})
+	f, err := sfs.Open("/f", p9.OpenFlags{Read: true, Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		off  int64
+		want string
+	}{{4, "456"}, {0, "012"}, {8, "89"}, {10, ""}, {1 << 20, ""}} {
+		buf := make([]byte, 3)
+		n, err := f.ReadAt(buf, step.off)
+		if string(buf[:n]) != step.want || (err != nil && !errors.Is(err, io.EOF)) {
+			t.Errorf("seeker read at %d: %q, %v; want %q", step.off, buf[:n], err, step.want)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 4)
+			for range 16 {
+				if n, err := f.ReadAt(buf, 2); n != 4 || err != nil || string(buf) != "2345" {
+					t.Errorf("concurrent seeker read: %q, %v", buf[:n], err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	sf.seekErr = io.ErrClosedPipe
+	if _, err := f.ReadAt(make([]byte, 2), 0); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("seeker error before EOF: %v", err)
+	}
+	closeNow(t, f)
+
+	// Handle with only WriterAt (no ReaderAt, Seeker, Truncate, Sync).
+	wo := &writeOnlyHandle{}
+	wfs := FromIOFS(customOpenFS{
+		lstat:    func(string) (fs.FileInfo, error) { return wo.Stat() },
+		openFile: func(string, int, fs.FileMode) (fs.File, error) { return wo, nil },
+	})
+	wf, err := wfs.Open("/w", p9.OpenFlags{Read: true, Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wf.WriteAt([]byte("ok"), 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = wf.ReadAt(make([]byte, 2), 0)
+	wantErrno(t, "read on handle without ReaderAt or Seeker", err, p9.EBADF)
+	wantErrno(t, "truncate without Truncate method", wf.Truncate(1), p9.EOPNOTSUPP)
+	if err := wf.Sync(); err != nil {
+		t.Errorf("sync without Sync method: %v", err)
+	}
+	closeNow(t, wf)
+	if !wo.closed {
+		t.Error("close did not close backing handle")
+	}
+
+	// Non-WriterAt, non-regular, and Stat-failing handles are rejected
+	// and closed cleanly.
+	var openCalled bool
+	pipeRefuse := FromIOFS(customOpenFS{
+		lstat: func(string) (fs.FileInfo, error) {
+			return stubInfo{name: "p", mode: fs.ModeNamedPipe | 0o600}, nil
+		},
+		openFile: func(string, int, fs.FileMode) (fs.File, error) {
+			openCalled = true
+			return nil, errors.New("should not open named pipe")
+		},
+	})
+	_, err = pipeRefuse.Open("/p", p9.OpenFlags{Write: true})
+	wantErrno(t, "open of a named pipe", err, p9.EPERM)
+	if openCalled {
+		t.Error("OpenFile was called for a named pipe refused by Lstat")
+	}
+
+	for _, tc := range []struct {
+		name      string
+		file      *stubFile
+		wantErrno p9.Errno
+		wantErr   error
+	}{
+		{"non-WriterAt regular file", &stubFile{info: stubInfo{name: "r", mode: 0o644}}, p9.EROFS, nil},
+		{"directory returned by OpenFile", &stubFile{info: stubInfo{name: "d", mode: fs.ModeDir | 0o755}}, p9.EISDIR, nil},
+		{"pipe returned by OpenFile", &stubFile{info: stubInfo{name: "p", mode: fs.ModeNamedPipe | 0o600}}, p9.EPERM, nil},
+		{"Stat error on opened file", &stubFile{statErr: fs.ErrPermission}, 0, fs.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := FromIOFS(customOpenFS{
+				lstat:    func(string) (fs.FileInfo, error) { return nil, fs.ErrPermission },
+				openFile: func(string, int, fs.FileMode) (fs.File, error) { return tc.file, nil },
+			})
+			_, err := fsys.Open("/x", p9.OpenFlags{Write: true})
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Errorf("got %v, want %v", err, tc.wantErr)
+				}
+			} else {
+				wantErrno(t, tc.name, err, tc.wantErrno)
+			}
+			if !tc.file.closed {
+				t.Error("rejected handle was not closed")
+			}
+		})
+	}
+	roStub := &stubFile{info: stubInfo{name: "r", mode: 0o644}}
+	_, err = FromIOFS(customOpenFS{
+		lstat:    func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist },
+		openFile: func(string, int, fs.FileMode) (fs.File, error) { return roStub, nil },
+	}).Create("/new", 0o644)
+	wantErrno(t, "create returning non-WriterAt", err, p9.EROFS)
+	if !roStub.closed {
+		t.Error("rejected created handle was not closed")
+	}
+
+	// OpenFile bypasses MaxBufferedBytes (256 MiB) and takes precedence
+	// over WriteFile; WriteFile still refuses writes beyond the bound.
+	sparse := &sparseStreamFS{files: map[string]*sparseFile{}}
+	streamFS := FromIOFS(sparse)
+	huge, err := streamFS.Create("/huge", 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, huge)
+	const beyond = MaxBufferedBytes + 1<<20
+	if _, err := huge.WriteAt([]byte("beyond"), beyond); err != nil {
+		t.Fatalf("streaming write past MaxBufferedBytes: %v", err)
+	}
+	got := make([]byte, 6)
+	if n, err := huge.ReadAt(got, beyond); n != 6 || (err != nil && !errors.Is(err, io.EOF)) || string(got) != "beyond" {
+		t.Errorf("read back past MaxBufferedBytes: %q, %v", got[:n], err)
+	}
+	if a, err := huge.Stat(); err != nil || a.Size != beyond+6 {
+		t.Errorf("stat past MaxBufferedBytes: %+v, %v", a, err)
+	}
+	if err := huge.Truncate(MaxBufferedBytes + 2<<20); err != nil {
+		t.Errorf("truncate past MaxBufferedBytes: %v", err)
+	}
+	if sparse.writeFileCalled {
+		t.Error("WriteFile was called despite OpenFile being implemented")
+	}
+
+	bufFS := FromIOFS(writableFS{fstest.MapFS{}})
+	bf, err := bufFS.Create("/huge", 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, bf)
+	_, err = bf.WriteAt([]byte("beyond"), beyond)
+	wantErrno(t, "buffered WriteFile past MaxBufferedBytes", err, p9.EFBIG)
+}
+
+type benchWriteFileFS struct {
+	root  *os.Root
+	bytes atomic.Int64
+	calls atomic.Int64
+}
+
+func (b *benchWriteFileFS) Open(name string) (fs.File, error)     { return b.root.FS().Open(name) }
+func (b *benchWriteFileFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(b.root.FS(), name) }
+func (b *benchWriteFileFS) Lstat(name string) (fs.FileInfo, error) {
+	return fs.Lstat(b.root.FS(), name)
+}
+func (b *benchWriteFileFS) ReadLink(name string) (string, error) {
+	return fs.ReadLink(b.root.FS(), name)
+}
+func (b *benchWriteFileFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(b.root.FS(), name)
+}
+func (b *benchWriteFileFS) ReadFile(name string) ([]byte, error) {
+	return fs.ReadFile(b.root.FS(), name)
+}
+
+func (b *benchWriteFileFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	f, err := b.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	n, err := f.Write(data)
+	b.bytes.Add(int64(n))
+	b.calls.Add(1)
+	return errors.Join(err, f.Close())
+}
+
+type benchOpenFileFS struct {
+	root  *os.Root
+	bytes atomic.Int64
+	calls atomic.Int64
+}
+
+func (b *benchOpenFileFS) Open(name string) (fs.File, error)      { return b.root.FS().Open(name) }
+func (b *benchOpenFileFS) Stat(name string) (fs.FileInfo, error)  { return fs.Stat(b.root.FS(), name) }
+func (b *benchOpenFileFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(b.root.FS(), name) }
+func (b *benchOpenFileFS) ReadLink(name string) (string, error) {
+	return fs.ReadLink(b.root.FS(), name)
+}
+func (b *benchOpenFileFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(b.root.FS(), name)
+}
+
+type benchCountingFile struct {
+	*os.File
+	bytes *atomic.Int64
+	calls *atomic.Int64
+}
+
+func (f *benchCountingFile) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.File.WriteAt(p, off)
+	f.bytes.Add(int64(n))
+	f.calls.Add(1)
+	return n, err
+}
+
+func (b *benchOpenFileFS) OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) {
+	f, err := b.root.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &benchCountingFile{File: f, bytes: &b.bytes, calls: &b.calls}, nil
+}
+
+// BenchmarkFromIOFSWrite compares writing a file in 128 KiB chunks
+// through FromIOFS backed by WriteFile (whole-file buffering) versus
+// OpenFile (streaming in place), reporting backing-store bytes written
+// and write amplification.
+func BenchmarkFromIOFSWrite(b *testing.B) {
+	const chunkSize = 128 << 10
+	chunk := bytes.Repeat([]byte("a"), chunkSize)
+
+	for _, sizeMiB := range []int{1, 8, 16} {
+		size := sizeMiB << 20
+		chunks := size / chunkSize
+
+		for _, mode := range []string{"WriteFile", "OpenFile"} {
+			b.Run(fmt.Sprintf("%dMiB/%s", sizeMiB, mode), func(b *testing.B) {
+				root, err := os.OpenRoot(b.TempDir())
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.Cleanup(func() {
+					if err := root.Close(); err != nil {
+						b.Error(err)
+					}
+				})
+				var (
+					fsys  p9.FS
+					bytes *atomic.Int64
+					calls *atomic.Int64
+				)
+				if mode == "WriteFile" {
+					wf := &benchWriteFileFS{root: root}
+					fsys, bytes, calls = FromIOFS(wf), &wf.bytes, &wf.calls
+				} else {
+					of := &benchOpenFileFS{root: root}
+					fsys, bytes, calls = FromIOFS(of), &of.bytes, &of.calls
+				}
+				// Seed the target file so each iteration opens with O_TRUNC.
+				seed, err := fsys.Create("/out", 0o644)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := seed.Close(); err != nil {
+					b.Fatal(err)
+				}
+				bytes.Store(0)
+				calls.Store(0)
+
+				b.SetBytes(int64(size))
+				b.ReportAllocs()
+				var iters int64
+				for b.Loop() {
+					f, err := fsys.Open("/out", p9.OpenFlags{Write: true, Truncate: true})
+					if err != nil {
+						b.Fatal(err)
+					}
+					for i := range chunks {
+						if _, err := f.WriteAt(chunk, int64(i)*chunkSize); err != nil {
+							b.Fatal(err)
+						}
+					}
+					if err := f.Close(); err != nil {
+						b.Fatal(err)
+					}
+					iters++
+				}
+				backingPerOp := float64(bytes.Load()) / float64(iters)
+				b.ReportMetric(backingPerOp/(1<<20), "backing-MiB/op")
+				b.ReportMetric(backingPerOp/float64(size), "write-amp")
+				b.ReportMetric(float64(calls.Load())/float64(iters), "writes/op")
+			})
+		}
 	}
 }

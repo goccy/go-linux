@@ -2,13 +2,17 @@ package linux_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	linux "github.com/goccy/go-linux"
 )
@@ -266,6 +270,213 @@ func TestMountPolicyIsValidatedBeforeBoot(t *testing.T) {
 		if vm, err := linux.New(linux.Config{Mounts: mounts}); err == nil {
 			closeNow(t, vm)
 			t.Errorf("%s: New succeeded", name)
+		}
+	}
+}
+
+// rootIOFS wraps an os.Root as a custom io/fs.FS offering OpenFile and
+// the other standard change methods without importing this module.
+type rootIOFS struct {
+	root      *os.Root
+	openFiles atomic.Int64
+	bytes     atomic.Int64
+	calls     atomic.Int64
+}
+
+type countingRootFile struct {
+	*os.File
+	bytes *atomic.Int64
+	calls *atomic.Int64
+}
+
+func (f *countingRootFile) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.File.WriteAt(p, off)
+	f.bytes.Add(int64(n))
+	f.calls.Add(1)
+	return n, err
+}
+
+func (r *rootIOFS) Open(name string) (fs.File, error)          { return r.root.FS().Open(name) }
+func (r *rootIOFS) Stat(name string) (fs.FileInfo, error)      { return fs.Stat(r.root.FS(), name) }
+func (r *rootIOFS) Lstat(name string) (fs.FileInfo, error)     { return fs.Lstat(r.root.FS(), name) }
+func (r *rootIOFS) ReadLink(name string) (string, error)       { return fs.ReadLink(r.root.FS(), name) }
+func (r *rootIOFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(r.root.FS(), name) }
+
+func (r *rootIOFS) OpenFile(name string, flag int, perm fs.FileMode) (fs.File, error) {
+	f, err := r.root.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	r.openFiles.Add(1)
+	return &countingRootFile{File: f, bytes: &r.bytes, calls: &r.calls}, nil
+}
+
+func (r *rootIOFS) Mkdir(name string, perm fs.FileMode) error { return r.root.Mkdir(name, perm) }
+func (r *rootIOFS) Remove(name string) error                  { return r.root.Remove(name) }
+func (r *rootIOFS) Rename(oldname, newname string) error      { return r.root.Rename(oldname, newname) }
+func (r *rootIOFS) Symlink(oldname, newname string) error     { return r.root.Symlink(oldname, newname) }
+func (r *rootIOFS) Link(oldname, newname string) error        { return r.root.Link(oldname, newname) }
+func (r *rootIOFS) Chmod(name string, mode fs.FileMode) error { return r.root.Chmod(name, mode) }
+func (r *rootIOFS) Chtimes(name string, a, m time.Time) error { return r.root.Chtimes(name, a, m) }
+
+func TestIOFSMountStreamsThroughOpenFile(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("host secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(outside, "work")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(dir, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAtEnd(t, root)
+	fsys := &rootIOFS{root: root}
+	vm := boot(t, linux.Config{Mounts: []linux.Mount{{Path: "/work", FS: fsys}}})
+
+	// Sequential write, append, mkdir, rename, chmod, symlink, fsync.
+	sh(t, vm, `cd /work &&
+		echo one > out.txt &&
+		echo two >> out.txt &&
+		mkdir sub &&
+		mv out.txt sub/moved.txt &&
+		chmod 600 sub/moved.txt &&
+		ln -s moved.txt sub/link &&
+		cat sub/link &&
+		dd if=/dev/zero of=synced bs=4096 count=1 conv=fsync 2>/dev/null`)
+	if data, err := os.ReadFile(filepath.Join(dir, "sub", "moved.txt")); err != nil || string(data) != "one\ntwo\n" {
+		t.Errorf("moved file holds %q, %v", data, err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "sub", "moved.txt")); err != nil || fi.Mode().Perm() != hostPerm(0o600) {
+		t.Errorf("mode %v, %v; want %v", fi.Mode(), err, hostPerm(0o600))
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "sub", "link")); err != nil || target != "moved.txt" {
+		t.Errorf("link target %q, %v", target, err)
+	}
+
+	// Random-offset writes and truncation in place.
+	sh(t, vm, `cd /work &&
+		printf ABCD | dd of=rand bs=1 seek=4096 conv=notrunc 2>/dev/null &&
+		printf XY | dd of=rand bs=1 seek=2 conv=notrunc 2>/dev/null &&
+		dd if=/dev/null of=sub/moved.txt bs=1 seek=3 2>/dev/null`)
+	randData, err := os.ReadFile(filepath.Join(dir, "rand"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(randData) != 4100 || string(randData[2:4]) != "XY" || string(randData[4096:4100]) != "ABCD" {
+		t.Errorf("random-offset file: len=%d, [2:4]=%q, [4096:4100]=%q", len(randData), randData[2:4], randData[4096:4100])
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "sub", "moved.txt")); err != nil || string(data) != "one" {
+		t.Errorf("truncated file holds %q, %v", data, err)
+	}
+
+	// Large multi-chunk file write and read-back verification.
+	sh(t, vm, "dd if=/dev/urandom of=/tmp/big bs=1024 count=3000 2>/dev/null && cp /tmp/big /work/big && cmp /tmp/big /work/big")
+	if fi, err := os.Stat(filepath.Join(dir, "big")); err != nil || fi.Size() != 3000<<10 {
+		t.Errorf("large file on host: %v, %v", fi, err)
+	}
+
+	// A host symlink pointing outside the root stays confined.
+	res, err := vm.Exec(context.Background(), "sh", "-c", "cat /work/escape")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode == 0 || strings.Contains(res.Stdout, "host secret") {
+		t.Errorf("escape symlink reached host file: %+v", res)
+	}
+
+	if fsys.openFiles.Load() == 0 {
+		t.Error("OpenFile was never called")
+	}
+}
+
+type rootWriteFileFS struct {
+	root  *os.Root
+	bytes atomic.Int64
+	calls atomic.Int64
+}
+
+func (r *rootWriteFileFS) Open(name string) (fs.File, error)      { return r.root.FS().Open(name) }
+func (r *rootWriteFileFS) Stat(name string) (fs.FileInfo, error)  { return fs.Stat(r.root.FS(), name) }
+func (r *rootWriteFileFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(r.root.FS(), name) }
+func (r *rootWriteFileFS) ReadLink(name string) (string, error) {
+	return fs.ReadLink(r.root.FS(), name)
+}
+func (r *rootWriteFileFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(r.root.FS(), name)
+}
+func (r *rootWriteFileFS) ReadFile(name string) ([]byte, error) {
+	return fs.ReadFile(r.root.FS(), name)
+}
+
+func (r *rootWriteFileFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	f, err := r.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	n, err := f.Write(data)
+	r.bytes.Add(int64(n))
+	r.calls.Add(1)
+	return errors.Join(err, f.Close())
+}
+
+// BenchmarkIOFSMountWrite measures end-to-end guest writes (dd) into a
+// mounted custom os.Root-backed io/fs.FS implementing WriteFile alone
+// versus OpenFile.
+func BenchmarkIOFSMountWrite(b *testing.B) {
+	for _, sizeMiB := range []int{8, 16} {
+		size := int64(sizeMiB) << 20
+		script := fmt.Sprintf("dd if=/dev/zero of=/work/out bs=1M count=%d 2>/dev/null", sizeMiB)
+
+		for _, mode := range []string{"WriteFile", "OpenFile"} {
+			b.Run(fmt.Sprintf("%dMiB/%s", sizeMiB, mode), func(b *testing.B) {
+				root, err := os.OpenRoot(b.TempDir())
+				if err != nil {
+					b.Fatal(err)
+				}
+				closeAtEnd(b, root)
+
+				var (
+					mountFS fs.FS
+					bytes   *atomic.Int64
+					calls   *atomic.Int64
+				)
+				if mode == "WriteFile" {
+					wf := &rootWriteFileFS{root: root}
+					mountFS, bytes, calls = wf, &wf.bytes, &wf.calls
+				} else {
+					of := &rootIOFS{root: root}
+					mountFS, bytes, calls = of, &of.bytes, &of.calls
+				}
+
+				vm, err := linux.New(linux.Config{Mounts: []linux.Mount{{Path: "/work", FS: mountFS}}})
+				if err != nil {
+					b.Fatal(err)
+				}
+				closeAtEnd(b, vm)
+
+				// Warm up the guest path once before timing.
+				run(b, vm, script)
+				bytes.Store(0)
+				calls.Store(0)
+
+				b.SetBytes(size)
+				b.ReportAllocs()
+				var iters int64
+				for b.Loop() {
+					run(b, vm, script)
+					iters++
+				}
+				backingPerOp := float64(bytes.Load()) / float64(iters)
+				b.ReportMetric(backingPerOp/(1<<20), "backing-MiB/op")
+				b.ReportMetric(backingPerOp/float64(size), "write-amp")
+				b.ReportMetric(float64(calls.Load())/float64(iters), "writes/op")
+			})
 		}
 	}
 }
