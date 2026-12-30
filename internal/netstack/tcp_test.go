@@ -603,3 +603,72 @@ func TestFutureACKDoesNotCorruptSendWindow(t *testing.T) {
 		t.Errorf("the guest got %q, want %q", got, "hello")
 	}
 }
+
+func TestOutOfOrderSegmentWithACKFlushesQueuedData(t *testing.T) {
+	b, l := newPipes(), newLink()
+	s := New(b, l.deliver)
+	defer s.Close()
+	g := newGuestConn(s, 40020)
+	g.open(t, l)
+	g.window = 5
+	g.send(flagACK, nil)
+	remote := b.remote(t)
+
+	write(t, remote, "hello world")
+	if got := string(g.receive(t, l, 5)); got != "hello" {
+		t.Fatalf("first window: got %q, want %q", got, "hello")
+	}
+
+	// Guest ACKs "hello" and opens its window on an out-of-order segment.
+	g.window = 65535
+	g.sendAt(g.nxt+100, flagACK|flagPSH, nil, []byte("later"))
+
+	key := flowKey{guestPort: g.port, ip: remoteIP, port: g.dstPort}
+	s.mu.Lock()
+	c := s.tcp[key]
+	unsent := c.sendq.size - c.inFlight()
+	timerActive := c.timerActive
+	s.mu.Unlock()
+	if unsent != 0 || !timerActive {
+		t.Fatalf("unsent=%d, timerActive=%v; want 0 and true", unsent, timerActive)
+	}
+	if got := string(g.receive(t, l, 6)); got != " world" {
+		t.Fatalf("remaining bytes: got %q, want %q", got, " world")
+	}
+}
+
+func TestDuplicateFINWithFinalACKClosesConnection(t *testing.T) {
+	b, l := newPipes(), newLink()
+	s := New(b, l.deliver)
+	defer s.Close()
+	g := newGuestConn(s, 40021)
+	g.connect(t, l)
+	remote := b.remote(t)
+
+	finSeq := g.nxt
+	g.send(flagFIN|flagACK, nil)
+	if ack := next(t, l); ack.flags != flagACK || ack.ack != g.nxt {
+		t.Fatalf("answer to guest FIN: flags %#x, ack %d; want ACK %d", ack.flags, ack.ack, g.nxt)
+	}
+	if err := remote.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fin := next(t, l)
+	if fin.flags != flagFIN|flagACK || fin.seq != g.rcv {
+		t.Fatalf("remote close: flags %#x, seq %d; want FIN|ACK at %d", fin.flags, fin.seq, g.rcv)
+	}
+	g.rcv++
+
+	// Guest retransmits its FIN while piggybacking the ACK for the stack's FIN.
+	g.sendAt(finSeq, flagFIN|flagACK, nil, nil)
+	if ack := next(t, l); ack.flags != flagACK || ack.ack != g.nxt {
+		t.Fatalf("answer to duplicate FIN: flags %#x, ack %d; want ACK %d", ack.flags, ack.ack, g.nxt)
+	}
+	key := flowKey{guestPort: g.port, ip: remoteIP, port: g.dstPort}
+	s.mu.Lock()
+	_, leaked := s.tcp[key]
+	s.mu.Unlock()
+	if leaked {
+		t.Fatal("connection leaked in s.tcp after duplicate FIN acknowledged stack's FIN")
+	}
+}
