@@ -161,6 +161,10 @@ func save(args []string) int {
 	return 0
 }
 
+// saveSyncFile flushes a saved file to its storage before it is renamed.
+// Tests replace it to fail a sync.
+var saveSyncFile = (*os.File).Sync
+
 // saveImage gives the new image its name only after it is complete.
 func saveImage(output string, image *oci.Image) error {
 	info, err := os.Lstat(output)
@@ -213,8 +217,8 @@ func saveImage(output string, image *oci.Image) error {
 		return err
 	}
 	// New outputs keep the same default permissions as os.Create.
-	dir, _ := filepath.Split(output)
-	part := dir + ".golinux-save-" + rand.Text() + ".part"
+	dir := filepath.Dir(output)
+	part := filepath.Join(dir, ".golinux-save-"+rand.Text()+".part")
 	file, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -230,10 +234,16 @@ func saveImage(output string, image *oci.Image) error {
 			return errors.Join(err, file.Close())
 		}
 	}
+	if err := saveSyncFile(file); err != nil {
+		return errors.Join(err, file.Close())
+	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(part, output)
+	if err := os.Rename(part, output); err != nil {
+		return err
+	}
+	return syncDir(dir)
 }
 
 func images() int {

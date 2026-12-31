@@ -59,6 +59,105 @@ func TestSaveKeepsTheExistingImageWhenAWriteFails(t *testing.T) {
 	}
 }
 
+func TestSaveSyncsTheTemporaryFileBeforeReplacingTheOutput(t *testing.T) {
+	useTestCache(t)
+	layout := ocitest.Layout(t, map[string]*ocitest.Image{"linux/arm64": ocitest.Small(t, ocitest.ARM64, "save fixture\n")})
+	dir := t.TempDir()
+	output := filepath.Join(dir, "image.erofs")
+	if err := os.WriteFile(output, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := saveSyncFile
+	t.Cleanup(func() { saveSyncFile = saved })
+	var synced []string
+	saveSyncFile = func(file *os.File) error {
+		synced = append(synced, file.Name())
+		if data, err := os.ReadFile(output); err != nil || string(data) != "keep" {
+			t.Errorf("output while syncing = %q, %v; want the old file", data, err)
+		}
+		return saved(file)
+	}
+	if code, stdout, stderr := call(t, "", func() int { return save([]string{"-o", output, layout}) }); code != 0 || stdout != "" || stderr != "" {
+		t.Fatalf("save: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if len(synced) != 1 {
+		t.Fatalf("synced %d files, want 1: %q", len(synced), synced)
+	}
+	if name := filepath.Base(synced[0]); !strings.HasPrefix(name, ".golinux-save-") || !strings.HasSuffix(name, ".part") {
+		t.Errorf("synced file %q is not the temporary file", name)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oci.Read(bytes.NewReader(data)); err != nil {
+		t.Fatalf("output is not the new image: %v", err)
+	}
+}
+
+func TestSaveKeepsTheExistingImageWhenASyncFails(t *testing.T) {
+	useTestCache(t)
+	layout := ocitest.Layout(t, map[string]*ocitest.Image{"linux/arm64": ocitest.Small(t, ocitest.ARM64, "save fixture\n")})
+	dir := t.TempDir()
+	output := filepath.Join(dir, "image.erofs")
+	if err := os.WriteFile(output, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errSync := errors.New("sync failed")
+	saved := saveSyncFile
+	t.Cleanup(func() { saveSyncFile = saved })
+	saveSyncFile = func(*os.File) error { return errSync }
+	code, stdout, stderr := call(t, "", func() int { return save([]string{"-o", output, layout}) })
+	if code != 1 || stdout != "" || !strings.Contains(stderr, errSync.Error()) {
+		t.Fatalf("save with a failed sync: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if data, err := os.ReadFile(output); err != nil || string(data) != "keep" {
+		t.Fatalf("output after failed sync = %q, %v; want the old file", data, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(output) {
+		t.Fatalf("failed sync left other files: %v, %v", entries, err)
+	}
+}
+
+func TestSaveSyncsTheOutputDirectory(t *testing.T) {
+	useTestCache(t)
+	layout := ocitest.Layout(t, map[string]*ocitest.Image{"linux/arm64": ocitest.Small(t, ocitest.ARM64, "save fixture\n")})
+	dir := t.TempDir()
+	output := filepath.Join(dir, "image.erofs")
+	if err := os.WriteFile(output, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	if d, err := os.Open(dir); err == nil {
+		closing(d)
+		t.Skip("the current user can open a directory without read permission")
+	}
+	code, stdout, stderr := call(t, "", func() int { return save([]string{"-o", output, layout}) })
+	if code != 1 || stdout != "" || !strings.Contains(stderr, os.ErrPermission.Error()) {
+		t.Fatalf("save without directory read permission: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oci.Read(bytes.NewReader(data)); err != nil {
+		t.Fatalf("output after directory sync failure is not the new image: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(output) {
+		t.Fatalf("failed directory sync left other files: %v, %v", entries, err)
+	}
+}
+
 func TestSavePreservesTheOutputPermissions(t *testing.T) {
 	useTestCache(t)
 	layout := ocitest.Layout(t, map[string]*ocitest.Image{"linux/arm64": ocitest.Small(t, ocitest.ARM64, "save fixture\n")})
